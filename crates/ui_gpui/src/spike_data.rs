@@ -1,10 +1,12 @@
 //! Sample album smoked palettes, Enhanced LRC fixture, and simulated DAC clock.
 
+use std::io::Write;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use timbre_client_kernel::{
-    LyricsLine, LyricsTrack, PlaybackClock, PlaybackState, Rgb, SmokedPalette, WordCue,
+    Level, LogEvent, Logger, LyricsLine, LyricsTrack, PlaybackClock, PlaybackState, Rgb,
+    SmokedPalette, Value, WordCue,
 };
 
 /// Duration of the sample spike track in milliseconds.
@@ -171,6 +173,40 @@ pub fn sample_enhanced_lyrics() -> LyricsTrack {
                     .collect(),
             })
             .collect(),
+    }
+}
+
+/// Structured stderr logger used by the desktop rendering spike.
+pub(crate) struct StderrLogger;
+
+impl Logger for StderrLogger {
+    fn enabled(&self, _level: Level, _event: LogEvent) -> bool {
+        true
+    }
+
+    fn emit(&self, level: Level, event: LogEvent, fields: &[(&'static str, Value<'_>)]) {
+        let mut sink = std::io::stderr().lock();
+        let _ = write!(sink, "level={} event={}", level.as_str(), event.as_str());
+        for (key, value) in fields {
+            match value {
+                Value::Bool(v) => {
+                    let _ = write!(sink, " {key}={v}");
+                }
+                Value::Int(v) => {
+                    let _ = write!(sink, " {key}={v}");
+                }
+                Value::Float(v) => {
+                    let _ = write!(sink, " {key}={v:.3}");
+                }
+                Value::Str(v) => {
+                    let _ = write!(sink, " {key}={v:?}");
+                }
+                Value::Redacted => {
+                    let _ = write!(sink, " {key}=\"***\"");
+                }
+            }
+        }
+        let _ = writeln!(sink);
     }
 }
 

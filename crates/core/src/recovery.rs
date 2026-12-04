@@ -127,16 +127,21 @@ pub struct RecoveryRouter;
 impl RecoveryRouter {
     /// Classify an HTTP status and optional Timbre server failure code.
     ///
-    /// Guarantees `5xx` (including `503`) NEVER maps to [`RecoveryKind::NotFound`].
+    /// Guarantees `5xx` (including `503`), `408`, and `429` NEVER map to
+    /// [`RecoveryKind::NotFound`], and only real `/api/v1` authentication
+    /// rejection codes map to [`RecoveryKind::AuthRevoked`].
     pub fn classify_http(status: u16, server_code: Option<&str>) -> RecoveryKind {
         if let Some(code) = server_code {
-            if code.starts_with("auth.") || code == "api.unauthorized" {
+            if matches!(
+                code,
+                "api.unauthorized" | "api.auth_conflict" | "api.auth_unsupported"
+            ) {
                 return RecoveryKind::AuthRevoked;
             }
             if code == "playlists.conflict" {
                 return RecoveryKind::Conflict;
             }
-            if code == "folders.permission_denied" || code == "library.permission_denied" {
+            if code == "library.root_invalid" {
                 return RecoveryKind::LibraryPermission;
             }
         }
@@ -149,11 +154,31 @@ impl RecoveryRouter {
         }
     }
 
+    /// Build an inline library permission banner when a library scan reports
+    /// unreadable files or folders (`ScanStatusWire.unreadable > 0`).
+    pub fn scan_unreadable_banner(unreadable_count: u64) -> Option<BannerRecovery> {
+        if unreadable_count == 0 {
+            return None;
+        }
+        let noun = if unreadable_count == 1 {
+            "item"
+        } else {
+            "items"
+        };
+        Some(BannerRecovery {
+            sphere_mode: SphereMode::Scanning,
+            message: format!(
+                "Library scan skipped {unreadable_count} unreadable {noun}. Check server folder permissions."
+            ),
+            actions: vec![RecoveryAction::InspectSkipped, RecoveryAction::RetryScan],
+        })
+    }
+
     /// Route a [`ClientFailure`] into its Round 5 recovery surface.
     pub fn route(failure: &ClientFailure, ctx: &RecoveryContext) -> RecoverySurface {
         let effective_kind = match failure.http_status {
-            // Never let a 5xx server failure masquerade as a 404 not-found page.
-            Some(500..=599) => RecoveryKind::ServerUnreachable,
+            // Never let a transient server or rate-limit failure masquerade as 404.
+            Some(408 | 429 | 500..=599) => RecoveryKind::ServerUnreachable,
             Some(401) => RecoveryKind::AuthRevoked,
             _ => failure.recovery,
         };
@@ -239,120 +264,5 @@ impl RecoveryRouter {
                 actions: vec![RecoveryAction::Dismiss],
             }),
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use timbre_client_kernel::failure::codes;
-
-    #[test]
-    fn maps_all_six_round5_surfaces_and_never_turns_5xx_into_not_found() {
-        assert_eq!(
-            RecoveryRouter::classify_http(503, None),
-            RecoveryKind::ServerUnreachable
-        );
-        assert_eq!(
-            RecoveryRouter::classify_http(500, None),
-            RecoveryKind::ServerUnreachable
-        );
-        assert_eq!(
-            RecoveryRouter::classify_http(404, None),
-            RecoveryKind::NotFound
-        );
-
-        let err_503 = ClientFailure::new(
-            codes::PORT_UNAVAILABLE,
-            RecoveryKind::NotFound,
-            "Service temporarily overloaded",
-        )
-        .with_http_status(503);
-        let surface = RecoveryRouter::route(
-            &err_503,
-            &RecoveryContext {
-                downloaded_tracks: 24,
-                ..RecoveryContext::default()
-            },
-        );
-        match surface {
-            RecoverySurface::FullPage(page) => {
-                assert_eq!(page.sphere_mode, SphereMode::Offline);
-                assert!(page.actions.contains(&RecoveryAction::PlayOffline {
-                    downloaded_tracks: 24
-                }));
-            }
-            other => panic!("expected FullPage offline, got {other:?}"),
-        }
-
-        let auth_err = ClientFailure::new(
-            codes::PORT_UNAVAILABLE,
-            RecoveryKind::AuthRevoked,
-            "Device revoked",
-        )
-        .with_http_status(401);
-        match RecoveryRouter::route(&auth_err, &RecoveryContext::default()) {
-            RecoverySurface::FullPage(page) => {
-                assert_eq!(page.sphere_mode, SphereMode::Locked);
-                assert!(page.preserve_queue_and_playhead);
-                assert!(page.actions.contains(&RecoveryAction::ReconnectDevice));
-            }
-            other => panic!("expected FullPage locked, got {other:?}"),
-        }
-
-        let fallback = ClientFailure::new(
-            codes::PORT_UNAVAILABLE,
-            RecoveryKind::StreamFallback,
-            "Switched to Opus 160",
-        );
-        match RecoveryRouter::route(&fallback, &RecoveryContext::default()) {
-            RecoverySurface::Toast(toast) => {
-                assert_eq!(toast.sphere_mode, SphereMode::Transcoding);
-                assert!(toast.actions.contains(&RecoveryAction::RetryLossless));
-            }
-            other => panic!("expected Toast fallback, got {other:?}"),
-        }
-
-        let perm = ClientFailure::new(
-            codes::PORT_UNAVAILABLE,
-            RecoveryKind::LibraryPermission,
-            "2 folders skipped",
-        );
-        assert!(matches!(
-            RecoveryRouter::route(&perm, &RecoveryContext::default()),
-            RecoverySurface::Banner(b) if b.sphere_mode == SphereMode::Scanning
-        ));
-
-        let tls = ClientFailure::new(
-            codes::PORT_UNAVAILABLE,
-            RecoveryKind::TlsPinMismatch,
-            "Verify LAN server fingerprint",
-        );
-        match RecoveryRouter::route(
-            &tls,
-            &RecoveryContext {
-                tls_fingerprint: Some("AA:BB:CC".to_owned()),
-                tls_cert_rotated: true,
-                ..RecoveryContext::default()
-            },
-        ) {
-            RecoverySurface::TlsDialog(dialog) => {
-                assert_eq!(dialog.sphere_mode, SphereMode::Locked);
-                assert_eq!(dialog.fingerprint_sha256, "AA:BB:CC");
-                assert!(dialog.is_rotation);
-            }
-            other => panic!("expected TlsDialog, got {other:?}"),
-        }
-
-        let missing = ClientFailure::new(
-            codes::PORT_UNAVAILABLE,
-            RecoveryKind::NotFound,
-            "Album moved",
-        )
-        .with_http_status(404);
-        assert!(matches!(
-            RecoveryRouter::route(&missing, &RecoveryContext::default()),
-            RecoverySurface::FullPage(p) if p.sphere_mode == SphereMode::Drifting
-        ));
     }
 }

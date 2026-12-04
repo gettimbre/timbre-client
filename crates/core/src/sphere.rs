@@ -178,7 +178,8 @@ fn cell_energy(
             )
         }
         SphereMode::Syncing => {
-            let band = if i == 2 || i == 4 { 1.0 } else { 0.3 };
+            // One even ring and one odd ring so the two highlighted bands counter-rotate.
+            let band = if i == 2 || i == 3 { 1.0 } else { 0.3 };
             ((z2 * band).max(0.14), band > 0.9 && z2 > 0.72)
         }
         SphereMode::Transcoding => {
@@ -289,5 +290,38 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn syncing_highlighted_rings_counter_rotate() {
+        // Sample at t0=0.15 and t1=0.20 (away from the symmetric tie at t=0) so
+        // the front-most tile on ring i=2 (even) and ring i=3 (odd) are tracked
+        // unambiguously as they rotate in opposite angular directions.
+        let t0 = SphereProjector::project(SphereMode::Syncing, 0.15);
+        let t1 = SphereProjector::project(SphereMode::Syncing, 0.20);
+
+        let top_front_x = |quads: &[SphereQuad]| -> f32 {
+            quads
+                .iter()
+                .filter(|q| q.y_norm < 0.45 && q.alpha > 0.5 && q.depth > 0.7)
+                .max_by(|a, b| a.depth.total_cmp(&b.depth))
+                .expect("top ring front tile")
+                .x_norm
+        };
+        let eq_front_x = |quads: &[SphereQuad]| -> f32 {
+            quads
+                .iter()
+                .filter(|q| (q.y_norm - 0.5).abs() < 0.12 && q.alpha > 0.5 && q.depth > 0.7)
+                .max_by(|a, b| a.depth.total_cmp(&b.depth))
+                .expect("equator ring front tile")
+                .x_norm
+        };
+
+        let dx_top = top_front_x(&t1) - top_front_x(&t0);
+        let dx_eq = eq_front_x(&t1) - eq_front_x(&t0);
+        assert!(
+            dx_top > 0.0 && dx_eq < 0.0,
+            "syncing rings must counter-rotate: dx_top={dx_top}, dx_eq={dx_eq}"
+        );
     }
 }

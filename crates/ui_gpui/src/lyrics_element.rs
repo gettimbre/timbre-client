@@ -21,8 +21,9 @@ use timbre_client_core::{LyricsEngine, SpringScroll};
 use timbre_client_kernel::{PlaybackClock, PlaybackState, ThemeMode};
 
 struct LyricsPaintState {
-    track_id: u64,
+    track_id: Option<u64>,
     font_size_bits: u32,
+    last_width_bits: u32,
     lines: Vec<ShapedLyricLine>,
     spring: SpringScroll,
     last_frame: Option<Instant>,
@@ -31,8 +32,9 @@ struct LyricsPaintState {
 impl LyricsPaintState {
     fn empty() -> Self {
         Self {
-            track_id: 0,
+            track_id: None,
             font_size_bits: 0,
+            last_width_bits: 0,
             lines: Vec::new(),
             spring: SpringScroll::new(0.0),
             last_frame: None,
@@ -146,21 +148,23 @@ impl Element for SpringLyricsElement {
         let line_height_px = self.line_height_px;
         let hitbox_clone = hitbox.clone();
         let viewport_height = f32::from(bounds.size.height);
+        let viewport_width_bits = f32::from(bounds.size.width).to_bits();
 
         let hit_targets = window.with_element_state::<LyricsPaintState, Vec<(u64, f32, f32)>>(
             global_id,
             |prev, window| {
                 let mut state = prev.unwrap_or_else(LyricsPaintState::empty);
                 let font_bits = font_size_px.to_bits();
-                let rebuilt = state.track_id != track_key
+                let track_changed = state.track_id != Some(track_key)
                     || state.font_size_bits != font_bits
                     || state.lines.len() != engine.line_count();
-                if rebuilt {
+                if track_changed {
                     state.lines = shape_lyrics_once(&engine, font_size_px, window);
-                    state.track_id = track_key;
+                    state.track_id = Some(track_key);
                     state.font_size_bits = font_bits;
                     state.last_frame = None;
                 }
+                state.last_width_bits = viewport_width_bits;
 
                 let snap = clock.snapshot();
                 let active_line = engine.active_line(snap.position_ms);
@@ -196,7 +200,9 @@ impl Element for SpringLyricsElement {
                     );
                 });
 
-                if snap.state == PlaybackState::Playing || state.spring.velocity().abs() > 0.01 {
+                let spring_moving = state.spring.velocity().abs() > 0.01
+                    || (target_scroll - state.spring.position()).abs() > 0.05;
+                if snap.state == PlaybackState::Playing || spring_moving {
                     window.request_animation_frame();
                 }
 

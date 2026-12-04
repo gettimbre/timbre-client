@@ -57,13 +57,20 @@ pub struct SearchHit<'a> {
     pub score: u32,
 }
 
-/// Fold text for search matching: lowercase, Cyrillic `yo -> ye`, common Latin
-/// diacritics, and punctuation/whitespace collapse.
+/// Fold text for search matching: lowercase, skip Unicode combining marks,
+/// fold Cyrillic `yo -> ye` and common Latin diacritics, and collapse
+/// punctuation/whitespace.
 pub fn fold_text(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut prev_space = true;
     for raw in input.chars() {
+        if is_combining_mark(raw) {
+            continue;
+        }
         for ch in raw.to_lowercase() {
+            if is_combining_mark(ch) {
+                continue;
+            }
             let folded = fold_char(ch);
             if folded.is_alphanumeric() {
                 out.push(folded);
@@ -78,6 +85,16 @@ pub fn fold_text(input: &str) -> String {
         out.pop();
     }
     out
+}
+
+const fn is_combining_mark(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{0300}'..='\u{036f}'
+            | '\u{1ab0}'..='\u{1aff}'
+            | '\u{1dc0}'..='\u{1dff}'
+            | '\u{fe20}'..='\u{fe2f}'
+    )
 }
 
 const fn fold_char(ch: char) -> char {
@@ -207,9 +224,11 @@ mod tests {
     }
 
     #[test]
-    fn folds_cyrillic_yo_punctuation_and_ranks_exact_and_prefix_above_substring() {
+    fn folds_cyrillic_yo_nfd_combining_marks_and_ranks_exact_and_prefix_above_substring() {
         assert_eq!(fold_text("Звёздный — Мост!"), fold_text("звездный мост"));
+        assert_eq!(fold_text("Зве\u{0308}здный"), "звездный");
         assert_eq!(fold_text("Café... Déjà-Vu"), "cafe deja vu");
+        assert_eq!(fold_text("De\u{0301}ja\u{0300}"), "deja");
 
         let index = SearchIndex::new(vec![
             SearchEntry::new(id("t1"), "Eternal Blue", "Spiritbox", "Eternal Blue"),

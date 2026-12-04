@@ -246,7 +246,7 @@ fn build_grain_table(len: usize) -> Vec<i8> {
         state ^= state << 13;
         state ^= state >> 17;
         state ^= state << 5;
-        let signed = i8::from_le_bytes([(state & 0xff) as u8]);
+        let signed = i8::from_le_bytes([state.to_le_bytes()[0]]);
         out.push(signed);
     }
     out

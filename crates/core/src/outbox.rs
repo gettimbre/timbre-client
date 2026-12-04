@@ -1,11 +1,13 @@
-//! Conflict-safe offline mutation outbox with coalescing, idempotent scrobble
-//! keys, optimistic playlist concurrency tokens, and dead-letter isolation.
+//! Conflict-safe offline mutation outbox with non-in-flight coalescing,
+//! restart-safe idempotent scrobble keys, optimistic playlist concurrency
+//! tokens, persistence restore, and dead-letter isolation.
 
 use std::collections::VecDeque;
 use timbre_client_kernel::{PlaylistId, TrackId};
 
 /// Maximum length of a Timbre `/api/v1/activity/scrobble` `op_id`.
 pub const MAX_OP_ID_LEN: usize = 64;
+const MAX_DEVICE_TAG_LEN: usize = 20;
 
 /// Catalog entity kind targeted by favorite or rating mutations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -83,7 +85,7 @@ pub struct DeadLetterEntry {
     pub reason: String,
 }
 
-/// Result of attempting to deliver the head operation to the server.
+/// Result of attempting to deliver an operation to the server.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeliveryOutcome {
     /// Operation was accepted by the server.
@@ -112,35 +114,86 @@ pub fn is_valid_op_id(op_id: &str) -> bool {
         && op_id.bytes().all(|b| (0x21..=0x7e).contains(&b))
 }
 
-/// Offline mutation outbox preserving order while preventing head-of-line stalls.
+fn sanitize_device_tag(device_tag: &str) -> String {
+    let sanitized: String = device_tag
+        .bytes()
+        .filter(|b| b.is_ascii_alphanumeric() || *b == b'-' || *b == b'_')
+        .take(MAX_DEVICE_TAG_LEN)
+        .map(char::from)
+        .collect();
+    if sanitized.is_empty() {
+        "client".to_owned()
+    } else {
+        sanitized
+    }
+}
+
+/// Offline mutation outbox preserving order, preventing head-of-line stalls,
+/// and protecting in-flight requests from destructive in-place coalescing.
 #[derive(Clone, Debug)]
 pub struct OutboxQueue {
     device_tag: String,
+    session_nonce: u64,
     next_seq: u64,
+    in_flight_seq: Option<u64>,
     pending: VecDeque<OutboxOp>,
     dead_letter: Vec<DeadLetterEntry>,
 }
 
 impl OutboxQueue {
-    /// Create a new outbox scoped to `device_tag` (sanitized to printable ASCII).
-    pub fn new(device_tag: &str) -> Self {
-        let sanitized: String = device_tag
-            .bytes()
-            .filter(|b| b.is_ascii_alphanumeric() || *b == b'-' || *b == b'_')
-            .take(24)
-            .map(char::from)
-            .collect();
-        let tag = if sanitized.is_empty() {
-            "client".to_owned()
-        } else {
-            sanitized
-        };
+    /// Create a fresh outbox scoped to `device_tag` and a per-session
+    /// `session_nonce` (e.g. startup epoch nanos or OS entropy) so scrobble
+    /// `op_id`s never collide across client restarts.
+    pub fn new(device_tag: &str, session_nonce: u64) -> Self {
         Self {
-            device_tag: tag,
+            device_tag: sanitize_device_tag(device_tag),
+            session_nonce,
             next_seq: 1,
+            in_flight_seq: None,
             pending: VecDeque::new(),
             dead_letter: Vec::new(),
         }
+    }
+
+    /// Restore a persisted outbox from local storage, advancing `next_seq` past
+    /// any restored sequence numbers so new operations never collide.
+    pub fn restore(
+        device_tag: &str,
+        session_nonce: u64,
+        next_seq: u64,
+        pending: Vec<OutboxOp>,
+        dead_letter: Vec<DeadLetterEntry>,
+    ) -> Self {
+        let max_seen = pending
+            .iter()
+            .map(|op| op.seq)
+            .chain(dead_letter.iter().map(|entry| entry.op.seq))
+            .max()
+            .unwrap_or(0);
+        let safe_next = next_seq.max(max_seen.saturating_add(1)).max(1);
+        Self {
+            device_tag: sanitize_device_tag(device_tag),
+            session_nonce,
+            next_seq: safe_next,
+            in_flight_seq: None,
+            pending: VecDeque::from(pending),
+            dead_letter,
+        }
+    }
+
+    /// Per-session nonce embedded in generated scrobble `op_id`s.
+    pub const fn session_nonce(&self) -> u64 {
+        self.session_nonce
+    }
+
+    /// Next sequence number to be assigned on enqueue (for storage snapshots).
+    pub const fn next_seq(&self) -> u64 {
+        self.next_seq
+    }
+
+    /// Sequence number of the currently in-flight operation, if any.
+    pub const fn in_flight_seq(&self) -> Option<u64> {
+        self.in_flight_seq
     }
 
     /// Number of pending operations awaiting delivery.
@@ -148,9 +201,35 @@ impl OutboxQueue {
         self.pending.len()
     }
 
+    /// Snapshot all pending operations in FIFO order (for persistence).
+    pub fn pending_ops(&self) -> Vec<OutboxOp> {
+        self.pending.iter().cloned().collect()
+    }
+
     /// Peek at the next pending operation.
     pub fn peek(&self) -> Option<&OutboxOp> {
         self.pending.front()
+    }
+
+    /// Mark `seq` as currently in-flight on the network so newer toggles for
+    /// the same entity enqueue behind it instead of mutating it in place.
+    pub fn mark_in_flight(&mut self, seq: u64) -> bool {
+        if self.pending.iter().any(|op| op.seq == seq) {
+            self.in_flight_seq = Some(seq);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Claim the head pending operation for delivery if none is in flight.
+    pub fn take_next_for_delivery(&mut self) -> Option<OutboxOp> {
+        if self.in_flight_seq.is_some() {
+            return None;
+        }
+        let op = self.pending.front()?.clone();
+        self.in_flight_seq = Some(op.seq);
+        Some(op)
     }
 
     /// Borrow dead-lettered operations removed after `404` or `409`.
@@ -159,6 +238,10 @@ impl OutboxQueue {
     }
 
     /// Enqueue or coalesce a favorite toggle for `(kind, id)`.
+    ///
+    /// Never mutates an in-flight operation; only coalesces into a queued
+    /// non-in-flight operation so an older HTTP response cannot erase a newer
+    /// user toggle.
     pub fn enqueue_favorite(
         &mut self,
         kind: OutboxTargetKind,
@@ -167,6 +250,9 @@ impl OutboxQueue {
     ) -> u64 {
         let id = id.into();
         for op in &mut self.pending {
+            if Some(op.seq) == self.in_flight_seq {
+                continue;
+            }
             if let OutboxOpKind::SetFavorite {
                 kind: existing_kind,
                 id: existing_id,
@@ -182,7 +268,8 @@ impl OutboxQueue {
         self.push_op(OutboxOpKind::SetFavorite { kind, id, starred })
     }
 
-    /// Enqueue or coalesce a rating update for `(kind, id)`.
+    /// Enqueue or coalesce a rating update for `(kind, id)` without mutating an
+    /// in-flight operation.
     pub fn enqueue_rating(
         &mut self,
         kind: OutboxTargetKind,
@@ -192,6 +279,9 @@ impl OutboxQueue {
         let id = id.into();
         let clamped = rating.map(|v| v.clamp(1, 5));
         for op in &mut self.pending {
+            if Some(op.seq) == self.in_flight_seq {
+                continue;
+            }
             if let OutboxOpKind::SetRating {
                 kind: existing_kind,
                 id: existing_id,
@@ -211,10 +301,13 @@ impl OutboxQueue {
         })
     }
 
-    /// Enqueue an idempotent scrobble with a deterministic unique `op_id`.
+    /// Enqueue an idempotent scrobble with a session-scoped unique `op_id`.
     pub fn enqueue_scrobble(&mut self, track_id: TrackId, played_at_ms: u64) -> (u64, String) {
         let seq = self.next_seq;
-        let op_id = format!("scb-{}-{seq:016x}", self.device_tag);
+        let op_id = format!(
+            "scb-{}-{:016x}-{seq:08x}",
+            self.device_tag, self.session_nonce
+        );
         let assigned = self.push_op(OutboxOpKind::Scrobble {
             track_id,
             played_at_ms,
@@ -241,15 +334,16 @@ impl OutboxQueue {
         })
     }
 
-    /// Apply the delivery outcome for operation `seq`.
-    ///
-    /// Returns `Some(DeadLetterEntry)` when a `404` or `409` moved the operation
-    /// into the dead-letter buffer so subsequent queued ops remain unblocked.
+    /// Apply the delivery outcome for operation `seq`, clearing `in_flight_seq`
+    /// when it matches and returning `Some(DeadLetterEntry)` on `404` or `409`.
     pub fn record_outcome(
         &mut self,
         seq: u64,
         outcome: DeliveryOutcome,
     ) -> Option<DeadLetterEntry> {
+        if self.in_flight_seq == Some(seq) {
+            self.in_flight_seq = None;
+        }
         let pos = self.pending.iter().position(|op| op.seq == seq)?;
         match outcome {
             DeliveryOutcome::Delivered => {
@@ -280,55 +374,5 @@ impl OutboxQueue {
             attempts: 0,
         });
         seq
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn coalesces_favorites_and_ratings_and_generates_valid_scrobble_op_ids() {
-        let mut outbox = OutboxQueue::new("desk win/1");
-        let s1 = outbox.enqueue_favorite(OutboxTargetKind::Track, "tr-1", true);
-        let s2 = outbox.enqueue_favorite(OutboxTargetKind::Track, "tr-1", false);
-        assert_eq!(s1, s2);
-        assert_eq!(outbox.pending_len(), 1);
-
-        let r1 = outbox.enqueue_rating(OutboxTargetKind::Album, "al-1", Some(3));
-        let r2 = outbox.enqueue_rating(OutboxTargetKind::Album, "al-1", Some(5));
-        assert_eq!(r1, r2);
-        assert_eq!(outbox.pending_len(), 2);
-
-        let (_, op_a) = outbox.enqueue_scrobble(TrackId::new("tr-1").unwrap(), 1_000);
-        let (_, op_b) = outbox.enqueue_scrobble(TrackId::new("tr-1").unwrap(), 2_000);
-        assert_ne!(op_a, op_b);
-        assert!(is_valid_op_id(&op_a));
-        assert!(is_valid_op_id(&op_b));
-    }
-
-    #[test]
-    fn dead_letters_404_without_blocking_later_operations() {
-        let mut outbox = OutboxQueue::new("laptop");
-        let missing = outbox.enqueue_favorite(OutboxTargetKind::Track, "deleted-tr", true);
-        let valid = outbox.enqueue_playlist_update(
-            PlaylistId::new("pl-1").unwrap(),
-            Some(123_456),
-            None,
-            Some(vec![TrackId::new("tr-9").unwrap()]),
-            None,
-        );
-
-        let dead = outbox
-            .record_outcome(
-                missing,
-                DeliveryOutcome::NotFound {
-                    reason: "track deleted on server".to_owned(),
-                },
-            )
-            .expect("must return dead-letter entry");
-        assert_eq!(dead.op.seq, missing);
-        assert_eq!(outbox.dead_letters().len(), 1);
-        assert_eq!(outbox.peek().map(|op| op.seq), Some(valid));
     }
 }

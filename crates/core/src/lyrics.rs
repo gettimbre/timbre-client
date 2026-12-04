@@ -79,7 +79,7 @@ impl LyricsEngine {
         let next_start = self
             .timed
             .iter()
-            .find(|&&(ms, idx)| ms > start_ms || (ms == start_ms && idx > line_idx))
+            .find(|&&(ms, _)| ms > start_ms)
             .map(|&(ms, _)| ms);
         let end_ms = match next_start {
             Some(next) if next > start_ms => next,
@@ -331,6 +331,36 @@ mod tests {
         assert!((plain[0].progress - 1.0).abs() < 1e-5);
         assert!((plain[1].progress - 0.5).abs() < 1e-5);
         assert!((plain[2].progress - 0.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn duplicate_timestamps_both_end_at_next_strictly_greater_timestamp() {
+        let track = LyricsTrack {
+            language: None,
+            description: None,
+            synced: true,
+            lines: vec![
+                LyricsLine {
+                    start_ms: Some(1_000),
+                    text: "Voice A".to_owned(),
+                    words: Vec::new(),
+                },
+                LyricsLine {
+                    start_ms: Some(1_000),
+                    text: "Voice B".to_owned(),
+                    words: Vec::new(),
+                },
+                LyricsLine {
+                    start_ms: Some(4_000),
+                    text: "Next line".to_owned(),
+                    words: Vec::new(),
+                },
+            ],
+        };
+        let engine = LyricsEngine::new(track);
+        assert_eq!(engine.line_window(0, 60_000), Some((1_000, 4_000)));
+        assert_eq!(engine.line_window(1, 60_000), Some((1_000, 4_000)));
+        assert_eq!(engine.line_window(2, 60_000), Some((4_000, 60_000)));
     }
 
     #[test]

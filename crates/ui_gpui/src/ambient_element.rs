@@ -1,12 +1,14 @@
 //! Zero-rebuild GPU atmospheric background element (`AmbientGradientElement`).
 //!
 //! Renders `timbre_client_core::AmbientField` at `160x100` (~30 Hz), uploads it
-//! into a cached `gpui::RenderImage` for hardware bilinear upscaling, and drops
-//! every replaced texture via `window.drop_image` so GPU memory never leaks.
+//! into a cached `gpui::RenderImage` for hardware bilinear upscaling, drops
+//! every replaced texture via `window.drop_image`, and binds an entity release
+//! hook via `window.observe_release` so the final GPU atlas tile is freed when
+//! unmounted or when the host window closes.
 
 use gpui::{
-    App, Bounds, Corners, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, Length, Pixels, RenderImage, Style, Window, px,
+    App, AppContext, Bounds, Corners, Element, ElementId, Entity, GlobalElementId,
+    InspectorElementId, IntoElement, LayoutId, Length, Pixels, RenderImage, Style, Window, px,
 };
 use image::{Frame, RgbaImage};
 use std::panic::Location;
@@ -18,7 +20,7 @@ use timbre_client_kernel::{SmokedPalette, ThemeMode};
 /// Minimum interval between CPU field uploads (~30 Hz keeps CPU under 0.3 ms/frame).
 pub const AMBIENT_FRAME_INTERVAL: Duration = Duration::from_millis(33);
 
-struct AmbientState {
+struct AmbientGpuState {
     field: AmbientField,
     started_at: Instant,
     last_upload: Option<Instant>,
@@ -27,7 +29,7 @@ struct AmbientState {
     image: Option<Arc<RenderImage>>,
 }
 
-impl AmbientState {
+impl AmbientGpuState {
     fn new(theme: ThemeMode, palette: Option<SmokedPalette>) -> Self {
         Self {
             field: AmbientField::new(),
@@ -41,7 +43,7 @@ impl AmbientState {
 }
 
 /// Full-bleed atmospheric background painter driven purely by
-/// `window.request_animation_frame()` with zero `Entity::notify()` rebuilds.
+/// `window.request_animation_frame()` inside its own leaf view.
 pub struct AmbientGradientElement {
     id: ElementId,
     theme: ThemeMode,
@@ -124,7 +126,7 @@ impl Element for AmbientGradientElement {
         _request_layout: &mut Self::RequestLayoutState,
         _prepaint: &mut Self::PrepaintState,
         window: &mut Window,
-        _cx: &mut App,
+        cx: &mut App,
     ) {
         let Some(global_id) = id else {
             return;
@@ -133,53 +135,89 @@ impl Element for AmbientGradientElement {
         let song_palette = self.song_palette;
         let animate = self.animate;
 
-        let image = window.with_element_state::<AmbientState, Option<Arc<RenderImage>>>(
-            global_id,
-            |prev, window| {
-                let mut state = prev.unwrap_or_else(|| AmbientState::new(theme, song_palette));
-                let now = Instant::now();
-                let dirty = state.image.is_none()
-                    || state.last_theme != theme
-                    || state.last_palette != song_palette;
-                let elapsed = state.last_upload.map_or(AMBIENT_FRAME_INTERVAL, |prev_at| {
-                    now.saturating_duration_since(prev_at)
-                });
+        let state_entity = window
+            .with_element_state::<Entity<AmbientGpuState>, Entity<AmbientGpuState>>(
+                global_id,
+                |prev, window| {
+                    let entity = prev.unwrap_or_else(|| {
+                        let created = cx.new(|_| AmbientGpuState::new(theme, song_palette));
+                        // Drop the final GPU sprite-atlas tile when this element unmounts
+                        // or when the window closes so textures never leak.
+                        window
+                            .observe_release(&created, cx, |state, window, _cx| {
+                                if let Some(img) = state.image.take() {
+                                    let _ = window.drop_image(img);
+                                }
+                            })
+                            .detach();
+                        created
+                    });
+                    (entity.clone(), entity)
+                },
+            );
 
-                if should_refresh_frame(elapsed, dirty, animate) {
-                    let time_secs = now
-                        .saturating_duration_since(state.started_at)
-                        .as_secs_f32();
-                    let dt_secs = if state.last_upload.is_some() {
-                        elapsed.as_secs_f32()
-                    } else {
-                        0.033
-                    };
-                    let bgra = state
-                        .field
-                        .render_bgra(theme, song_palette, time_secs, dt_secs);
-                    if let Some(next_image) = build_render_image(bgra) {
-                        if let Some(old_image) = state.image.replace(next_image) {
-                            let _ = window.drop_image(old_image);
-                        }
-                        state.last_upload = Some(now);
-                        state.last_theme = theme;
-                        state.last_palette = song_palette;
-                    }
+        let (image, old_image, keep_animating) = state_entity.update(cx, |state, _cx| {
+            let now = Instant::now();
+            let target = target_palette(theme, song_palette);
+            let transitioning = !stops_converged(state.field.current_stops(), target);
+            let dirty = state.image.is_none()
+                || state.last_theme != theme
+                || state.last_palette != song_palette;
+            let elapsed = state.last_upload.map_or(AMBIENT_FRAME_INTERVAL, |prev_at| {
+                now.saturating_duration_since(prev_at)
+            });
+            let active = animate || transitioning;
+
+            let mut evicted = None;
+            if should_refresh_frame(elapsed, dirty, active) {
+                let time_secs = now
+                    .saturating_duration_since(state.started_at)
+                    .as_secs_f32();
+                let dt_secs = if state.last_upload.is_some() {
+                    elapsed.as_secs_f32()
+                } else {
+                    0.033
+                };
+                let bgra = state
+                    .field
+                    .render_bgra(theme, song_palette, time_secs, dt_secs);
+                if let Some(next_image) = build_render_image(bgra) {
+                    evicted = state.image.replace(next_image);
+                    state.last_upload = Some(now);
+                    state.last_theme = theme;
+                    state.last_palette = song_palette;
                 }
+            }
+            let still_active = animate || !stops_converged(state.field.current_stops(), target);
+            (state.image.clone(), evicted, still_active)
+        });
 
-                if animate {
-                    window.request_animation_frame();
-                }
-
-                let current = state.image.clone();
-                (current, state)
-            },
-        );
-
+        if let Some(stale) = old_image {
+            let _ = window.drop_image(stale);
+        }
+        if keep_animating {
+            window.request_animation_frame();
+        }
         if let Some(render_image) = image {
             let _ = window.paint_image(bounds, Corners::all(px(0.0)), render_image, 0, false);
         }
     }
+}
+
+fn target_palette(theme: ThemeMode, song_palette: Option<SmokedPalette>) -> SmokedPalette {
+    match theme {
+        ThemeMode::Light => SmokedPalette::MONO_LIGHT,
+        ThemeMode::Song => song_palette.unwrap_or(SmokedPalette::MONO_DARK),
+        ThemeMode::Mono => SmokedPalette::MONO_DARK,
+    }
+}
+
+fn stops_converged(current: [[f32; 3]; 3], target: SmokedPalette) -> bool {
+    current.iter().zip(target.stops.iter()).all(|(cur, tgt)| {
+        (cur[0] - f32::from(tgt.r)).abs() < 0.75
+            && (cur[1] - f32::from(tgt.g)).abs() < 0.75
+            && (cur[2] - f32::from(tgt.b)).abs() < 0.75
+    })
 }
 
 /// Decide whether the `160x100` ambient texture should be re-rendered on this frame.
@@ -222,5 +260,9 @@ mod tests {
         let img = build_render_image(bytes).expect("160x100 BGRA must construct RenderImage");
         assert_eq!(img.frame_count(), 1);
         assert_eq!(img.as_bytes(0).map(<[u8]>::len), Some(AMBIENT_BYTE_LEN));
+        assert!(stops_converged(
+            field.current_stops(),
+            SmokedPalette::MONO_DARK
+        ));
     }
 }

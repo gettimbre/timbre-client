@@ -5,7 +5,7 @@ use gpui::{
     Bounds, FontWeight, Hsla, Pixels, ShapedLine, SharedString, TextRun, Window, point, px,
 };
 use timbre_client_core::{LyricsEngine, viewport_edge_alpha};
-use timbre_client_kernel::ThemeMode;
+use timbre_client_kernel::{LyricsLine, ThemeMode};
 
 /// Maximum vertical micro-lift applied to an illuminated word on the active line.
 pub const ACTIVE_WORD_LIFT_PX: f32 = 2.2;
@@ -19,7 +19,41 @@ pub(crate) struct ShapedWord {
 
 pub(crate) struct ShapedLyricLine {
     pub(crate) start_ms: Option<u64>,
+    pub(crate) max_ascent: f32,
+    pub(crate) max_descent: f32,
     pub(crate) words: Vec<ShapedWord>,
+}
+
+/// Extract display tokens and whether synthetic inter-word spaces should be
+/// inserted during layout.
+///
+/// Timbre server's Enhanced LRC parser emits verbatim spans whose concatenation
+/// equals `line.text` (including syllable fragments like `["Hold ", "on", "to "]`
+/// and leading-space fragments like `["Hold", " onto"]`). Verbatim spans are
+/// laid out back-to-back with zero synthetic spaces; pre-trimmed word tokens
+/// and plain synced lines receive space gaps between adjacent tokens.
+pub fn line_word_tokens(line: &LyricsLine) -> (Vec<&str>, bool) {
+    if line.words.is_empty() {
+        return (line.text.split_whitespace().collect(), true);
+    }
+    let tokens: Vec<&str> = line.words.iter().map(|cue| cue.text.as_str()).collect();
+    let has_whitespace = tokens
+        .iter()
+        .any(|token| token.chars().any(char::is_whitespace));
+    let total_len: usize = tokens.iter().map(|token| token.len()).sum();
+    let matches_line = total_len == line.text.len() && {
+        let mut cursor = 0;
+        tokens.iter().all(|token| {
+            let ok = line
+                .text
+                .get(cursor..cursor + token.len())
+                .is_some_and(|slice| slice == *token);
+            cursor += token.len();
+            ok
+        })
+    };
+    let insert_spaces = !has_whitespace && !matches_line;
+    (tokens, insert_spaces)
 }
 
 /// Pre-shape every word of `engine` once per track load or font size change.
@@ -53,31 +87,34 @@ pub(crate) fn shape_lyrics_once(
 
     let mut shaped_lines = Vec::with_capacity(engine.line_count());
     for line in &engine.track().lines {
-        let tokens: Vec<&str> = if line.words.is_empty() {
-            line.text.split_whitespace().collect()
-        } else {
-            line.words.iter().map(|cue| cue.text.as_str()).collect()
-        };
+        let (tokens, insert_spaces) = line_word_tokens(line);
         let mut cursor_x = 0.0_f32;
+        let mut max_ascent = 0.0_f32;
+        let mut max_descent = 0.0_f32;
         let mut shaped_words = Vec::with_capacity(tokens.len());
+
         for (idx, token) in tokens.iter().enumerate() {
             let text = SharedString::from((*token).to_owned());
             let run = make_run(text.len());
             let shaped = window
                 .text_system()
                 .shape_line(text, font_size, &[run], None);
+            max_ascent = max_ascent.max(f32::from(shaped.ascent));
+            max_descent = max_descent.max(f32::from(shaped.descent));
             let width = f32::from(shaped.width);
             shaped_words.push(ShapedWord {
                 shaped,
                 x_offset: cursor_x,
             });
             cursor_x += width;
-            if idx + 1 < tokens.len() && !token.ends_with(char::is_whitespace) {
+            if insert_spaces && idx + 1 < tokens.len() {
                 cursor_x += space_width;
             }
         }
         shaped_lines.push(ShapedLyricLine {
             start_ms: line.start_ms,
+            max_ascent,
+            max_descent,
             words: shaped_words,
         });
     }
@@ -113,25 +150,28 @@ pub(crate) fn paint_visible_lines(
         if line_bottom < vp_top || line_top > vp_bottom {
             continue;
         }
-        if let Some(start_ms) = shaped_line.start_ms {
-            targets.push((start_ms, line_top, line_bottom));
-        }
         let local_center = (line_top - vp_top) + line_height_px * 0.5;
         let edge_alpha = viewport_edge_alpha(local_center, vp_height, EDGE_FADE_MARGIN_PX);
         if edge_alpha <= 0.01 {
             continue;
         }
+        if let Some(start_ms) = shaped_line.start_ms {
+            targets.push((start_ms, line_top, line_bottom));
+        }
+
         let is_active = active_line == Some(line_idx);
         let line_alpha = line_distance_alpha(line_idx, active_line);
-        let word_states = engine.word_progress(line_idx, position_ms, duration_ms);
+        let active_words =
+            is_active.then(|| engine.word_progress(line_idx, position_ms, duration_ms));
+        let past_line = active_line.is_some_and(|act| line_idx < act);
+        let padding_top = (line_height_px - shaped_line.max_ascent - shaped_line.max_descent) * 0.5;
+        let uniform_baseline = padding_top + shaped_line.max_ascent;
 
         for (word_idx, word) in shaped_line.words.iter().enumerate() {
-            let progress = if is_active {
-                word_states.get(word_idx).map_or(0.0, |w| w.progress)
-            } else if active_line.is_some_and(|act| line_idx < act) {
-                1.0
-            } else {
-                0.0
+            let progress = match &active_words {
+                Some(words) => words.get(word_idx).map_or(0.0, |w| w.progress),
+                None if past_line => 1.0,
+                None => 0.0,
             };
             let lift = if is_active {
                 -ACTIVE_WORD_LIFT_PX * progress
@@ -142,8 +182,7 @@ pub(crate) fn paint_visible_lines(
             paint_shaped_word(
                 &word.shaped,
                 vp_left + word.x_offset,
-                line_top + lift,
-                line_height_px,
+                line_top + uniform_baseline + lift,
                 color,
                 window,
             );
@@ -154,15 +193,10 @@ pub(crate) fn paint_visible_lines(
 fn paint_shaped_word(
     shaped: &ShapedLine,
     origin_x: f32,
-    origin_y: f32,
-    line_height_px: f32,
+    baseline_y: f32,
     color: Hsla,
     window: &mut Window,
 ) {
-    let ascent = f32::from(shaped.ascent);
-    let descent = f32::from(shaped.descent);
-    let padding_top = (line_height_px - ascent - descent) * 0.5;
-    let baseline_y = origin_y + padding_top + ascent;
     for run in &shaped.runs {
         for glyph in &run.glyphs {
             let glyph_origin = point(
@@ -212,6 +246,7 @@ pub fn resolve_clicked_timestamp(targets: &[(u64, f32, f32)], click_y: f32) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
+    use timbre_client_kernel::WordCue;
 
     #[test]
     fn computes_scroll_target_line_attenuation_and_click_to_seek_hit_testing() {
@@ -225,5 +260,73 @@ mod tests {
         assert_eq!(resolve_clicked_timestamp(&targets, 120.0), Some(1_000));
         assert_eq!(resolve_clicked_timestamp(&targets, 175.0), Some(4_200));
         assert_eq!(resolve_clicked_timestamp(&targets, 250.0), None);
+    }
+
+    #[test]
+    fn preserves_verbatim_enhanced_lrc_syllables_and_leading_spaces() {
+        let syllables = LyricsLine {
+            start_ms: Some(1_000),
+            text: "Hold onto ".to_owned(),
+            words: vec![
+                WordCue {
+                    start_ms: 1_000,
+                    text: "Hold ".to_owned(),
+                },
+                WordCue {
+                    start_ms: 1_300,
+                    text: "on".to_owned(),
+                },
+                WordCue {
+                    start_ms: 1_600,
+                    text: "to ".to_owned(),
+                },
+            ],
+        };
+        let (toks, insert_spaces) = line_word_tokens(&syllables);
+        assert_eq!(toks, vec!["Hold ", "on", "to "]);
+        assert!(
+            !insert_spaces,
+            "verbatim syllable splits must not gain synthetic spaces"
+        );
+
+        let leading_space = LyricsLine {
+            start_ms: Some(2_000),
+            text: "Hold onto".to_owned(),
+            words: vec![
+                WordCue {
+                    start_ms: 2_000,
+                    text: "Hold".to_owned(),
+                },
+                WordCue {
+                    start_ms: 2_400,
+                    text: " onto".to_owned(),
+                },
+            ],
+        };
+        let (toks2, insert_spaces2) = line_word_tokens(&leading_space);
+        assert_eq!(toks2, vec!["Hold", " onto"]);
+        assert!(!insert_spaces2, "leading-space cues must not double-space");
+
+        let trimmed_words = LyricsLine {
+            start_ms: Some(3_000),
+            text: "Eternal blue machine".to_owned(),
+            words: vec![
+                WordCue {
+                    start_ms: 3_000,
+                    text: "Eternal".to_owned(),
+                },
+                WordCue {
+                    start_ms: 3_600,
+                    text: "blue".to_owned(),
+                },
+                WordCue {
+                    start_ms: 4_200,
+                    text: "machine".to_owned(),
+                },
+            ],
+        };
+        let (toks3, insert_spaces3) = line_word_tokens(&trimmed_words);
+        assert_eq!(toks3, vec!["Eternal", "blue", "machine"]);
+        assert!(insert_spaces3, "pre-trimmed word tokens require space gaps");
     }
 }

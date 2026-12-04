@@ -1,5 +1,6 @@
-//! `names`: every `FailureCode::new(...)` and `LogEvent::new(...)` outside tests
-//! is declared once across the workspace and carries its crate prefix.
+//! `names`: every `FailureCode` and `LogEvent` declaration (`new` or `try_new`,
+//! including raw string literals) outside tests is declared once across the
+//! workspace and carries its crate prefix.
 
 use super::metadata::Package;
 use super::{Source, Violation};
@@ -42,11 +43,17 @@ struct Declaration<'a> {
     line: usize,
 }
 
+fn is_test_path(path: &str) -> bool {
+    path.split('/').any(|segment| segment == "tests")
+        || path == "tests.rs"
+        || path.ends_with("/tests.rs")
+}
+
 pub(crate) fn check(packages: &[Package], sources: &[Source<'_>]) -> Vec<Violation> {
     let mut violations = Vec::new();
     let mut declared: Vec<(String, Namespace, String, usize)> = Vec::new();
     for file in sources {
-        if file.path.split('/').any(|segment| segment == "tests") {
+        if is_test_path(file.path) {
             continue;
         }
         let skip = test_items(&file.tokens);
@@ -173,9 +180,10 @@ fn declarations<'a>(tokens: &[Token<'a>], skip: &[bool]) -> Vec<Declaration<'a>>
             Some(namespace) if first.kind == Kind::Ident => namespace,
             _ => continue,
         };
+        let is_ctor = ident(fourth, "new") || ident(fourth, "try_new");
         if !punct(second, ":")
             || !punct(third, ":")
-            || !ident(fourth, "new")
+            || !is_ctor
             || !punct(fifth, "(")
             || sixth.kind != Kind::Str
         {
@@ -190,7 +198,25 @@ fn declarations<'a>(tokens: &[Token<'a>], skip: &[bool]) -> Vec<Declaration<'a>>
     found
 }
 
+/// Extract inner string content from normal (`"..."`) or raw (`r#"..."#`) literals.
 fn unquote(text: &str) -> &str {
+    if let Some(rest) = text.strip_prefix('r') {
+        let hashes = rest.bytes().take_while(|b| *b == b'#').count();
+        if let Some(after_open) = rest.get(hashes..).and_then(|s| s.strip_prefix('"'))
+            && after_open.len() > hashes
+        {
+            let tail_start = after_open.len() - hashes - 1;
+            if after_open.as_bytes().get(tail_start) == Some(&b'"')
+                && after_open
+                    .as_bytes()
+                    .get(tail_start + 1..)
+                    .is_some_and(|suffix| suffix.iter().all(|b| *b == b'#'))
+                && let Some(inner) = after_open.get(..tail_start)
+            {
+                return inner;
+            }
+        }
+    }
     let inner = text.strip_prefix('"').unwrap_or(text);
     inner.strip_suffix('"').unwrap_or(inner)
 }
@@ -219,7 +245,7 @@ mod tests {
     }
 
     #[test]
-    fn enforces_crate_prefix_and_uniqueness() {
+    fn enforces_prefix_uniqueness_try_new_raw_strings_and_skips_tests_rs() {
         let wrong = source(
             "crates/core/src/failures.rs",
             "pub const F: FailureCode = FailureCode::new(\"kernel.oops\");\n",
@@ -228,16 +254,34 @@ mod tests {
         assert_eq!(violations.len(), 1);
         assert!(violations[0].message.contains("must start with `core.`"));
 
+        let raw_try = source(
+            "crates/core/src/a.rs",
+            "const E: Option<LogEvent> = LogEvent::try_new(r#\"kernel.sneaky\"#);\n",
+        );
+        let raw_violations = check(&packages(), &[raw_try]);
+        assert_eq!(raw_violations.len(), 1);
+        assert!(
+            raw_violations[0]
+                .message
+                .contains("must start with `core.`")
+        );
+
         let dup_a = source(
             "crates/core/src/a.rs",
             "pub const E: LogEvent = LogEvent::new(\"core.started\");\n",
         );
         let dup_b = source(
             "crates/core/src/b.rs",
-            "pub const F: LogEvent = LogEvent::new(\"core.started\");\n",
+            "pub const F: Option<LogEvent> = LogEvent::try_new(r\"core.started\");\n",
         );
         let dup_violations = check(&packages(), &[dup_a, dup_b]);
         assert_eq!(dup_violations.len(), 1);
         assert!(dup_violations[0].message.contains("already declared"));
+
+        let test_mod = source(
+            "crates/core/src/queue/tests.rs",
+            "const X: LogEvent = LogEvent::new(\"kernel.fixture\");\n",
+        );
+        assert!(check(&packages(), &[test_mod]).is_empty());
     }
 }

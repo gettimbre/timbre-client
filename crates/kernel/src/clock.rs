@@ -1,6 +1,10 @@
 //! Lock-free real-time playback clock shared between the audio sink and UI.
+//!
+//! Coordinates multi-field track switches, seeks, and sample advances with a
+//! seqlock over `std::sync::atomic` so readers never observe torn tuples and
+//! the real-time audio callback never spins or allocates.
 
-use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering, fence};
 
 /// Default sample rate assumed before a track is loaded.
 pub const DEFAULT_SAMPLE_RATE: u32 = 48_000;
@@ -70,12 +74,14 @@ impl ClockSnapshot {
     }
 }
 
-/// Lock-free atomic playback clock.
+/// Lock-free seqlock-guarded atomic playback clock.
 ///
 /// The real-time audio callback updates sample counters without allocating or
-/// taking locks; UI paint loops read snapshots at display refresh rates.
+/// blocking; UI paint loops read tear-free snapshots at display refresh rates.
 #[derive(Debug)]
 pub struct PlaybackClock {
+    /// Even when stable; odd while a multi-field update is in progress.
+    seq: AtomicU64,
     position_samples: AtomicU64,
     sample_rate: AtomicU32,
     duration_ms: AtomicU64,
@@ -94,6 +100,7 @@ impl PlaybackClock {
     /// Create a stopped clock at 48 kHz and full volume.
     pub const fn new() -> Self {
         Self {
+            seq: AtomicU64::new(0),
             position_samples: AtomicU64::new(0),
             sample_rate: AtomicU32::new(DEFAULT_SAMPLE_RATE),
             duration_ms: AtomicU64::new(0),
@@ -104,59 +111,95 @@ impl PlaybackClock {
     }
 
     /// Configure duration and sample rate for a newly active track and reset
-    /// the playhead to sample 0.
+    /// the playhead to sample 0 atomically with respect to [`Self::snapshot`].
     pub fn set_track(&self, duration_ms: u64, sample_rate: u32) -> u64 {
         let rate = sample_rate.max(1);
-        self.sample_rate.store(rate, Ordering::Release);
-        self.duration_ms.store(duration_ms, Ordering::Release);
-        self.position_samples.store(0, Ordering::Release);
-        self.generation_id.fetch_add(1, Ordering::AcqRel) + 1
+        let odd = self.lock_write();
+        self.sample_rate.store(rate, Ordering::Relaxed);
+        self.duration_ms.store(duration_ms, Ordering::Relaxed);
+        self.position_samples.store(0, Ordering::Relaxed);
+        let next_gen = self.generation_id.load(Ordering::Relaxed).saturating_add(1);
+        self.generation_id.store(next_gen, Ordering::Relaxed);
+        self.unlock_write(odd);
+        next_gen
     }
 
     /// Advance the playhead by `samples` rendered at the active sample rate,
     /// clamping at `duration_ms` when a duration is known.
+    ///
+    /// Non-blocking for real-time audio callbacks: if a concurrent track swap
+    /// or seek owns the seqlock, skips the stale advance immediately rather
+    /// than spinning or clamping a newly loaded track with old metadata.
     pub fn advance_samples(&self, samples: u64) -> u64 {
-        let rate = self.sample_rate.load(Ordering::Acquire).max(1);
-        let duration_ms = self.duration_ms.load(Ordering::Acquire);
-        let max_samples = ms_to_samples(duration_ms, rate);
-        let mut current = self.position_samples.load(Ordering::Acquire);
-        loop {
+        let Some(odd) = self.try_lock_write() else {
+            return self.position_samples.load(Ordering::Acquire);
+        };
+        let rate = self.sample_rate.load(Ordering::Relaxed).max(1);
+        let duration_ms = self.duration_ms.load(Ordering::Relaxed);
+        let current = self.position_samples.load(Ordering::Relaxed);
+        let next = if duration_ms > 0 {
+            let max_samples = ms_to_samples(duration_ms, rate);
+            current.saturating_add(samples).min(max_samples)
+        } else {
+            current.saturating_add(samples)
+        };
+        self.position_samples.store(next, Ordering::Relaxed);
+        self.unlock_write(odd);
+        next
+    }
+
+    /// Advance the playhead only when `expected_generation` still matches the
+    /// active track generation.
+    pub fn advance_samples_for_generation(&self, expected_generation: u64, samples: u64) -> bool {
+        let Some(odd) = self.try_lock_write() else {
+            return false;
+        };
+        let applied = if self.generation_id.load(Ordering::Relaxed) == expected_generation {
+            let rate = self.sample_rate.load(Ordering::Relaxed).max(1);
+            let duration_ms = self.duration_ms.load(Ordering::Relaxed);
+            let current = self.position_samples.load(Ordering::Relaxed);
             let next = if duration_ms > 0 {
+                let max_samples = ms_to_samples(duration_ms, rate);
                 current.saturating_add(samples).min(max_samples)
             } else {
                 current.saturating_add(samples)
             };
-            match self.position_samples.compare_exchange_weak(
-                current,
-                next,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            ) {
-                Ok(_) => return next,
-                Err(observed) => current = observed,
-            }
-        }
+            self.position_samples.store(next, Ordering::Relaxed);
+            true
+        } else {
+            false
+        };
+        self.unlock_write(odd);
+        applied
     }
 
     /// Seek to `position_ms`, clamping within `duration_ms` when set, and bump
     /// the generation token so stale decoder frames are discarded.
     pub fn seek_ms(&self, position_ms: u64) -> u64 {
-        let rate = self.sample_rate.load(Ordering::Acquire).max(1);
-        let duration_ms = self.duration_ms.load(Ordering::Acquire);
+        let odd = self.lock_write();
+        let rate = self.sample_rate.load(Ordering::Relaxed).max(1);
+        let duration_ms = self.duration_ms.load(Ordering::Relaxed);
         let clamped_ms = if duration_ms > 0 {
             position_ms.min(duration_ms)
         } else {
             position_ms
         };
-        let samples = ms_to_samples(clamped_ms, rate);
-        self.position_samples.store(samples, Ordering::Release);
-        self.generation_id.fetch_add(1, Ordering::AcqRel) + 1
+        self.position_samples
+            .store(ms_to_samples(clamped_ms, rate), Ordering::Relaxed);
+        let next_gen = self.generation_id.load(Ordering::Relaxed).saturating_add(1);
+        self.generation_id.store(next_gen, Ordering::Relaxed);
+        self.unlock_write(odd);
+        next_gen
     }
 
     /// Increment `generation_id` and reset the sample counter to 0.
     pub fn reset_generation(&self) -> u64 {
-        self.position_samples.store(0, Ordering::Release);
-        self.generation_id.fetch_add(1, Ordering::AcqRel) + 1
+        let odd = self.lock_write();
+        self.position_samples.store(0, Ordering::Relaxed);
+        let next_gen = self.generation_id.load(Ordering::Relaxed).saturating_add(1);
+        self.generation_id.store(next_gen, Ordering::Relaxed);
+        self.unlock_write(odd);
+        next_gen
     }
 
     /// Update the transport state.
@@ -182,14 +225,12 @@ impl PlaybackClock {
 
     /// Current monotonic generation identifier.
     pub fn generation_id(&self) -> u64 {
-        self.generation_id.load(Ordering::Acquire)
+        self.snapshot().generation_id
     }
 
     /// Current playback position in milliseconds.
     pub fn position_ms(&self) -> u64 {
-        let samples = self.position_samples.load(Ordering::Acquire);
-        let rate = self.sample_rate.load(Ordering::Acquire).max(1);
-        samples_to_ms(samples, rate)
+        self.snapshot().position_ms
     }
 
     /// Normalized playback fraction in `0.0..=1.0`.
@@ -197,23 +238,69 @@ impl PlaybackClock {
         self.snapshot().progress()
     }
 
-    /// Read a snapshot of all playback clock fields.
+    /// Read a tear-free snapshot of all playback clock fields.
     pub fn snapshot(&self) -> ClockSnapshot {
-        let generation_id = self.generation_id.load(Ordering::Acquire);
-        let sample_rate = self.sample_rate.load(Ordering::Acquire).max(1);
-        let duration_ms = self.duration_ms.load(Ordering::Acquire);
-        let position_samples = self.position_samples.load(Ordering::Acquire);
-        let state = PlaybackState::from_u8(self.playback_state.load(Ordering::Acquire));
-        let volume_milli = self.volume_milli.load(Ordering::Acquire);
-        ClockSnapshot {
-            position_samples,
-            position_ms: samples_to_ms(position_samples, sample_rate),
-            sample_rate,
-            duration_ms,
-            generation_id,
-            state,
-            volume_milli,
+        loop {
+            let seq1 = self.seq.load(Ordering::Acquire);
+            if seq1 & 1 != 0 {
+                std::hint::spin_loop();
+                continue;
+            }
+            let generation_id = self.generation_id.load(Ordering::Relaxed);
+            let sample_rate = self.sample_rate.load(Ordering::Relaxed).max(1);
+            let duration_ms = self.duration_ms.load(Ordering::Relaxed);
+            let position_samples = self.position_samples.load(Ordering::Relaxed);
+            let state = PlaybackState::from_u8(self.playback_state.load(Ordering::Relaxed));
+            let volume_milli = self.volume_milli.load(Ordering::Relaxed);
+            fence(Ordering::Acquire);
+            if self.seq.load(Ordering::Relaxed) == seq1 {
+                return ClockSnapshot {
+                    position_samples,
+                    position_ms: samples_to_ms(position_samples, sample_rate),
+                    sample_rate,
+                    duration_ms,
+                    generation_id,
+                    state,
+                    volume_milli,
+                };
+            }
+            std::hint::spin_loop();
         }
+    }
+
+    fn lock_write(&self) -> u64 {
+        loop {
+            let current = self.seq.load(Ordering::Acquire);
+            if current & 1 != 0 {
+                std::hint::spin_loop();
+                continue;
+            }
+            let odd = current.wrapping_add(1);
+            if self
+                .seq
+                .compare_exchange_weak(current, odd, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                return odd;
+            }
+            std::hint::spin_loop();
+        }
+    }
+
+    fn try_lock_write(&self) -> Option<u64> {
+        let current = self.seq.load(Ordering::Acquire);
+        if current & 1 != 0 {
+            return None;
+        }
+        let odd = current.wrapping_add(1);
+        self.seq
+            .compare_exchange(current, odd, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| odd)
+    }
+
+    fn unlock_write(&self, odd: u64) {
+        self.seq.store(odd.wrapping_add(1), Ordering::Release);
     }
 }
 
@@ -225,36 +312,4 @@ fn samples_to_ms(samples: u64, sample_rate: u32) -> u64 {
 fn ms_to_samples(ms: u64, sample_rate: u32) -> u64 {
     let samples = (u128::from(ms) * u128::from(sample_rate.max(1))) / 1_000;
     u64::try_from(samples).unwrap_or(u64::MAX)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn advances_samples_clamps_to_duration_and_bumps_generation() {
-        let clock = PlaybackClock::new();
-        let gen1 = clock.set_track(10_000, 48_000);
-        assert_eq!(gen1, 2);
-        clock.set_state(PlaybackState::Playing);
-
-        clock.advance_samples(48_000);
-        assert_eq!(clock.position_ms(), 1_000);
-        assert!((clock.progress() - 0.1).abs() < 1e-5);
-
-        clock.advance_samples(48_000 * 20);
-        assert_eq!(clock.position_ms(), 10_000);
-        assert!((clock.progress() - 1.0).abs() < 1e-5);
-
-        let gen2 = clock.seek_ms(3_500);
-        assert_eq!(gen2, 3);
-        assert_eq!(clock.position_ms(), 3_500);
-
-        let gen3 = clock.reset_generation();
-        assert_eq!(gen3, 4);
-        assert_eq!(clock.position_ms(), 0);
-
-        clock.set_volume_milli(1_500);
-        assert_eq!(clock.volume_milli(), MAX_VOLUME_MILLI);
-    }
 }

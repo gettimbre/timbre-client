@@ -1,17 +1,19 @@
-//! Zero-rebuild interactive timeline scrubber reading `Arc<PlaybackClock>`.
+//! Zero-rebuild interactive click-and-drag timeline scrubber reading
+//! `Arc<PlaybackClock>`.
 
 use crate::theme::tokens_for;
 use gpui::{
     App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior,
-    InspectorElementId, IntoElement, LayoutId, Length, MouseButton, MouseDownEvent, Pixels, Style,
-    Window, fill, point, px, size,
+    InspectorElementId, IntoElement, LayoutId, Length, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Style, Window, fill, point, px, size,
 };
 use std::panic::Location;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use timbre_client_kernel::{PlaybackClock, PlaybackState, ThemeMode};
 
-/// Horizontal scrubber painted directly via `window.paint_quad` and
-/// `window.request_animation_frame()` with zero `Entity::notify()` rebuilds.
+/// Horizontal scrubber painted directly via `window.paint_quad` with full
+/// click-and-drag scrubbing inside its dedicated leaf view.
 pub struct ScrubberElement {
     id: ElementId,
     clock: Arc<PlaybackClock>,
@@ -76,7 +78,7 @@ impl Element for ScrubberElement {
 
     fn paint(
         &mut self,
-        _id: Option<&GlobalElementId>,
+        id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         _request_layout: &mut Self::RequestLayoutState,
@@ -84,6 +86,17 @@ impl Element for ScrubberElement {
         window: &mut Window,
         _cx: &mut App,
     ) {
+        let dragging = match id {
+            Some(global_id) => window.with_element_state::<Arc<AtomicBool>, Arc<AtomicBool>>(
+                global_id,
+                |prev, _| {
+                    let flag = prev.unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
+                    (Arc::clone(&flag), flag)
+                },
+            ),
+            None => Arc::new(AtomicBool::new(false)),
+        };
+
         let snap = self.clock.snapshot();
         let progress = snap.progress();
         let tokens = tokens_for(self.theme);
@@ -119,32 +132,78 @@ impl Element for ScrubberElement {
         };
         window.paint_quad(fill(thumb_bounds, tokens.accent));
 
-        if snap.state == PlaybackState::Playing {
+        if snap.state == PlaybackState::Playing || dragging.load(Ordering::Acquire) {
             window.request_animation_frame();
         }
 
-        let clock = Arc::clone(&self.clock);
-        let hitbox_clone = hitbox.clone();
-        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _cx| {
-            if phase != DispatchPhase::Bubble
-                || event.button != MouseButton::Left
-                || !hitbox_clone.is_hovered(window)
-            {
-                return;
-            }
-            let target_ms = seek_ms_from_click(
-                origin_x,
-                width_px,
-                f32::from(event.position.x),
-                clock.snapshot().duration_ms,
-            );
-            clock.seek_ms(target_ms);
-            window.request_animation_frame();
-        });
+        register_scrub_listeners(
+            window,
+            hitbox.clone(),
+            &self.clock,
+            dragging,
+            origin_x,
+            width_px,
+        );
     }
 }
 
-/// Convert a horizontal click position on the scrubber into a millisecond offset.
+fn register_scrub_listeners(
+    window: &mut Window,
+    hitbox: Hitbox,
+    clock: &Arc<PlaybackClock>,
+    dragging: Arc<AtomicBool>,
+    origin_x: f32,
+    width_px: f32,
+) {
+    let down_clock = Arc::clone(clock);
+    let down_drag = Arc::clone(&dragging);
+    window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _cx| {
+        if phase != DispatchPhase::Bubble
+            || event.button != MouseButton::Left
+            || !hitbox.is_hovered(window)
+        {
+            return;
+        }
+        down_drag.store(true, Ordering::Release);
+        let target_ms = seek_ms_from_click(
+            origin_x,
+            width_px,
+            f32::from(event.position.x),
+            down_clock.snapshot().duration_ms,
+        );
+        down_clock.seek_ms(target_ms);
+        window.request_animation_frame();
+    });
+
+    let move_clock = Arc::clone(clock);
+    let move_drag = Arc::clone(&dragging);
+    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _cx| {
+        if phase != DispatchPhase::Bubble || !move_drag.load(Ordering::Acquire) {
+            return;
+        }
+        if event.pressed_button != Some(MouseButton::Left) {
+            move_drag.store(false, Ordering::Release);
+            return;
+        }
+        let target_ms = seek_ms_from_click(
+            origin_x,
+            width_px,
+            f32::from(event.position.x),
+            move_clock.snapshot().duration_ms,
+        );
+        move_clock.seek_ms(target_ms);
+        window.request_animation_frame();
+    });
+
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, _window, _cx| {
+        if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
+            dragging.store(false, Ordering::Release);
+        }
+    });
+}
+
+/// Convert a horizontal click or drag coordinate on the scrubber into a
+/// clamped millisecond timestamp.
 pub fn seek_ms_from_click(left_x: f32, width: f32, click_x: f32, duration_ms: u64) -> u64 {
     if width <= 0.0 || duration_ms == 0 {
         return 0;
@@ -165,7 +224,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn maps_click_coordinates_to_clamped_seek_timestamps() {
+    fn maps_click_and_drag_coordinates_to_clamped_seek_timestamps() {
         assert_eq!(seek_ms_from_click(100.0, 200.0, 100.0, 40_000), 0);
         assert_eq!(seek_ms_from_click(100.0, 200.0, 200.0, 40_000), 20_000);
         assert_eq!(seek_ms_from_click(100.0, 200.0, 350.0, 40_000), 40_000);
