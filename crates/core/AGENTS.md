@@ -3,9 +3,9 @@
 ## Purpose
 
 Implements pure, headless, UI-agnostic client state machines and deterministic
-render math: `QueueEngine`, `LyricsEngine` + `SpringScroll`, `RecoveryRouter`,
-`SearchIndex` + `fold_text`, `OutboxQueue`, `SyncCoordinator`, `AmbientField`,
-and `SphereProjector`.
+render math: `PlaybackSession` + `ScrobbleTracker`, `QueueEngine`,
+`LyricsEngine` + `SpringScroll`, `RecoveryRouter`, `SearchIndex` + `fold_text`,
+`OutboxQueue`, `SyncCoordinator`, `AmbientField`, and `SphereProjector`.
 
 ## Dependencies
 

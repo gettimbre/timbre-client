@@ -1,0 +1,151 @@
+//! Bounded 256 KiB chunk LRU random-access media source over HTTP `Range` requests.
+
+use crate::events::log_events;
+use std::collections::{HashMap, VecDeque};
+use std::io;
+use std::sync::{Arc, Mutex, PoisonError};
+use timbre_backend_api::TimbreApiBackend;
+use timbre_client_kernel::{Backend, Level, LogValue, Logger, TrackId};
+use timbre_edge_audio_dsp::{AbortToken, RandomAccessMedia};
+
+const RANGE_CHUNK_BYTES: u64 = 256 * 1024;
+const RANGE_CACHE_MAX_CHUNKS: usize = 16;
+
+struct RangeCacheState {
+    order: VecDeque<u64>,
+    chunks: HashMap<u64, Vec<u8>>,
+    etag: Option<String>,
+}
+
+/// Bounded 256 KiB chunk LRU random-access media source over `/api/v1/stream/{id}`
+/// HTTP `Range` requests.
+///
+/// Serves forward/tail seeks (`find_last_granule`, scrubber jumps, live DAC rate
+/// re-seeks) in a single Range request without background feeder threads and
+/// checks `AbortToken` cleanly on track switches.
+pub(crate) struct HttpRangeMediaSource {
+    backend: Arc<TimbreApiBackend>,
+    track_id: TrackId,
+    total_size: u64,
+    cache: Mutex<RangeCacheState>,
+    logger: Arc<dyn Logger>,
+}
+
+impl HttpRangeMediaSource {
+    pub(crate) fn new(
+        backend: Arc<TimbreApiBackend>,
+        track_id: TrackId,
+        total_size: u64,
+        logger: Arc<dyn Logger>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            backend,
+            track_id,
+            total_size,
+            cache: Mutex::new(RangeCacheState {
+                order: VecDeque::with_capacity(RANGE_CACHE_MAX_CHUNKS),
+                chunks: HashMap::with_capacity(RANGE_CACHE_MAX_CHUNKS),
+                etag: None,
+            }),
+            logger,
+        })
+    }
+
+    fn copy_from_cached(
+        &self,
+        chunk_idx: u64,
+        offset_in_chunk: usize,
+        dst: &mut [u8],
+    ) -> Option<usize> {
+        let mut guard = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
+        let data = guard.chunks.get(&chunk_idx)?;
+        let avail = data.len().saturating_sub(offset_in_chunk);
+        let count = avail.min(dst.len());
+        if let (Some(src), Some(out)) = (
+            data.get(offset_in_chunk..offset_in_chunk + count),
+            dst.get_mut(..count),
+        ) {
+            out.copy_from_slice(src);
+        }
+        if let Some(pos) = guard.order.iter().position(|&k| k == chunk_idx) {
+            let _ = guard.order.remove(pos);
+        }
+        guard.order.push_back(chunk_idx);
+        Some(count)
+    }
+
+    fn insert_chunk(&self, chunk_idx: u64, data: Vec<u8>, etag: Option<String>) {
+        let mut guard = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
+        if etag.is_some() {
+            guard.etag = etag;
+        }
+        if guard.chunks.insert(chunk_idx, data).is_none() {
+            guard.order.push_back(chunk_idx);
+        }
+        while guard.chunks.len() > RANGE_CACHE_MAX_CHUNKS {
+            if let Some(oldest) = guard.order.pop_front() {
+                guard.chunks.remove(&oldest);
+            }
+        }
+    }
+}
+
+impl RandomAccessMedia for HttpRangeMediaSource {
+    fn byte_len(&self) -> Option<u64> {
+        Some(self.total_size)
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8], abort: &AbortToken) -> io::Result<usize> {
+        abort.check()?;
+        if buf.is_empty() || offset >= self.total_size {
+            return Ok(0);
+        }
+        let chunk_idx = offset / RANGE_CHUNK_BYTES;
+        let offset_in_chunk = usize::try_from(offset % RANGE_CHUNK_BYTES).unwrap_or(0);
+        if let Some(n) = self.copy_from_cached(chunk_idx, offset_in_chunk, buf) {
+            return Ok(n);
+        }
+
+        let etag = {
+            let guard = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
+            guard.etag.clone()
+        };
+        let chunk_start = chunk_idx.saturating_mul(RANGE_CHUNK_BYTES);
+        let chunk_end = chunk_start
+            .saturating_add(RANGE_CHUNK_BYTES)
+            .saturating_sub(1)
+            .min(self.total_size.saturating_sub(1));
+
+        let fetched = self
+            .backend
+            .stream_range(&self.track_id, chunk_start, chunk_end, etag.as_deref())
+            .map_err(|err| {
+                self.logger.emit(
+                    Level::Debug,
+                    log_events::STREAM_FINISHED,
+                    &[
+                        ("track_id", self.track_id.as_str().log_value()),
+                        ("bytes", offset.log_value()),
+                        ("outcome", "error".log_value()),
+                    ],
+                );
+                io::Error::other(err.public_message)
+            })?;
+        abort.check()?;
+
+        // Handle 200 OK full payload gracefully when chunk_start > 0.
+        if fetched.content_range_start == 0 && chunk_start > 0 {
+            let start_u = usize::try_from(chunk_start).unwrap_or(fetched.data.len());
+            let end_u = usize::try_from(chunk_end.saturating_add(1))
+                .unwrap_or(fetched.data.len())
+                .min(fetched.data.len());
+            let slice = fetched.data.get(start_u..end_u).unwrap_or(&[]).to_vec();
+            self.insert_chunk(chunk_idx, slice, fetched.etag);
+        } else {
+            self.insert_chunk(chunk_idx, fetched.data, fetched.etag);
+        }
+        Ok(self
+            .copy_from_cached(chunk_idx, offset_in_chunk, buf)
+            .unwrap_or(0))
+    }
+}

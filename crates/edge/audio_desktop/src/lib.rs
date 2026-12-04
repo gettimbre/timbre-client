@@ -7,6 +7,7 @@
 pub mod adapter;
 pub mod devices;
 pub mod driver;
+mod driver_state;
 pub mod events;
 mod stream;
 

@@ -36,8 +36,8 @@ pub use model_browse::{
 };
 pub use model_media::{
     ArtworkFetch, AuthCredential, AuthMe, AuthMode, Capabilities, DeviceInfo, LogoutOutcome,
-    ScanStatus, StreamDecision, StreamHead, StreamProfile, StreamRangeChunk, StreamSource,
-    TranscodeCodec, TranscodeRequest, TranscodeStreamChunk, TranscodeTarget,
+    ReplayGainMode, ScanStatus, StreamDecision, StreamHead, StreamProfile, StreamRangeChunk,
+    StreamSource, TranscodeCodec, TranscodeRequest, TranscodeStreamChunk, TranscodeTarget,
 };
 pub use model_sync::{
     ActivitySyncPage, ActivityTombstone, ActivityTombstoneKind, CatalogEntityKind, CatalogSyncPage,

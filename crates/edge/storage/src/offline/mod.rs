@@ -10,9 +10,10 @@ use crate::events::{db_err, failures, io_err};
 use crate::store::SqliteStorage;
 use crate::sync_io::to_i64;
 use blobs::{query_job_by_id, query_job_by_track};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::fs::{File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
+use std::path::Path;
 use timbre_client_kernel::{
     ClientFailure, DownloadJob, DownloadStatus, Fallible, RecoveryKind, ServerId, TrackId,
 };
@@ -48,49 +49,16 @@ impl SqliteStorage {
                 "Download job id is already assigned to a different track.",
             )));
         }
-        if let Some(mut existing) = query_job_by_track(&conn, track_id)? {
-            let safe_temp = validate_single_filename(&existing.temp_file)?;
-            let part_path = profile.blobs_dir.join(safe_temp);
-            let validator_changed = validator.is_some()
-                && existing.validator.is_some()
-                && existing.validator.as_deref() != validator;
-            if validator_changed {
-                File::create(&part_path)
-                    .map_err(|err| io_err("truncating stale download .part file", &err))?;
-                existing.bytes_done = 0;
-                existing.total_bytes = total_bytes;
-                existing.etag = etag.map(str::to_owned);
-                existing.validator = validator.map(str::to_owned);
-            } else {
-                existing.bytes_done = std::fs::metadata(&part_path).map_or(0, |m| m.len());
-                if existing.total_bytes.is_none() {
-                    existing.total_bytes = total_bytes;
-                }
-                if existing.etag.is_none() {
-                    existing.etag = etag.map(str::to_owned);
-                }
-                if existing.validator.is_none() {
-                    existing.validator = validator.map(str::to_owned);
-                }
-            }
-            conn.execute(
-                "UPDATE download_jobs
-                 SET bytes_done = ?1, total_bytes = ?2, etag = ?3, validator = ?4, status = ?5, updated_at_ms = ?6
-                 WHERE id = ?7",
-                params![
-                    to_i64(existing.bytes_done),
-                    existing.total_bytes.map(to_i64),
-                    &existing.etag,
-                    &existing.validator,
-                    DownloadStatus::Downloading.as_str(),
-                    to_i64(now_ms),
-                    &existing.id
-                ],
-            )
-            .map_err(|err| db_err("reconciling download_jobs state", &err))?;
-            existing.status = DownloadStatus::Downloading;
-            existing.updated_at_ms = now_ms;
-            return Ok(existing);
+        if let Some(existing) = query_job_by_track(&conn, track_id)? {
+            return reconcile_existing_download(
+                &conn,
+                &profile.blobs_dir,
+                existing,
+                total_bytes,
+                etag,
+                validator,
+                now_ms,
+            );
         }
 
         let temp_file = format!("{}.part", sha256_hex(job_id.as_bytes()));
@@ -253,4 +221,64 @@ impl SqliteStorage {
         let conn = profile.lock_conn();
         query_job_by_track(&conn, track_id)
     }
+}
+
+fn reconcile_existing_download(
+    conn: &Connection,
+    blobs_dir: &Path,
+    mut existing: DownloadJob,
+    total_bytes: Option<u64>,
+    etag: Option<&str>,
+    validator: Option<&str>,
+    now_ms: u64,
+) -> Fallible<DownloadJob> {
+    let safe_temp = validate_single_filename(&existing.temp_file)?;
+    let part_path = blobs_dir.join(safe_temp);
+    let validator_changed = validator.is_some()
+        && existing.validator.is_some()
+        && existing.validator.as_deref() != validator;
+    let etag_changed =
+        etag.is_some() && existing.etag.is_some() && existing.etag.as_deref() != etag;
+    let total_changed = total_bytes.is_some()
+        && existing.total_bytes.is_some()
+        && existing.total_bytes != total_bytes;
+    let disk_len = std::fs::metadata(&part_path).map_or(0, |m| m.len());
+    let exceeds_target = total_bytes.is_some_and(|t| disk_len > t);
+    if validator_changed || etag_changed || total_changed || exceeds_target {
+        File::create(&part_path)
+            .map_err(|err| io_err("truncating stale download .part file", &err))?;
+        existing.bytes_done = 0;
+        existing.total_bytes = total_bytes;
+        existing.etag = etag.map(str::to_owned);
+        existing.validator = validator.map(str::to_owned);
+    } else {
+        existing.bytes_done = disk_len;
+        if existing.total_bytes.is_none() {
+            existing.total_bytes = total_bytes;
+        }
+        if existing.etag.is_none() {
+            existing.etag = etag.map(str::to_owned);
+        }
+        if existing.validator.is_none() {
+            existing.validator = validator.map(str::to_owned);
+        }
+    }
+    conn.execute(
+        "UPDATE download_jobs
+         SET bytes_done = ?1, total_bytes = ?2, etag = ?3, validator = ?4, status = ?5, updated_at_ms = ?6
+         WHERE id = ?7",
+        params![
+            to_i64(existing.bytes_done),
+            existing.total_bytes.map(to_i64),
+            &existing.etag,
+            &existing.validator,
+            DownloadStatus::Downloading.as_str(),
+            to_i64(now_ms),
+            &existing.id
+        ],
+    )
+    .map_err(|err| db_err("reconciling download_jobs state", &err))?;
+    existing.status = DownloadStatus::Downloading;
+    existing.updated_at_ms = now_ms;
+    Ok(existing)
 }

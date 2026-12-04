@@ -28,6 +28,18 @@ impl DecoderWorker {
         replay_gain: ReplayGain,
         duration_ms: u64,
     ) {
+        // Ignore stale fallbacks for a track superseded by a newer load or gapless promotion.
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|a| a.track_key != track_key)
+        {
+            return;
+        }
+        let active_key = self.control.loading_track_key.load(Ordering::Acquire);
+        if active_key != 0 && active_key != track_key {
+            return;
+        }
         // Take `self.active` upfront so a cancelled outgoing source can never
         // stay active and spin at 100% CPU on SOURCE_ABORTED if opening or
         // reconfiguring the fallback fails.

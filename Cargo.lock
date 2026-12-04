@@ -6405,6 +6405,15 @@ version = "0.0.0"
 name = "timbre-desktop"
 version = "0.0.0"
 dependencies = [
+ "timbre-backend-api",
+ "timbre-client-core",
+ "timbre-client-kernel",
+ "timbre-edge-audio-desktop",
+ "timbre-edge-audio-dsp",
+ "timbre-edge-http",
+ "timbre-edge-keychain",
+ "timbre-edge-palette",
+ "timbre-edge-storage",
  "timbre-ui-gpui",
 ]
 
@@ -6457,6 +6466,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "timbre-edge-palette"
+version = "0.0.0"
+dependencies = [
+ "image",
+ "timbre-client-kernel",
+]
+
+[[package]]
 name = "timbre-edge-storage"
 version = "0.0.0"
 dependencies = [
@@ -6475,6 +6492,9 @@ dependencies = [
  "image",
  "timbre-client-core",
  "timbre-client-kernel",
+ "timbre-edge-audio-desktop",
+ "timbre-edge-audio-dsp",
+ "timbre-edge-palette",
 ]
 
 [[package]]

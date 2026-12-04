@@ -29,6 +29,7 @@ pub(crate) enum WorkerCmd {
         replay_gain: ReplayGain,
         duration_ms: u64,
         start_offset_ms: u64,
+        origin_ms: u64,
         generation_id: u64,
     },
     PreloadNext {
@@ -212,6 +213,7 @@ impl DecoderWorker {
                 replay_gain,
                 duration_ms,
                 start_offset_ms,
+                origin_ms,
                 generation_id,
             } => self.cmd_load(
                 track_key,
@@ -219,6 +221,7 @@ impl DecoderWorker {
                 replay_gain,
                 duration_ms,
                 start_offset_ms,
+                origin_ms,
                 generation_id,
             ),
             WorkerCmd::PreloadNext {

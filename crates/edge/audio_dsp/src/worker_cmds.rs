@@ -9,12 +9,17 @@ use timbre_client_kernel::{Level, LogValue, ReplayGain};
 use crate::decode::TrackDecoder;
 use crate::events::{emit, failures, log_events};
 use crate::gain::compute_linear_gain;
+use crate::ogg_opus::ms_to_samples;
 use crate::resample::scale_frames_round;
 use crate::ring::{MarkerKind, TimelineMarker};
 use crate::source::{AbortToken, AudioSource};
 use crate::worker::{ActiveTrack, DecoderWorker, PreloadedTrack};
 
 impl DecoderWorker {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "load command unpacks track metadata, source, replay gain, seek/origin offsets, and generation"
+    )]
     pub(crate) fn cmd_load(
         &mut self,
         track_key: u64,
@@ -22,6 +27,7 @@ impl DecoderWorker {
         replay_gain: ReplayGain,
         duration_ms: u64,
         start_offset_ms: u64,
+        origin_ms: u64,
         generation_id: u64,
     ) {
         if self.control.target_generation.load(Ordering::Acquire) != generation_id {
@@ -52,11 +58,12 @@ impl DecoderWorker {
             }
         };
 
-        let start_out_sample = if start_offset_ms > 0 {
-            match decoder.seek_ms(start_offset_ms) {
-                Ok(src_sample) => {
-                    scale_frames_round(src_sample, self.output_sample_rate, decoder.sample_rate())
-                }
+        let seek_delta_ms = start_offset_ms.saturating_sub(origin_ms);
+        let start_out_sample = if seek_delta_ms > 0 {
+            match decoder.seek_ms(seek_delta_ms) {
+                Ok(src_sample) => ms_to_samples(origin_ms, self.output_sample_rate).saturating_add(
+                    scale_frames_round(src_sample, self.output_sample_rate, decoder.sample_rate()),
+                ),
                 Err(err) => {
                     if err.code != failures::SOURCE_ABORTED {
                         self.report_decode_error(track_key, generation_id, err.code);
@@ -66,7 +73,7 @@ impl DecoderWorker {
                 }
             }
         } else {
-            0
+            ms_to_samples(origin_ms, self.output_sample_rate)
         };
 
         let effective_duration = if duration_ms > 0 {
@@ -110,7 +117,7 @@ impl DecoderWorker {
             duration_ms: effective_duration,
             emitted_out_frames: start_out_sample,
             track_start_ring_frame: self.produced_ring_frames,
-            decoder_origin_ms: 0,
+            decoder_origin_ms: origin_ms,
             generation_id,
             discard_out_frames: 0,
             fade_in_pos: 0,
@@ -310,6 +317,9 @@ impl DecoderWorker {
             gen_id,
         );
 
+        self.control
+            .loading_track_key
+            .store(next.track_key, Ordering::Release);
         self.control
             .promote_preload_cancel(Arc::clone(&next.cancel_flag));
         let linear_gain = compute_linear_gain(next.replay_gain, self.gain_config);

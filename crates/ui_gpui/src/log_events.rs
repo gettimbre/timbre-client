@@ -4,5 +4,11 @@ use timbre_client_kernel::LogEvent;
 
 /// The GPUI rendering spike window finished initializing.
 pub const SPIKE_WINDOW_OPENED: LogEvent = LogEvent::new("ui.spike_window_opened");
+/// The main Timbre desktop application window finished initializing.
+pub const APP_WINDOW_OPENED: LogEvent = LogEvent::new("ui.app_window_opened");
 /// User switched active client theme mode.
 pub const THEME_CHANGED: LogEvent = LogEvent::new("ui.theme_changed");
+/// User triggered a recovery surface action.
+pub const RECOVERY_ACTION: LogEvent = LogEvent::new("ui.recovery_action");
+/// Playback transitioned into or out of Opus 160 stall fallback.
+pub const STREAM_FALLBACK_STATE: LogEvent = LogEvent::new("ui.stream_fallback_state");

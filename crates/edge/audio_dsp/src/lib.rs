@@ -16,6 +16,7 @@ mod fade;
 pub mod gain;
 mod ogg_opus;
 mod ogg_seek;
+mod random_access;
 pub mod resample;
 pub mod ring;
 pub mod sink;
@@ -45,4 +46,7 @@ pub use ring::{
     SharedControl, TimelineMarker,
 };
 pub use sink::AudioSink;
-pub use source::{AbortToken, AudioSource, FileSource, MemorySource, StreamSource, StreamWriter};
+pub use source::{
+    AbortToken, AudioSource, FileSource, MemorySource, RandomAccessMedia, StreamSource,
+    StreamWriter,
+};

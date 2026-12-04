@@ -126,6 +126,15 @@ impl AudioEngine {
     /// # Errors
     /// Returns `audio_dsp.engine_closed` if the decoder worker has terminated.
     pub fn load(&self, request: LoadTrack) -> Fallible<u64> {
+        self.load_at_origin(request, 0)
+    }
+
+    /// Load a primary track whose encoded stream already starts at `origin_ms`
+    /// (for example a server-side transcoded stream reporting `X-Timbre-Start-Ms`).
+    ///
+    /// # Errors
+    /// Returns `audio_dsp.engine_closed` if the decoder worker has terminated.
+    pub fn load_at_origin(&self, request: LoadTrack, origin_ms: u64) -> Fallible<u64> {
         self.control
             .loading_track_key
             .store(request.track_key, Ordering::Release);
@@ -138,6 +147,7 @@ impl AudioEngine {
                 replay_gain: request.replay_gain,
                 duration_ms: request.duration_ms,
                 start_offset_ms: request.start_offset_ms,
+                origin_ms,
                 generation_id,
             })
             .map_err(|_| failures::engine_closed())?;
@@ -214,6 +224,11 @@ impl AudioEngine {
     /// # Errors
     /// Returns `audio_dsp.engine_closed` if the decoder worker has terminated.
     pub fn splice_fallback(&self, request: FallbackSplice) -> Fallible {
+        // Ignore stale fallbacks for tracks already superseded by a newer load or gapless promotion.
+        let active_key = self.control.loading_track_key.load(Ordering::Acquire);
+        if active_key != 0 && active_key != request.track_key {
+            return Ok(());
+        }
         let _ = self.control.cancel_active_source();
         self.cmd_tx
             .send(WorkerCmd::SpliceFallback {

@@ -24,6 +24,25 @@ impl ThemeMode {
             Self::Light => "Light",
         }
     }
+
+    /// Stable lowercase persistence key.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Mono => "mono",
+            Self::Song => "song",
+            Self::Light => "light",
+        }
+    }
+
+    /// Parse a persisted theme mode key.
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "mono" => Some(Self::Mono),
+            "song" => Some(Self::Song),
+            "light" => Some(Self::Light),
+            _ => None,
+        }
+    }
 }
 
 /// All 12 operational and recovery animation states of the 3D matrix sphere.

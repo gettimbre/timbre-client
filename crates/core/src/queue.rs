@@ -273,6 +273,16 @@ impl QueueEngine {
         self.current_track().cloned()
     }
 
+    /// Select the track at visible index `index`, bumping generation when valid.
+    pub fn jump_to(&mut self, index: usize) -> Option<TrackId> {
+        if index >= self.len() {
+            return None;
+        }
+        self.current_pos = Some(index);
+        self.bump_generation();
+        self.current_track().cloned()
+    }
+
     /// Step backward: restart the active track if `position_ms > 3000`, else
     /// move to the previous track (wrapping when [`RepeatMode::All`]).
     pub fn step_previous(&mut self, position_ms: u64) -> StepPrevious {

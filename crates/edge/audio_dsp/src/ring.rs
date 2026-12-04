@@ -205,6 +205,11 @@ impl SharedControl {
         self.target_generation.load(Ordering::Acquire)
     }
 
+    /// Current queue generation token used to invalidate stale preloads.
+    pub fn queue_generation(&self) -> u64 {
+        self.queue_generation.load(Ordering::Acquire)
+    }
+
     /// Most recent generation token observed by [`crate::AudioSink`].
     pub fn sink_active_generation(&self) -> u64 {
         self.sink_active_generation.load(Ordering::Acquire)
@@ -274,6 +279,14 @@ impl SharedControl {
         flag.store(false, Ordering::Release);
         guard.flag = Some(Arc::clone(flag));
         true
+    }
+
+    pub(crate) fn is_cancel_superseded(&self, cancel_seq: u64) -> bool {
+        let guard = self
+            .active_cancel
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        guard.seq > cancel_seq
     }
 
     pub(crate) fn install_preload_cancel(&self, flag: Arc<AtomicBool>) {

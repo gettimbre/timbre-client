@@ -7,6 +7,15 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+timbre-backend-api.workspace = true
+timbre-client-core.workspace = true
+timbre-client-kernel.workspace = true
+timbre-edge-audio-desktop.workspace = true
+timbre-edge-audio-dsp.workspace = true
+timbre-edge-http.workspace = true
+timbre-edge-keychain.workspace = true
+timbre-edge-palette.workspace = true
+timbre-edge-storage.workspace = true
 timbre-ui-gpui.workspace = true
 
 [lints]

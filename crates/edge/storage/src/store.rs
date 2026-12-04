@@ -83,7 +83,7 @@ impl ServerProfile {
 /// Strict per-server SQLite WAL mirror, offline bundle store, disk artwork store,
 /// outbox persistence, and TOFU pin store rooted at `<root>/profiles/<server_id>/`.
 pub struct SqliteStorage {
-    root: PathBuf,
+    pub(crate) root: PathBuf,
     profiles: Mutex<HashMap<String, Arc<ServerProfile>>>,
     logger: Arc<dyn Logger>,
     negative_art_ttl_ms: u64,

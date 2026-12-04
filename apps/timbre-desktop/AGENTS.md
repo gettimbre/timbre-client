@@ -2,21 +2,34 @@
 
 ## Purpose
 
-Thin desktop binary composition root launching the GPUI application shell on
-Windows, macOS, and Linux.
+Desktop binary composition root wiring `kernel`, `core`, `edge/*`,
+`backends/timbre_api`, and `ui_gpui` into a playable pure-GPUI desktop
+application for Windows, macOS, and Linux.
 
 ## Dependencies
 
-- Workspace: `timbre-ui-gpui`.
+- Workspace: `timbre-client-kernel`, `timbre-client-core`,
+  `timbre-backend-api`, `timbre-edge-audio-desktop`, `timbre-edge-audio-dsp`,
+  `timbre-edge-http`, `timbre-edge-keychain`, `timbre-edge-palette`,
+  `timbre-edge-storage`, `timbre-ui-gpui`.
 - Zero direct external dependencies.
 
 ## Invariants
 
-- Contains no business logic, rendering code, or direct external crate imports;
-  delegates execution to `timbre_ui_gpui`.
-- Must build cleanly on Windows with `cargo build -p timbre-desktop --locked`.
+- Implements `timbre_ui_gpui::host::AppHost` (`DesktopHost`) so `ui_gpui` stays
+  strictly decoupled from `crates/backends/*`.
+- Stores per-server SQLite mirrors, offline blobs, and artwork cache under the
+  standard OS app data directory (`%LOCALAPPDATA%\Timbre`, `$XDG_DATA_HOME/timbre`,
+  `~/Library/Application Support/Timbre`).
+- Runs `cpal` audio output on a dedicated non-UI OS thread and auto-pauses on
+  headphone or Bluetooth disconnect.
+- Every `FailureCode` and `LogEvent` constant declared here carries the
+  `desktop.` prefix.
 
 ## Failures
 
-- Startup errors propagate from `timbre-ui-gpui` and future backend composition
-  wiring rather than panicking in `main`.
+- `desktop.not_connected`: an online or mirror action ran before selecting a server.
+- `desktop.offline_mode`: an online-only operation (folders, scan, playlist
+  create/rename/delete, or network download) was requested in offline mode.
+- `desktop.missing_credential`: a saved server has no stored credential in the OS keychain.
+- `desktop.server_not_found`: a requested saved server profile does not exist.

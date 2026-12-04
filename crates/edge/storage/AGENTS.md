@@ -2,7 +2,8 @@
 
 ## Purpose
 
-Tier-1 per-server SQLite WAL mirror, resumable atomic offline audio bundles,
+Tier-1 per-server SQLite WAL mirror, local mirror browse/activity queries,
+atomic client preferences store, resumable atomic offline audio bundles,
 persisted offline mutation outbox, persisted LAN TOFU certificate pins, and
 content-addressed disk artwork store with bounded `404` negative caching.
 

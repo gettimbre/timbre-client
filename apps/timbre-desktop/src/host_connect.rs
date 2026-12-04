@@ -1,0 +1,239 @@
+//! Server capability probe, TLS TOFU pin trust, authentication, and logout for `DesktopHost`.
+
+use crate::events::{failures, log_events};
+use crate::host::{ActiveServer, DesktopHost, now_ms};
+use std::sync::{Arc, Mutex, PoisonError};
+use timbre_client_core::SyncCoordinator;
+use timbre_client_kernel::{
+    AuthCredential, AuthMode, Backend, Capabilities, CredentialStore, Fallible, Level, LogValue,
+    ServerId,
+};
+use timbre_ui_gpui::host::{
+    AppHost, ConnectParams, ConnectedSession, SavedServer, SyncSummary, derive_server_id,
+};
+
+impl DesktopHost {
+    pub(crate) fn probe_server_impl(&self, base_url: &str) -> Fallible<Capabilities> {
+        let server_id = derive_server_id(base_url);
+        let backend = self.build_backend(&server_id, base_url, AuthCredential::None)?;
+        backend.capabilities()
+    }
+
+    pub(crate) fn trust_tls_pin_impl(
+        &self,
+        server_id: &ServerId,
+        host_port: &str,
+        sha256_hex: &str,
+    ) -> Fallible {
+        self.storage
+            .save_tofu_pin(server_id, host_port, sha256_hex, now_ms())?;
+        let guard = self.session.read().unwrap_or_else(PoisonError::into_inner);
+        if let Some(active) = guard.as_ref()
+            && active.server.server_id == *server_id
+            && let Some(backend) = &active.backend
+        {
+            backend.http().reset_connections();
+        }
+        Ok(())
+    }
+
+    pub(crate) fn connect_server_impl(&self, params: ConnectParams) -> Fallible<ConnectedSession> {
+        let server_id = params
+            .server_id
+            .unwrap_or_else(|| derive_server_id(&params.base_url));
+        let backend =
+            self.build_backend(&server_id, &params.base_url, params.credential.clone())?;
+        let auth_me = backend.auth_me()?;
+
+        let secret_to_store = match &params.credential {
+            AuthCredential::ApiKey(secret) | AuthCredential::Bearer(secret) => Some(secret),
+            AuthCredential::None => None,
+        };
+        if let Some(secret) = secret_to_store
+            && let Err(err) = self.keychain.store(&server_id, secret)
+        {
+            self.logger.emit(
+                Level::Warn,
+                log_events::KEYCHAIN_WARNING,
+                &[("detail", err.public_message.as_str().log_value())],
+            );
+        }
+
+        let server = SavedServer {
+            server_id: server_id.clone(),
+            name: params
+                .name
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or_else(|| default_server_label(&params.base_url)),
+            base_url: params.base_url.trim().to_owned(),
+            auth_mode: params.auth_mode,
+            username: Some(auth_me.user.clone()),
+        };
+
+        let outbox = self.restore_outbox(&server_id);
+        {
+            let mut guard = self.session.write().unwrap_or_else(PoisonError::into_inner);
+            *guard = Some(ActiveServer {
+                server: server.clone(),
+                backend: Some(Arc::clone(&backend)),
+                outbox: Mutex::new(outbox),
+            });
+        }
+        self.upsert_saved_server(&server);
+
+        self.flush_outbox_best_effort();
+        let report = SyncCoordinator::default().sync_all(
+            &server_id,
+            backend.as_ref(),
+            self.storage.as_ref(),
+            self.logger.as_ref(),
+        )?;
+        let sync = Some(SyncSummary {
+            catalog_pages: report.catalog_pages,
+            playlist_pages: report.playlist_pages,
+            activity_pages: report.activity_pages,
+            tracks_pruned: report.tracks_pruned,
+        });
+        let offline_track_count = self.storage.offline_track_count(&server_id).unwrap_or(0);
+
+        self.logger.emit(
+            Level::Info,
+            log_events::SERVER_CONNECTED,
+            &[
+                ("server", server_id.as_str().log_value()),
+                ("offline", false.log_value()),
+            ],
+        );
+
+        Ok(ConnectedSession {
+            server,
+            auth_me: Some(auth_me),
+            offline: false,
+            sync,
+            offline_track_count,
+        })
+    }
+
+    pub(crate) fn connect_saved_server_impl(
+        &self,
+        server_id: &ServerId,
+    ) -> Fallible<ConnectedSession> {
+        let saved = self
+            .saved_servers()
+            .into_iter()
+            .find(|s| s.server_id == *server_id)
+            .ok_or_else(failures::server_not_found)?;
+        let credential = match saved.auth_mode {
+            AuthMode::Forwarded => AuthCredential::None,
+            AuthMode::ApiKey => {
+                let secret = self
+                    .keychain
+                    .load(server_id)?
+                    .ok_or_else(failures::missing_credential)?;
+                AuthCredential::ApiKey(secret)
+            }
+            AuthMode::Bearer => {
+                let secret = self
+                    .keychain
+                    .load(server_id)?
+                    .ok_or_else(failures::missing_credential)?;
+                AuthCredential::Bearer(secret)
+            }
+        };
+        self.connect_server_impl(ConnectParams {
+            server_id: Some(saved.server_id),
+            name: Some(saved.name),
+            base_url: saved.base_url,
+            auth_mode: saved.auth_mode,
+            credential,
+        })
+    }
+
+    pub(crate) fn connect_offline_impl(&self, server_id: &ServerId) -> Fallible<ConnectedSession> {
+        let saved = self
+            .saved_servers()
+            .into_iter()
+            .find(|s| s.server_id == *server_id)
+            .ok_or_else(failures::server_not_found)?;
+        let outbox = self.restore_outbox(server_id);
+        {
+            let mut guard = self.session.write().unwrap_or_else(PoisonError::into_inner);
+            *guard = Some(ActiveServer {
+                server: saved.clone(),
+                backend: None,
+                outbox: Mutex::new(outbox),
+            });
+        }
+        let offline_track_count = self.storage.offline_track_count(server_id).unwrap_or(0);
+        self.logger.emit(
+            Level::Info,
+            log_events::SERVER_CONNECTED,
+            &[
+                ("server", server_id.as_str().log_value()),
+                ("offline", true.log_value()),
+            ],
+        );
+        Ok(ConnectedSession {
+            server: saved,
+            auth_me: None,
+            offline: true,
+            sync: None,
+            offline_track_count,
+        })
+    }
+
+    pub(crate) fn logout_impl(&self, server_id: &ServerId) -> Fallible {
+        // Invalidate any in-flight track loads or seeks before clearing the session
+        // so background stream tasks cannot resurrect audio after sign-out.
+        let _ = self.stop_playback_and_invalidate();
+        let active_backend = {
+            let mut guard = self.session.write().unwrap_or_else(PoisonError::into_inner);
+            let matching = guard
+                .as_ref()
+                .is_some_and(|active| active.server.server_id == *server_id);
+            if matching {
+                guard.take().and_then(|active| active.backend)
+            } else {
+                None
+            }
+        };
+        if let Some(backend) = active_backend {
+            let _ = backend.logout();
+        }
+        // Clear auto-reconnect profile synchronously so relaunching immediately
+        // after sign out never attempts to auto-connect the signed-out server.
+        let mut ui_prefs = self.load_ui_prefs();
+        if ui_prefs.last_server_id.as_ref() == Some(server_id) {
+            ui_prefs.last_server_id = None;
+        }
+        if ui_prefs.session.server_id.as_ref() == Some(server_id) {
+            ui_prefs.session.server_id = None;
+            ui_prefs.session.queue.clear();
+            ui_prefs.session.current_index = None;
+            ui_prefs.session.position_ms = 0;
+        }
+        self.save_ui_prefs_sync(&ui_prefs);
+
+        self.keychain.delete(server_id)?;
+        self.logger.emit(
+            Level::Info,
+            log_events::SERVER_LOGOUT,
+            &[("server", server_id.as_str().log_value())],
+        );
+        Ok(())
+    }
+}
+
+fn default_server_label(base_url: &str) -> String {
+    let trimmed = base_url
+        .trim()
+        .strip_prefix("https://")
+        .or_else(|| base_url.trim().strip_prefix("http://"))
+        .unwrap_or(base_url.trim());
+    let host = trimmed.split('/').next().unwrap_or("Timbre");
+    if host.is_empty() {
+        "Timbre".to_owned()
+    } else {
+        host.to_owned()
+    }
+}

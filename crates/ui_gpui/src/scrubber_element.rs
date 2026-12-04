@@ -9,8 +9,27 @@ use gpui::{
 };
 use std::panic::Location;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use timbre_client_kernel::{PlaybackClock, PlaybackState, ThemeMode};
+
+const NO_PREVIEW_MS: u64 = u64::MAX;
+
+/// Callback invoked when the user clicks or finishes scrubbing to a timestamp.
+pub type SeekCallback = Arc<dyn Fn(u64, &mut App) + Send + Sync>;
+
+struct ScrubDragState {
+    dragging: AtomicBool,
+    preview_ms: AtomicU64,
+}
+
+impl ScrubDragState {
+    fn new() -> Self {
+        Self {
+            dragging: AtomicBool::new(false),
+            preview_ms: AtomicU64::new(NO_PREVIEW_MS),
+        }
+    }
+}
 
 /// Horizontal scrubber painted directly via `window.paint_quad` with full
 /// click-and-drag scrubbing inside its dedicated leaf view.
@@ -18,6 +37,7 @@ pub struct ScrubberElement {
     id: ElementId,
     clock: Arc<PlaybackClock>,
     theme: ThemeMode,
+    on_seek: Option<SeekCallback>,
 }
 
 impl ScrubberElement {
@@ -27,7 +47,15 @@ impl ScrubberElement {
             id: id.into(),
             clock,
             theme,
+            on_seek: None,
         }
+    }
+
+    /// Attach a host seek callback triggered when the user clicks or scrubs.
+    #[must_use]
+    pub fn on_seek(mut self, callback: SeekCallback) -> Self {
+        self.on_seek = Some(callback);
+        self
     }
 }
 
@@ -86,19 +114,31 @@ impl Element for ScrubberElement {
         window: &mut Window,
         _cx: &mut App,
     ) {
-        let dragging = match id {
-            Some(global_id) => window.with_element_state::<Arc<AtomicBool>, Arc<AtomicBool>>(
-                global_id,
-                |prev, _| {
-                    let flag = prev.unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
-                    (Arc::clone(&flag), flag)
-                },
-            ),
-            None => Arc::new(AtomicBool::new(false)),
+        let drag_state = match id {
+            Some(global_id) => window
+                .with_element_state::<Arc<ScrubDragState>, Arc<ScrubDragState>>(
+                    global_id,
+                    |prev, _| {
+                        let st = prev.unwrap_or_else(|| Arc::new(ScrubDragState::new()));
+                        (Arc::clone(&st), st)
+                    },
+                ),
+            None => Arc::new(ScrubDragState::new()),
         };
 
         let snap = self.clock.snapshot();
-        let progress = snap.progress();
+        let is_dragging = drag_state.dragging.load(Ordering::Acquire);
+        let preview_ms = drag_state.preview_ms.load(Ordering::Acquire);
+        let progress = if is_dragging && preview_ms != NO_PREVIEW_MS && snap.duration_ms > 0 {
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "scrubber ratio is visual pixel progress clamped to 0.0..=1.0"
+            )]
+            let ratio = (preview_ms as f32 / snap.duration_ms as f32).clamp(0.0, 1.0);
+            ratio
+        } else {
+            snap.progress()
+        };
         let tokens = tokens_for(self.theme);
 
         let origin_x = f32::from(bounds.origin.x);
@@ -132,7 +172,7 @@ impl Element for ScrubberElement {
         };
         window.paint_quad(fill(thumb_bounds, tokens.accent));
 
-        if snap.state == PlaybackState::Playing || dragging.load(Ordering::Acquire) {
+        if snap.state == PlaybackState::Playing || is_dragging {
             window.request_animation_frame();
         }
 
@@ -140,7 +180,8 @@ impl Element for ScrubberElement {
             window,
             hitbox.clone(),
             &self.clock,
-            dragging,
+            self.on_seek.clone(),
+            drag_state,
             origin_x,
             width_px,
         );
@@ -151,12 +192,13 @@ fn register_scrub_listeners(
     window: &mut Window,
     hitbox: Hitbox,
     clock: &Arc<PlaybackClock>,
-    dragging: Arc<AtomicBool>,
+    on_seek: Option<SeekCallback>,
+    drag_state: Arc<ScrubDragState>,
     origin_x: f32,
     width_px: f32,
 ) {
     let down_clock = Arc::clone(clock);
-    let down_drag = Arc::clone(&dragging);
+    let down_drag = Arc::clone(&drag_state);
     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _cx| {
         if phase != DispatchPhase::Bubble
             || event.button != MouseButton::Left
@@ -164,25 +206,31 @@ fn register_scrub_listeners(
         {
             return;
         }
-        down_drag.store(true, Ordering::Release);
         let target_ms = seek_ms_from_click(
             origin_x,
             width_px,
             f32::from(event.position.x),
             down_clock.snapshot().duration_ms,
         );
-        down_clock.seek_ms(target_ms);
+        down_drag.preview_ms.store(target_ms, Ordering::Release);
+        down_drag.dragging.store(true, Ordering::Release);
         window.request_animation_frame();
     });
 
     let move_clock = Arc::clone(clock);
-    let move_drag = Arc::clone(&dragging);
-    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _cx| {
-        if phase != DispatchPhase::Bubble || !move_drag.load(Ordering::Acquire) {
+    let move_drag = Arc::clone(&drag_state);
+    let move_cb = on_seek.clone();
+    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+        if phase != DispatchPhase::Bubble || !move_drag.dragging.load(Ordering::Acquire) {
             return;
         }
         if event.pressed_button != Some(MouseButton::Left) {
-            move_drag.store(false, Ordering::Release);
+            move_drag.dragging.store(false, Ordering::Release);
+            let target_ms = move_drag.preview_ms.swap(NO_PREVIEW_MS, Ordering::AcqRel);
+            if target_ms != NO_PREVIEW_MS {
+                commit_seek(target_ms, &move_clock, move_cb.as_ref(), cx);
+            }
+            window.request_animation_frame();
             return;
         }
         let target_ms = seek_ms_from_click(
@@ -191,15 +239,43 @@ fn register_scrub_listeners(
             f32::from(event.position.x),
             move_clock.snapshot().duration_ms,
         );
-        move_clock.seek_ms(target_ms);
+        move_drag.preview_ms.store(target_ms, Ordering::Release);
         window.request_animation_frame();
     });
 
-    window.on_mouse_event(move |event: &MouseUpEvent, phase, _window, _cx| {
-        if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
-            dragging.store(false, Ordering::Release);
+    let up_clock = Arc::clone(clock);
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+        if phase == DispatchPhase::Bubble
+            && event.button == MouseButton::Left
+            && drag_state.dragging.swap(false, Ordering::AcqRel)
+        {
+            drag_state
+                .preview_ms
+                .store(NO_PREVIEW_MS, Ordering::Release);
+            let target_ms = seek_ms_from_click(
+                origin_x,
+                width_px,
+                f32::from(event.position.x),
+                up_clock.snapshot().duration_ms,
+            );
+            commit_seek(target_ms, &up_clock, on_seek.as_ref(), cx);
+            window.request_animation_frame();
         }
     });
+}
+
+fn commit_seek(
+    target_ms: u64,
+    clock: &Arc<PlaybackClock>,
+    on_seek: Option<&SeekCallback>,
+    cx: &mut App,
+) {
+    if let Some(cb) = on_seek {
+        cb(target_ms, cx);
+    } else {
+        // Standalone spike preview has no audio engine callback.
+        clock.seek_ms(target_ms);
+    }
 }
 
 /// Convert a horizontal click or drag coordinate on the scrubber into a

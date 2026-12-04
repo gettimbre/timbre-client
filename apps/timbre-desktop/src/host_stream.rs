@@ -1,0 +1,282 @@
+//! Stream negotiation, track loading, T-15s gapless preload, and Opus 160 fallback splice.
+
+use crate::host::DesktopHost;
+use crate::playback_gate::{ActiveStreamMeta, LoadTicket, OffsetTranscodeSpec};
+use crate::range_source::HttpRangeMediaSource;
+use std::sync::{Arc, PoisonError};
+use timbre_client_kernel::{
+    Backend, CacheStore, ClientMediaCaps, Fallible, StreamDecision, Track, TranscodeCodec,
+    TranscodeRequest,
+};
+use timbre_edge_audio_dsp::{AudioSource, FallbackSplice, LoadTrack, PreloadTrack};
+use timbre_ui_gpui::host::PlayTrackOutcome;
+
+fn desktop_media_caps() -> ClientMediaCaps {
+    ClientMediaCaps {
+        direct_play_codecs: vec![
+            "flac".to_owned(),
+            "alac".to_owned(),
+            "pcm".to_owned(),
+            "mp3".to_owned(),
+            "aac".to_owned(),
+            "vorbis".to_owned(),
+            "opus".to_owned(),
+        ],
+        transcode_targets: vec![
+            TranscodeCodec::Opus,
+            TranscodeCodec::Aac,
+            TranscodeCodec::Mp3,
+        ],
+        max_bitrate_kbps: None,
+        max_channels: None,
+        max_sample_rate: None,
+    }
+}
+
+impl DesktopHost {
+    pub(crate) fn play_track_impl(
+        &self,
+        track: &Track,
+        track_key: u64,
+        start_offset_ms: u64,
+    ) -> Fallible<PlayTrackOutcome> {
+        let Some(ticket) = self.playback_gate.begin_load(track_key) else {
+            return Ok(PlayTrackOutcome::Superseded);
+        };
+        let (server_id, backend_opt) = self.active_backend()?;
+        if let Some(bytes) = self.storage.read_offline_blob(&server_id, &track.id)? {
+            return self.commit_loaded_track(
+                ticket,
+                LoadTrack {
+                    track_key,
+                    source: AudioSource::from_bytes(bytes, track.codec.clone()),
+                    replay_gain: track.replay_gain,
+                    duration_ms: track.duration_ms,
+                    start_offset_ms,
+                },
+                ActiveStreamMeta {
+                    server_id,
+                    track: track.clone(),
+                    track_key,
+                    duration_ms: track.duration_ms,
+                    origin_ms: 0,
+                    transcode: None,
+                },
+            );
+        }
+
+        let backend = backend_opt.ok_or_else(crate::events::failures::offline_only)?;
+        match backend.stream_decision(&track.id, &desktop_media_caps())? {
+            StreamDecision::Direct { source } => {
+                let media = HttpRangeMediaSource::new(
+                    backend,
+                    track.id.clone(),
+                    source.size,
+                    Arc::clone(&self.logger),
+                );
+                let duration_ms = track.duration_ms.max(source.duration_ms);
+                self.commit_loaded_track(
+                    ticket,
+                    LoadTrack {
+                        track_key,
+                        source: AudioSource::from_random_access(media, Some(source.container)),
+                        replay_gain: track.replay_gain,
+                        duration_ms,
+                        start_offset_ms,
+                    },
+                    ActiveStreamMeta {
+                        server_id,
+                        track: track.clone(),
+                        track_key,
+                        duration_ms,
+                        origin_ms: 0,
+                        transcode: None,
+                    },
+                )
+            }
+            StreamDecision::Transcode { target, source, .. } => {
+                let spec = OffsetTranscodeSpec {
+                    codec: target.codec,
+                    container: target.container.clone(),
+                    bitrate_kbps: Some(target.bitrate_kbps),
+                    max_channels: Some(target.channels),
+                    max_sample_rate: Some(target.sample_rate),
+                };
+                let chunk = backend.stream_transcode(
+                    &track.id,
+                    &TranscodeRequest {
+                        codec: spec.codec,
+                        bitrate_kbps: spec.bitrate_kbps,
+                        max_channels: spec.max_channels,
+                        max_sample_rate: spec.max_sample_rate,
+                        offset_ms: start_offset_ms,
+                        estimate_length: false,
+                    },
+                )?;
+                let duration_ms = track.duration_ms.max(source.duration_ms);
+                self.commit_loaded_track(
+                    ticket,
+                    LoadTrack {
+                        track_key,
+                        source: AudioSource::from_bytes(chunk.data, Some(target.container)),
+                        replay_gain: track.replay_gain,
+                        duration_ms,
+                        start_offset_ms: 0,
+                    },
+                    ActiveStreamMeta {
+                        server_id,
+                        track: track.clone(),
+                        track_key,
+                        duration_ms,
+                        origin_ms: chunk.actual_start_ms,
+                        transcode: Some(spec),
+                    },
+                )
+            }
+        }
+    }
+
+    fn commit_loaded_track(
+        &self,
+        ticket: LoadTicket,
+        request: LoadTrack,
+        meta: ActiveStreamMeta,
+    ) -> Fallible<PlayTrackOutcome> {
+        let mut guard = self
+            .audio_engine
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !self.playback_gate.can_commit_load(ticket) || !self.has_active_server(&meta.server_id) {
+            return Ok(PlayTrackOutcome::Superseded);
+        }
+        let gen_id = guard.engine.load_at_origin(request, meta.origin_ms)?;
+        guard.active_stream = Some(meta);
+        guard.engine.play();
+        Ok(PlayTrackOutcome::Started { generation: gen_id })
+    }
+
+    pub(crate) fn preload_next_impl(
+        &self,
+        track: &Track,
+        track_key: u64,
+        queue_generation: u64,
+    ) -> Fallible {
+        let (server_id, backend_opt) = self.active_backend()?;
+        if let Some(bytes) = self.storage.read_offline_blob(&server_id, &track.id)? {
+            return self
+                .audio_engine
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .engine
+                .preload_next(PreloadTrack {
+                    track_key,
+                    source: AudioSource::from_bytes(bytes, track.codec.clone()),
+                    replay_gain: track.replay_gain,
+                    duration_ms: track.duration_ms,
+                    queue_generation,
+                });
+        }
+
+        let Some(backend) = backend_opt else {
+            return Ok(());
+        };
+        match backend.stream_decision(&track.id, &desktop_media_caps())? {
+            StreamDecision::Direct { source } => {
+                let media = HttpRangeMediaSource::new(
+                    backend,
+                    track.id.clone(),
+                    source.size,
+                    Arc::clone(&self.logger),
+                );
+                self.audio_engine
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .engine
+                    .preload_next(PreloadTrack {
+                        track_key,
+                        source: AudioSource::from_random_access(media, Some(source.container)),
+                        replay_gain: track.replay_gain,
+                        duration_ms: track.duration_ms.max(source.duration_ms),
+                        queue_generation,
+                    })
+            }
+            StreamDecision::Transcode { target, source, .. } => {
+                let chunk = backend.stream_transcode(
+                    &track.id,
+                    &TranscodeRequest {
+                        codec: target.codec,
+                        bitrate_kbps: Some(target.bitrate_kbps),
+                        max_channels: Some(target.channels),
+                        max_sample_rate: Some(target.sample_rate),
+                        offset_ms: 0,
+                        estimate_length: false,
+                    },
+                )?;
+                self.audio_engine
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .engine
+                    .preload_next(PreloadTrack {
+                        track_key,
+                        source: AudioSource::from_bytes(chunk.data, Some(target.container)),
+                        replay_gain: track.replay_gain,
+                        duration_ms: track.duration_ms.max(source.duration_ms),
+                        queue_generation,
+                    })
+            }
+        }
+    }
+
+    pub(crate) fn splice_opus_fallback_impl(
+        &self,
+        track: &Track,
+        track_key: u64,
+        target_ms: u64,
+    ) -> Fallible {
+        if !self.playback_gate.is_track_active(track_key) {
+            return Ok(());
+        }
+        let (server_id, backend) = self.require_online_backend()?;
+        let spec = OffsetTranscodeSpec {
+            codec: TranscodeCodec::Opus,
+            container: "ogg".to_owned(),
+            bitrate_kbps: Some(160),
+            max_channels: Some(2),
+            max_sample_rate: Some(48_000),
+        };
+        let chunk = backend.stream_transcode(
+            &track.id,
+            &TranscodeRequest {
+                codec: spec.codec,
+                bitrate_kbps: spec.bitrate_kbps,
+                max_channels: spec.max_channels,
+                max_sample_rate: spec.max_sample_rate,
+                offset_ms: target_ms,
+                estimate_length: false,
+            },
+        )?;
+        let mut guard = self
+            .audio_engine
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !self.playback_gate.is_track_active(track_key) || !self.has_active_server(&server_id) {
+            return Ok(());
+        }
+        guard.engine.splice_fallback(FallbackSplice {
+            track_key,
+            source: AudioSource::from_bytes(chunk.data, Some(spec.container.clone())),
+            actual_start_ms: chunk.actual_start_ms,
+            replay_gain: track.replay_gain,
+            duration_ms: track.duration_ms,
+        })?;
+        guard.active_stream = Some(ActiveStreamMeta {
+            server_id,
+            track: track.clone(),
+            track_key,
+            duration_ms: track.duration_ms,
+            origin_ms: chunk.actual_start_ms,
+            transcode: Some(spec),
+        });
+        Ok(())
+    }
+}

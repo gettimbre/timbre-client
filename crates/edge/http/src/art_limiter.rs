@@ -1,5 +1,6 @@
 //! Singleflight deduplication and bounded concurrency limiter for cover artwork fetches.
 
+use crate::client::HttpClient;
 use crate::events::{failures, log_events};
 use std::collections::HashMap;
 use std::future::Future;
@@ -7,6 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use timbre_client_kernel::{
     ArtId, ClientFailure, Fallible, Level, LogValue, Logger, NoopLogger, RecoveryKind, ServerId,
 };
+use tokio::runtime::{Handle, RuntimeFlavor};
 use tokio::sync::{Semaphore, watch};
 
 /// Default maximum concurrent artwork HTTP requests (respecting Timbre's server permit cap).
@@ -133,6 +135,38 @@ impl<T: Clone + Send + Sync + 'static> ArtFetchLimiter<T> {
                     "In-flight artwork fetch ended before producing a result.",
                 )));
             }
+        }
+    }
+
+    /// Synchronously coalesce and execute a blocking artwork fetch on `http`'s
+    /// Tokio runtime while honoring the singleflight dedup and concurrency cap.
+    ///
+    /// # Errors
+    /// Propagates the leader fetch failure or runtime failure.
+    pub fn fetch_blocking<F>(&self, http: &HttpClient, key: ArtKey, fetch: F) -> Fallible<T>
+    where
+        F: FnOnce() -> Fallible<T> + Send + 'static,
+    {
+        let rt_handle = http.runtime_handle();
+        let fut = self.fetch(key, || async move {
+            match tokio::task::spawn_blocking(fetch).await {
+                Ok(outcome) => outcome,
+                Err(_) => Err(Box::new(ClientFailure::new(
+                    failures::RUNTIME_FAILED,
+                    RecoveryKind::Internal,
+                    "Artwork worker task terminated unexpectedly.",
+                ))),
+            }
+        });
+        if let Ok(current) = Handle::try_current() {
+            match current.runtime_flavor() {
+                RuntimeFlavor::MultiThread => {
+                    tokio::task::block_in_place(|| rt_handle.block_on(fut))
+                }
+                _ => rt_handle.block_on(fut),
+            }
+        } else {
+            rt_handle.block_on(fut)
         }
     }
 }

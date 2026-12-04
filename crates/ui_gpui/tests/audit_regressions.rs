@@ -1,0 +1,130 @@
+//! Regression tests covering Step 2.4 security and UX audit fixes.
+
+use timbre_client_core::RecoveryAction;
+use timbre_client_kernel::{
+    AuthMode, ClientFailure, FailureCode, RecoveryKind, ServerId, ThemeMode, TrackId,
+};
+use timbre_ui_gpui::app::art_cache::{THUMB_ART_SIZE_PX, decode_to_render_image};
+use timbre_ui_gpui::app::state::AppViewState;
+use timbre_ui_gpui::host::{SavedServer, derive_server_id};
+
+const NET_OFFLINE: FailureCode = FailureCode::new("ui.test_offline_recovery");
+
+fn png_header_only(width: u32, height: u32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(33);
+    out.extend_from_slice(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+    out.extend_from_slice(&13_u32.to_be_bytes());
+    out.extend_from_slice(b"IHDR");
+    out.extend_from_slice(&width.to_be_bytes());
+    out.extend_from_slice(&height.to_be_bytes());
+    out.extend_from_slice(&[8, 2, 0, 0, 0]);
+    out.extend_from_slice(&0_u32.to_be_bytes());
+    out
+}
+
+#[test]
+fn decode_to_render_image_rejects_decompression_bomb_headers() {
+    let square_bomb = png_header_only(10_000, 10_000);
+    assert!(
+        decode_to_render_image(&square_bomb, THUMB_ART_SIZE_PX).is_none(),
+        "10000x10000 header must be rejected before decoding"
+    );
+
+    let wide_bomb = png_header_only(16_777_216, 1);
+    assert!(
+        decode_to_render_image(&wide_bomb, THUMB_ART_SIZE_PX).is_none(),
+        "16777216x1 header must be rejected before decoding"
+    );
+
+    assert!(decode_to_render_image(&[], THUMB_ART_SIZE_PX).is_none());
+}
+
+#[test]
+fn derive_server_id_distinguishes_scheme_path_and_long_hostnames() {
+    let plain_id = derive_server_id("http://music.example.com:4533");
+    let tls_id = derive_server_id("https://music.example.com:4533");
+    assert_ne!(
+        plain_id, tls_id,
+        "http and https on the same host:port must produce distinct ServerIds"
+    );
+
+    let path_a = derive_server_id("https://music.example.com/library-a");
+    let path_b = derive_server_id("https://music.example.com/library-b");
+    assert_ne!(
+        path_a, path_b,
+        "distinct URL paths must produce distinct ServerIds"
+    );
+
+    let long_a = derive_server_id(
+        "https://very-long-shared-subdomain-prefix-for-timbre-music-01.example.com",
+    );
+    let long_b = derive_server_id(
+        "https://very-long-shared-subdomain-prefix-for-timbre-music-02.example.com",
+    );
+    assert_ne!(
+        long_a, long_b,
+        "long hostnames sharing a 44-char prefix must produce distinct ServerIds"
+    );
+
+    for id in [&plain_id, &tls_id, &path_a, &path_b, &long_a, &long_b] {
+        let s = id.as_str();
+        assert!(!s.is_empty() && s.len() <= 64, "invalid id length: {s}");
+        assert!(
+            s.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_'),
+            "invalid server id chars: {s}"
+        );
+    }
+
+    // Trailing slash normalization must keep identical servers deterministic.
+    assert_eq!(
+        derive_server_id("https://music.example.com/sub/"),
+        derive_server_id("HTTPS://MUSIC.EXAMPLE.COM/sub")
+    );
+}
+
+#[test]
+fn apply_failure_uses_recovery_offline_count_and_reset_clears_server_state() {
+    let server_id = ServerId::new("srv-offline-check").expect("valid server id");
+    let mut state = AppViewState {
+        theme: ThemeMode::Song,
+        saved_servers: vec![SavedServer {
+            server_id: server_id.clone(),
+            name: "Home".to_owned(),
+            base_url: "https://home.example.com:4533".to_owned(),
+            auth_mode: AuthMode::ApiKey,
+            username: Some("alice".to_owned()),
+        }],
+        recovery_server_id: Some(server_id.clone()),
+        recovery_offline_count: 14,
+        ..AppViewState::default()
+    };
+
+    let failure = ClientFailure::new(NET_OFFLINE, RecoveryKind::Offline, "Server unreachable");
+    state.apply_failure(&failure, "https://home.example.com:4533");
+
+    let full = state
+        .full_page_recovery
+        .as_ref()
+        .expect("offline failure must populate full_page_recovery");
+    assert!(full.actions.contains(&RecoveryAction::PlayOffline {
+        downloaded_tracks: 14
+    }));
+
+    state
+        .offline_track_ids
+        .insert(TrackId::new("t1").expect("valid track id"));
+    state.search_query = "drift".to_owned();
+    state.elapsed_secs = 95;
+    state.reset_server_data();
+
+    assert_eq!(state.theme, ThemeMode::Song);
+    assert_eq!(state.saved_servers.len(), 1);
+    assert!(state.offline_track_ids.is_empty());
+    assert_eq!(state.search_query, "");
+    assert_eq!(state.elapsed_secs, 0);
+    assert!(state.full_page_recovery.is_none());
+    assert!(state.recovery_server_id.is_none());
+    assert_eq!(state.recovery_offline_count, 0);
+    assert!(state.needs_root_focus);
+}

@@ -9,6 +9,7 @@ use crate::lyrics_paint::{
     ShapedLyricLine, paint_visible_lines, resolve_clicked_timestamp, shape_lyrics_once,
     target_scroll_offset,
 };
+use crate::scrubber_element::SeekCallback;
 use gpui::{
     App, Bounds, ContentMask, DispatchPhase, Element, ElementId, GlobalElementId, Hitbox,
     HitboxBehavior, InspectorElementId, IntoElement, LayoutId, Length, MouseButton, MouseDownEvent,
@@ -51,6 +52,7 @@ pub struct SpringLyricsElement {
     theme: ThemeMode,
     font_size_px: f32,
     line_height_px: f32,
+    on_seek: Option<SeekCallback>,
 }
 
 impl SpringLyricsElement {
@@ -70,6 +72,7 @@ impl SpringLyricsElement {
             theme,
             font_size_px: 26.0,
             line_height_px: 48.0,
+            on_seek: None,
         }
     }
 
@@ -78,6 +81,13 @@ impl SpringLyricsElement {
     pub fn typography(mut self, font_size_px: f32, line_height_px: f32) -> Self {
         self.font_size_px = font_size_px.max(12.0);
         self.line_height_px = line_height_px.max(self.font_size_px * 1.2);
+        self
+    }
+
+    /// Attach a host seek callback triggered when the user clicks a lyric line.
+    #[must_use]
+    pub fn on_seek(mut self, callback: SeekCallback) -> Self {
+        self.on_seek = Some(callback);
         self
     }
 }
@@ -211,7 +221,8 @@ impl Element for SpringLyricsElement {
         );
 
         let seek_clock = Arc::clone(&self.clock);
-        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _cx| {
+        let seek_cb = self.on_seek.clone();
+        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
             if phase != DispatchPhase::Bubble
                 || event.button != MouseButton::Left
                 || !hitbox_clone.is_hovered(window)
@@ -221,7 +232,11 @@ impl Element for SpringLyricsElement {
             if let Some(start_ms) =
                 resolve_clicked_timestamp(&hit_targets, f32::from(event.position.y))
             {
-                seek_clock.seek_ms(start_ms);
+                if let Some(cb) = &seek_cb {
+                    cb(start_ms, cx);
+                } else {
+                    seek_clock.seek_ms(start_ms);
+                }
                 window.request_animation_frame();
             }
         });

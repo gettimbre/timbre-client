@@ -5,6 +5,7 @@
 pub mod ambient;
 pub mod lyrics;
 pub mod outbox;
+pub mod playback;
 pub mod queue;
 pub mod recovery;
 pub mod search;
@@ -19,6 +20,11 @@ pub use lyrics::{
 pub use outbox::{
     DeadLetterEntry, DeliveryOutcome, OutboxOp, OutboxOpKind, OutboxQueue, OutboxSnapshot,
     OutboxTargetKind, is_valid_op_id,
+};
+pub use playback::{
+    PRELOAD_LOOKAHEAD_MS, PendingPreload, PlaybackSession, RightTab, SCROBBLE_MAX_MS,
+    SCROBBLE_MIN_MS, SCROBBLE_SHORT_PERCENT, ScrobbleTracker, SessionState,
+    mid_track_scrobble_threshold_ms,
 };
 pub use queue::{PREVIOUS_RESTART_THRESHOLD_MS, QueueEngine, RepeatMode, StepPrevious};
 pub use recovery::{

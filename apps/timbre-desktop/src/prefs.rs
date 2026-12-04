@@ -1,0 +1,95 @@
+//! Conversion between persisted `edge/storage` preference records and `ui_gpui` prefs.
+
+use timbre_client_core::{RepeatMode, RightTab, SessionState};
+use timbre_client_kernel::{ReplayGainMode, ServerId, ThemeMode, TrackId};
+use timbre_edge_storage::{ClientPrefsRecord, SavedServerRecord};
+use timbre_ui_gpui::host::{SavedServer, UiPrefs};
+
+pub(crate) fn from_storage(record: ClientPrefsRecord) -> UiPrefs {
+    let servers = record
+        .servers
+        .into_iter()
+        .filter_map(|srv| {
+            let auth_mode = srv.parsed_auth_mode();
+            let server_id = ServerId::new(srv.server_id).ok()?;
+            Some(SavedServer {
+                server_id,
+                name: srv.name,
+                base_url: srv.base_url,
+                auth_mode,
+                username: srv.username,
+            })
+        })
+        .collect();
+    let last_server_id = record
+        .last_server_id
+        .and_then(|raw| ServerId::new(raw).ok());
+    let queue = record
+        .queue
+        .into_iter()
+        .filter_map(|raw| TrackId::new(raw).ok())
+        .collect();
+    let session = SessionState {
+        server_id: last_server_id.clone(),
+        queue,
+        current_index: record.current_index,
+        position_ms: record.position_ms,
+        shuffle: record.shuffle,
+        repeat: RepeatMode::parse(&record.repeat).unwrap_or(RepeatMode::Off),
+        volume: if record.volume.is_finite() {
+            record.volume.clamp(0.0, 1.0)
+        } else {
+            0.85
+        },
+        theme: ThemeMode::parse(&record.theme).unwrap_or(ThemeMode::Mono),
+        sidebar_open: record.sidebar_open,
+        right_drawer_open: record.right_drawer_open,
+        right_tab: RightTab::parse(&record.right_tab).unwrap_or(RightTab::Queue),
+        output_device_id: record.output_device_id,
+        replay_gain_mode: ReplayGainMode::parse(&record.replay_gain_mode)
+            .unwrap_or(ReplayGainMode::Track),
+    };
+    UiPrefs {
+        servers,
+        last_server_id,
+        session,
+    }
+}
+
+pub(crate) fn to_storage(prefs: &UiPrefs) -> ClientPrefsRecord {
+    ClientPrefsRecord {
+        servers: prefs
+            .servers
+            .iter()
+            .map(|srv| SavedServerRecord {
+                server_id: srv.server_id.as_str().to_owned(),
+                name: srv.name.clone(),
+                base_url: srv.base_url.clone(),
+                auth_mode: SavedServerRecord::auth_mode_str(srv.auth_mode).to_owned(),
+                username: srv.username.clone(),
+            })
+            .collect(),
+        last_server_id: prefs
+            .last_server_id
+            .as_ref()
+            .or(prefs.session.server_id.as_ref())
+            .map(|id| id.as_str().to_owned()),
+        theme: prefs.session.theme.as_str().to_owned(),
+        volume: prefs.session.volume.clamp(0.0, 1.0),
+        output_device_id: prefs.session.output_device_id.clone(),
+        replay_gain_mode: prefs.session.replay_gain_mode.as_str().to_owned(),
+        sidebar_open: prefs.session.sidebar_open,
+        right_drawer_open: prefs.session.right_drawer_open,
+        right_tab: prefs.session.right_tab.as_str().to_owned(),
+        queue: prefs
+            .session
+            .queue
+            .iter()
+            .map(|id| id.as_str().to_owned())
+            .collect(),
+        current_index: prefs.session.current_index,
+        position_ms: prefs.session.position_ms,
+        shuffle: prefs.session.shuffle,
+        repeat: prefs.session.repeat.as_str().to_owned(),
+    }
+}

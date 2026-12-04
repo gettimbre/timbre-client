@@ -273,3 +273,48 @@ pub enum ArtworkFetch {
         immutable: bool,
     },
 }
+
+/// ReplayGain loudness normalization mode applied to decoded audio streams.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ReplayGainMode {
+    /// Disable ReplayGain attenuation/boost (safety soft-clip still protects output).
+    Off,
+    /// Prefer per-track ReplayGain tags, falling back to album tags when absent.
+    #[default]
+    Track,
+    /// Prefer album ReplayGain tags, falling back to track tags when absent.
+    Album,
+}
+
+impl ReplayGainMode {
+    /// All supported ReplayGain modes in settings order.
+    pub const ALL: [Self; 3] = [Self::Off, Self::Track, Self::Album];
+
+    /// Stable lowercase persistence key.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Track => "track",
+            Self::Album => "album",
+        }
+    }
+
+    /// Human-readable label shown in settings controls.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Track => "Track",
+            Self::Album => "Album",
+        }
+    }
+
+    /// Parse a persisted mode label.
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "off" => Some(Self::Off),
+            "track" => Some(Self::Track),
+            "album" => Some(Self::Album),
+            _ => None,
+        }
+    }
+}

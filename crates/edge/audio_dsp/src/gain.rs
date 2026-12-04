@@ -1,21 +1,10 @@
 //! ReplayGain loudness normalization, peak clamping, and C1 safety soft clipping.
 
 use timbre_client_kernel::ReplayGain;
+pub use timbre_client_kernel::ReplayGainMode;
 
 const SOFT_CLIP_KNEE: f32 = 0.98;
 const SOFT_CLIP_HEADROOM: f32 = 1.0 - SOFT_CLIP_KNEE;
-
-/// ReplayGain mode applied to decoded audio streams.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum ReplayGainMode {
-    /// Disable ReplayGain attenuation/boost (safety soft-clip still protects output).
-    Off,
-    /// Prefer per-track ReplayGain tags, falling back to album tags when absent.
-    #[default]
-    Track,
-    /// Prefer album ReplayGain tags, falling back to track tags when absent.
-    Album,
-}
 
 /// ReplayGain configuration combining target mode and optional preamp offset in dB.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -6,7 +6,7 @@ http Standard HTTP request, response, status, and header types
 http-body-util Body collection and Full body helpers for hyper requests and responses
 hyper HTTP/1.1 and HTTP/2 client transport (and local test servers)
 hyper-util Tokio IO adapters and HTTP/1.1+HTTP/2 client utilities for hyper
-image RGBA buffer and Frame types required by gpui::RenderImage
+image Cover artwork decoding, palette downsampling, and RGBA Frame buffers for gpui::RenderImage
 keyring Cross-platform OS credential vault adapter in crates/edge/keychain
 opus-pure Pure-Rust Opus decoder and test encoder for gapless Ogg Opus playback and fallback
 ra-ap-rustc_lexer Rust source tokenizer for xtask repository checks

@@ -4,21 +4,16 @@
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
 
-use cpal::traits::StreamTrait;
-use cpal::{ErrorKind, Stream};
-use timbre_client_kernel::{Fallible, Level, LogValue, Logger, PlaybackState};
-use timbre_edge_audio_dsp::{AudioSink, SharedControl};
+use cpal::ErrorKind;
+use timbre_client_kernel::{Fallible, Level, LogValue, Logger};
+use timbre_edge_audio_dsp::AudioSink;
 
-use crate::adapter::{DisconnectDispatcher, DisconnectReason, error_kind_label};
-use crate::devices::{AudioDeviceInfo, select_output_device};
+use crate::adapter::{DisconnectReason, error_kind_label};
+use crate::devices::AudioDeviceInfo;
+use crate::driver_state::DriverState;
 use crate::events::{emit, failures, log_events};
-use crate::stream::{CallbackSink, build_typed_stream};
 
-const SWAP_FADE_TIMEOUT: Duration = Duration::from_millis(25);
-const SWAP_FADE_POLL: Duration = Duration::from_millis(2);
-const SINK_RETURN_TIMEOUT: Duration = Duration::from_millis(500);
 const DRIVER_CMD_CAPACITY: usize = 64;
 
 pub(crate) enum DriverCmd {
@@ -35,15 +30,6 @@ pub(crate) enum DriverCmd {
         kind: ErrorKind,
     },
     Shutdown,
-}
-
-struct ActiveStream {
-    stream_id: u64,
-    stream: Stream,
-    sink_return_rx: Receiver<AudioSink>,
-    dispatcher: DisconnectDispatcher,
-    info: AudioDeviceInfo,
-    sample_rate: u32,
 }
 
 /// Handle to the desktop `cpal` audio output driver running on its own non-UI OS thread.
@@ -68,6 +54,31 @@ impl DesktopAudioOutput {
         on_disconnect: Arc<dyn Fn(DisconnectReason) + Send + Sync>,
         logger: Arc<dyn Logger>,
     ) -> Fallible<Self> {
+        Self::start_inner(preferred_device_id, sink, on_disconnect, logger, false)
+    }
+
+    /// Start the desktop audio driver, parking `sink` cleanly when no audio
+    /// hardware is available at launch so plugging in a device and calling
+    /// [`Self::switch_device`] works without restarting the application.
+    ///
+    /// # Errors
+    /// Returns a failure only if the audio control thread cannot be spawned.
+    pub fn start_or_park(
+        preferred_device_id: Option<&str>,
+        sink: AudioSink,
+        on_disconnect: Arc<dyn Fn(DisconnectReason) + Send + Sync>,
+        logger: Arc<dyn Logger>,
+    ) -> Fallible<Self> {
+        Self::start_inner(preferred_device_id, sink, on_disconnect, logger, true)
+    }
+
+    fn start_inner(
+        preferred_device_id: Option<&str>,
+        sink: AudioSink,
+        on_disconnect: Arc<dyn Fn(DisconnectReason) + Send + Sync>,
+        logger: Arc<dyn Logger>,
+        park_on_init_failure: bool,
+    ) -> Fallible<Self> {
         let preferred = preferred_device_id.map(str::to_owned);
         let initial_rate = sink.output_sample_rate();
         let active_info = Arc::new(Mutex::new(AudioDeviceInfo {
@@ -78,7 +89,7 @@ impl DesktopAudioOutput {
         }));
         let active_info_bg = Arc::clone(&active_info);
         let (cmd_tx, cmd_rx) = mpsc::sync_channel(DRIVER_CMD_CAPACITY);
-        let (init_tx, init_rx) = mpsc::channel::<Fallible<AudioDeviceInfo>>();
+        let (init_tx, init_rx) = mpsc::channel::<Fallible<()>>();
         let internal_tx = cmd_tx.clone();
 
         let worker = thread::Builder::new()
@@ -93,13 +104,14 @@ impl DesktopAudioOutput {
                     &cmd_rx,
                     internal_tx,
                     &init_tx,
+                    park_on_init_failure,
                 );
             })
             .map_err(|e| {
                 failures::stream_build_failed(format!("spawn audio control thread: {e}"))
             })?;
 
-        let _ = init_rx.recv().map_err(|_| failures::driver_closed())??;
+        init_rx.recv().map_err(|_| failures::driver_closed())??;
 
         Ok(Self {
             cmd_tx,
@@ -156,156 +168,9 @@ impl Drop for DesktopAudioOutput {
     }
 }
 
-struct DriverState {
-    control: Arc<SharedControl>,
-    on_disconnect: Arc<dyn Fn(DisconnectReason) + Send + Sync>,
-    logger: Arc<dyn Logger>,
-    active_info: Arc<Mutex<AudioDeviceInfo>>,
-    internal_tx: SyncSender<DriverCmd>,
-    next_stream_id: u64,
-    active: Option<ActiveStream>,
-    parked_sink: Option<AudioSink>,
-}
-
-impl DriverState {
-    fn open_stream(
-        &mut self,
-        device_id: Option<&str>,
-        allow_default_fallback: bool,
-    ) -> Fallible<AudioDeviceInfo> {
-        // Validate and select the new device BEFORE tearing down any working stream.
-        let host = cpal::default_host();
-        let selected = select_output_device(
-            &host,
-            device_id,
-            allow_default_fallback,
-            self.logger.as_ref(),
-        )?;
-
-        let sample_rate = selected.config.sample_rate();
-        let sink = self.reclaim_sink()?;
-        let prev_rate = self.control.output_sample_rate();
-
-        let stream_id = self.next_stream_id;
-        self.next_stream_id = self.next_stream_id.saturating_add(1);
-
-        let (return_tx, return_rx) = mpsc::sync_channel(1);
-        let callback_sink = CallbackSink {
-            sink: Some(sink),
-            return_tx,
-        };
-        let dispatcher = DisconnectDispatcher::new(Arc::clone(&self.on_disconnect));
-
-        let stream = match build_typed_stream(
-            &selected.device,
-            selected.config,
-            callback_sink,
-            Arc::clone(&self.control),
-            stream_id,
-            self.internal_tx.clone(),
-        ) {
-            Ok(s) => s,
-            Err(err) => {
-                if let Ok(recovered) = return_rx.recv_timeout(SINK_RETURN_TIMEOUT) {
-                    self.parked_sink = Some(recovered);
-                }
-                return Err(err);
-            }
-        };
-
-        // Apply new sample rate and unmute swap ONLY after stream construction succeeded.
-        self.control.end_device_swap(sample_rate);
-        if let Err(err) = stream.play() {
-            self.control.set_output_sample_rate(prev_rate);
-            drop(stream);
-            if let Ok(recovered) = return_rx.recv_timeout(SINK_RETURN_TIMEOUT) {
-                self.parked_sink = Some(recovered);
-            }
-            return Err(failures::stream_play_failed(format!("cpal play: {err}")));
-        }
-
-        let mut info = selected.info;
-        info.default_sample_rate = sample_rate;
-        *self
-            .active_info
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = info.clone();
-        self.active = Some(ActiveStream {
-            stream_id,
-            stream,
-            sink_return_rx: return_rx,
-            dispatcher,
-            info: info.clone(),
-            sample_rate,
-        });
-
-        emit(
-            self.logger.as_ref(),
-            Level::Info,
-            log_events::DEVICE_OPENED,
-            &[
-                ("device_id", info.id.log_value()),
-                ("sample_rate", sample_rate.log_value()),
-                ("fallback", selected.fell_back_to_default.log_value()),
-            ],
-        );
-        Ok(info)
-    }
-
-    fn reclaim_sink(&mut self) -> Fallible<AudioSink> {
-        if let Some(sink) = self.parked_sink.take() {
-            return Ok(sink);
-        }
-        if let Some(active) = self.active.take() {
-            self.control.begin_device_swap();
-            let deadline = Instant::now() + SWAP_FADE_TIMEOUT;
-            while !self.control.is_faded_out() && Instant::now() < deadline {
-                thread::sleep(SWAP_FADE_POLL);
-            }
-            let _ = active.stream.pause();
-            drop(active.stream);
-            return active
-                .sink_return_rx
-                .recv_timeout(SINK_RETURN_TIMEOUT)
-                .map_err(|_| failures::driver_closed());
-        }
-        Err(failures::driver_closed())
-    }
-
-    fn drop_dead_stream(&mut self, stream_id: u64, reason: DisconnectReason) {
-        let matches = self
-            .active
-            .as_ref()
-            .is_some_and(|a| a.stream_id == stream_id);
-        if !matches {
-            return;
-        }
-        if let Some(dead) = self.active.take() {
-            emit(
-                self.logger.as_ref(),
-                Level::Warn,
-                log_events::DEVICE_DISCONNECTED,
-                &[
-                    ("device_id", dead.info.id.log_value()),
-                    ("sample_rate", dead.sample_rate.log_value()),
-                    ("reason", reason.as_str().log_value()),
-                ],
-            );
-            drop(dead.stream);
-            if let Ok(recovered) = dead.sink_return_rx.recv_timeout(SINK_RETURN_TIMEOUT) {
-                self.parked_sink = Some(recovered);
-            }
-            if !self.control.is_stopped() {
-                self.control.clock().set_state(PlaybackState::Paused);
-            }
-            let _ = dead.dispatcher.dispatch(reason);
-        }
-    }
-}
-
 #[expect(
     clippy::too_many_arguments,
-    reason = "driver thread startup wires channels, logger, and disconnect hook once"
+    reason = "driver thread startup wires channels, logger, disconnect hook, and park mode once"
 )]
 fn run_driver_thread(
     preferred_device_id: Option<&str>,
@@ -315,7 +180,8 @@ fn run_driver_thread(
     active_info: Arc<Mutex<AudioDeviceInfo>>,
     cmd_rx: &Receiver<DriverCmd>,
     internal_tx: SyncSender<DriverCmd>,
-    init_tx: &Sender<Fallible<AudioDeviceInfo>>,
+    init_tx: &Sender<Fallible<()>>,
+    park_on_init_failure: bool,
 ) {
     let control = sink.control();
     let mut state = DriverState {
@@ -337,8 +203,20 @@ fn run_driver_thread(
     );
 
     match state.open_stream(preferred_device_id, true) {
-        Ok(info) => {
-            let _ = init_tx.send(Ok(info));
+        Ok(_) => {
+            let _ = init_tx.send(Ok(()));
+        }
+        Err(err) if park_on_init_failure => {
+            emit(
+                state.logger.as_ref(),
+                Level::Warn,
+                log_events::DEVICE_FALLBACK,
+                &[
+                    ("code", err.code.as_str().log_value()),
+                    ("parked", true.log_value()),
+                ],
+            );
+            let _ = init_tx.send(Ok(()));
         }
         Err(err) => {
             let _ = init_tx.send(Err(err));

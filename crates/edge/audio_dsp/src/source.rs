@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use symphonia::core::io::MediaSource;
 
+pub use crate::random_access::RandomAccessMedia;
+use crate::random_access::RandomAccessSource;
 pub use crate::stream_source::{StreamSource, StreamWriter};
 
 /// Marker payload attached to `io::ErrorKind::ConnectionAborted` when a
@@ -80,8 +82,11 @@ impl AbortToken {
                 .is_some_and(|flag| flag.load(Ordering::Acquire))
     }
 
-    /// Return `ErrorKind::ConnectionAborted` carrying [`SourceAborted`] when aborted.
-    pub(crate) fn check(&self) -> io::Result<()> {
+    /// Return `ErrorKind::ConnectionAborted` carrying `SourceAborted` when aborted.
+    ///
+    /// # Errors
+    /// Returns `io::ErrorKind::ConnectionAborted` when [`Self::is_aborted`] is `true`.
+    pub fn check(&self) -> io::Result<()> {
         if self.is_aborted() {
             Err(source_aborted_io_error())
         } else {
@@ -131,6 +136,7 @@ enum AudioSourceKind {
     Memory(MemorySource),
     File(FileSource),
     Stream(StreamSource),
+    RandomAccess(RandomAccessSource),
 }
 
 impl AudioSource {
@@ -158,6 +164,18 @@ impl AudioSource {
         }
     }
 
+    /// Construct a random-access seekable audio source (for example backed by
+    /// bounded HTTP `Range` requests) with an optional container hint.
+    pub fn from_random_access(
+        reader: Arc<dyn RandomAccessMedia>,
+        container_hint: Option<String>,
+    ) -> Self {
+        Self {
+            kind: AudioSourceKind::RandomAccess(RandomAccessSource::new(reader)),
+            container_hint,
+        }
+    }
+
     pub(crate) fn container_hint(&self) -> Option<&str> {
         self.container_hint.as_deref()
     }
@@ -169,6 +187,10 @@ impl AudioSource {
             AudioSourceKind::Stream(mut s) => {
                 s.set_abort_token(token.clone());
                 AudioSourceKind::Stream(s)
+            }
+            AudioSourceKind::RandomAccess(mut r) => {
+                r.set_abort_token(token.clone());
+                AudioSourceKind::RandomAccess(r)
             }
         };
         AbortableSource {
@@ -205,6 +227,7 @@ impl AbortableSource {
                     AudioSourceKind::Memory(m) => m.cursor.read(dst)?,
                     AudioSourceKind::File(f) => f.file.read(dst)?,
                     AudioSourceKind::Stream(s) => s.read(dst)?,
+                    AudioSourceKind::RandomAccess(r) => r.read(dst)?,
                 };
                 if n == 0 {
                     break;
@@ -240,6 +263,7 @@ impl Read for AbortableSource {
             AudioSourceKind::Memory(m) => m.cursor.read(buf),
             AudioSourceKind::File(f) => f.file.read(buf),
             AudioSourceKind::Stream(s) => s.read(buf),
+            AudioSourceKind::RandomAccess(r) => r.read(buf),
         }
     }
 }
@@ -253,13 +277,16 @@ impl Seek for AbortableSource {
                 AudioSourceKind::Memory(m) => m.cursor.stream_position()?,
                 AudioSourceKind::File(f) => f.file.stream_position()?,
                 AudioSourceKind::Stream(s) => s.stream_position()?,
+                AudioSourceKind::RandomAccess(r) => r.stream_position()?,
             };
             return Ok(raw.saturating_sub(unread));
         }
         if !self.is_seekable() {
             return match &mut self.kind {
                 AudioSourceKind::Stream(s) => s.seek(pos),
-                AudioSourceKind::Memory(_) | AudioSourceKind::File(_) => {
+                AudioSourceKind::Memory(_)
+                | AudioSourceKind::File(_)
+                | AudioSourceKind::RandomAccess(_) => {
                     Err(io::Error::new(ErrorKind::Unsupported, "not seekable"))
                 }
             };
@@ -277,6 +304,7 @@ impl Seek for AbortableSource {
             AudioSourceKind::Memory(m) => m.cursor.seek(adjusted),
             AudioSourceKind::File(f) => f.file.seek(adjusted),
             AudioSourceKind::Stream(s) => s.seek(adjusted),
+            AudioSourceKind::RandomAccess(r) => r.seek(adjusted),
         }
     }
 }
@@ -286,6 +314,7 @@ impl MediaSource for AbortableSource {
         match &self.kind {
             AudioSourceKind::Memory(_) | AudioSourceKind::File(_) => true,
             AudioSourceKind::Stream(s) => s.is_seekable(),
+            AudioSourceKind::RandomAccess(r) => r.is_seekable(),
         }
     }
 
@@ -294,6 +323,7 @@ impl MediaSource for AbortableSource {
             AudioSourceKind::Memory(m) => Some(m.len),
             AudioSourceKind::File(f) => f.len,
             AudioSourceKind::Stream(s) => s.byte_len(),
+            AudioSourceKind::RandomAccess(r) => r.byte_len(),
         }
     }
 }

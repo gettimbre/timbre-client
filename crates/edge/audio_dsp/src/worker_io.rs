@@ -249,7 +249,9 @@ impl DecoderWorker {
         let actual_src_sample = match active.decoder.seek_ms(decoder_target_ms) {
             Ok(s) => s,
             Err(err) => {
-                if err.code != failures::SOURCE_ABORTED {
+                let superseded = self.control.is_cancel_superseded(cancel_seq)
+                    || self.control.target_generation.load(Ordering::Acquire) != generation_id;
+                if err.code != failures::SOURCE_ABORTED || !superseded {
                     self.active = None;
                     self.clear_pending_out();
                     self.report_decode_error(track_key, generation_id, err.code);
