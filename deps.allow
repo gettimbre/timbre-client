@@ -1,0 +1,5 @@
+# One line per direct external dependency: <crate-name> <reason>.
+gpui Pure GPUI desktop rendering framework in crates/ui_gpui
+image RGBA buffer and Frame types required by gpui::RenderImage
+ra-ap-rustc_lexer Rust source tokenizer for xtask repository checks
+serde_json Cargo metadata JSON parser for xtask repository checks

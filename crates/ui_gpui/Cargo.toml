@@ -1,0 +1,16 @@
+[package]
+name = "timbre-ui-gpui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui.workspace = true
+image.workspace = true
+timbre-client-core.workspace = true
+timbre-client-kernel.workspace = true
+
+[lints]
+workspace = true

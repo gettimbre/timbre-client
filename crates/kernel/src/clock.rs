@@ -1,0 +1,260 @@
+//! Lock-free real-time playback clock shared between the audio sink and UI.
+
+use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering};
+
+/// Default sample rate assumed before a track is loaded.
+pub const DEFAULT_SAMPLE_RATE: u32 = 48_000;
+
+/// Maximum volume in milliscale (`1000` == 100%).
+pub const MAX_VOLUME_MILLI: u16 = 1_000;
+
+/// Discrete transport state mirrored inside [`PlaybackClock`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum PlaybackState {
+    /// No active playback.
+    Stopped = 0,
+    /// Audio frames are actively advancing.
+    Playing = 1,
+    /// Output is paused at the current playhead.
+    Paused = 2,
+    /// Waiting on network or decoder frames before resuming.
+    Buffering = 3,
+}
+
+impl PlaybackState {
+    const fn from_u8(raw: u8) -> Self {
+        match raw {
+            1 => Self::Playing,
+            2 => Self::Paused,
+            3 => Self::Buffering,
+            _ => Self::Stopped,
+        }
+    }
+}
+
+/// Consistent point-in-time view read from [`PlaybackClock`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClockSnapshot {
+    /// Consumed sample frames in the current track.
+    pub position_samples: u64,
+    /// Playback position in milliseconds derived from `position_samples`.
+    pub position_ms: u64,
+    /// Current stream sample rate in Hz.
+    pub sample_rate: u32,
+    /// Current track duration in milliseconds.
+    pub duration_ms: u64,
+    /// Monotonic generation bumped on seek, track switch, or queue mutation.
+    pub generation_id: u64,
+    /// Current transport state.
+    pub state: PlaybackState,
+    /// Volume in `0..=1000`.
+    pub volume_milli: u16,
+}
+
+impl ClockSnapshot {
+    /// Normalized playback fraction in `0.0..=1.0`.
+    pub fn progress(self) -> f32 {
+        if self.duration_ms == 0 {
+            return 0.0;
+        }
+        let ratio = (u128::from(self.position_ms).min(u128::from(self.duration_ms)) * 1_000_000)
+            / u128::from(self.duration_ms);
+        let scaled = u32::try_from(ratio).unwrap_or(1_000_000);
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "scaled is bounded to 0..=1_000_000 which fits exactly in f32 mantissa"
+        )]
+        let value = (scaled as f32) / 1_000_000.0;
+        value.clamp(0.0, 1.0)
+    }
+}
+
+/// Lock-free atomic playback clock.
+///
+/// The real-time audio callback updates sample counters without allocating or
+/// taking locks; UI paint loops read snapshots at display refresh rates.
+#[derive(Debug)]
+pub struct PlaybackClock {
+    position_samples: AtomicU64,
+    sample_rate: AtomicU32,
+    duration_ms: AtomicU64,
+    generation_id: AtomicU64,
+    playback_state: AtomicU8,
+    volume_milli: AtomicU16,
+}
+
+impl Default for PlaybackClock {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PlaybackClock {
+    /// Create a stopped clock at 48 kHz and full volume.
+    pub const fn new() -> Self {
+        Self {
+            position_samples: AtomicU64::new(0),
+            sample_rate: AtomicU32::new(DEFAULT_SAMPLE_RATE),
+            duration_ms: AtomicU64::new(0),
+            generation_id: AtomicU64::new(1),
+            playback_state: AtomicU8::new(PlaybackState::Stopped as u8),
+            volume_milli: AtomicU16::new(MAX_VOLUME_MILLI),
+        }
+    }
+
+    /// Configure duration and sample rate for a newly active track and reset
+    /// the playhead to sample 0.
+    pub fn set_track(&self, duration_ms: u64, sample_rate: u32) -> u64 {
+        let rate = sample_rate.max(1);
+        self.sample_rate.store(rate, Ordering::Release);
+        self.duration_ms.store(duration_ms, Ordering::Release);
+        self.position_samples.store(0, Ordering::Release);
+        self.generation_id.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    /// Advance the playhead by `samples` rendered at the active sample rate,
+    /// clamping at `duration_ms` when a duration is known.
+    pub fn advance_samples(&self, samples: u64) -> u64 {
+        let rate = self.sample_rate.load(Ordering::Acquire).max(1);
+        let duration_ms = self.duration_ms.load(Ordering::Acquire);
+        let max_samples = ms_to_samples(duration_ms, rate);
+        let mut current = self.position_samples.load(Ordering::Acquire);
+        loop {
+            let next = if duration_ms > 0 {
+                current.saturating_add(samples).min(max_samples)
+            } else {
+                current.saturating_add(samples)
+            };
+            match self.position_samples.compare_exchange_weak(
+                current,
+                next,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return next,
+                Err(observed) => current = observed,
+            }
+        }
+    }
+
+    /// Seek to `position_ms`, clamping within `duration_ms` when set, and bump
+    /// the generation token so stale decoder frames are discarded.
+    pub fn seek_ms(&self, position_ms: u64) -> u64 {
+        let rate = self.sample_rate.load(Ordering::Acquire).max(1);
+        let duration_ms = self.duration_ms.load(Ordering::Acquire);
+        let clamped_ms = if duration_ms > 0 {
+            position_ms.min(duration_ms)
+        } else {
+            position_ms
+        };
+        let samples = ms_to_samples(clamped_ms, rate);
+        self.position_samples.store(samples, Ordering::Release);
+        self.generation_id.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    /// Increment `generation_id` and reset the sample counter to 0.
+    pub fn reset_generation(&self) -> u64 {
+        self.position_samples.store(0, Ordering::Release);
+        self.generation_id.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    /// Update the transport state.
+    pub fn set_state(&self, state: PlaybackState) {
+        self.playback_state.store(state as u8, Ordering::Release);
+    }
+
+    /// Current transport state.
+    pub fn state(&self) -> PlaybackState {
+        PlaybackState::from_u8(self.playback_state.load(Ordering::Acquire))
+    }
+
+    /// Update volume on `0..=1000` milliscale.
+    pub fn set_volume_milli(&self, volume_milli: u16) {
+        self.volume_milli
+            .store(volume_milli.min(MAX_VOLUME_MILLI), Ordering::Release);
+    }
+
+    /// Current volume on `0..=1000` milliscale.
+    pub fn volume_milli(&self) -> u16 {
+        self.volume_milli.load(Ordering::Acquire)
+    }
+
+    /// Current monotonic generation identifier.
+    pub fn generation_id(&self) -> u64 {
+        self.generation_id.load(Ordering::Acquire)
+    }
+
+    /// Current playback position in milliseconds.
+    pub fn position_ms(&self) -> u64 {
+        let samples = self.position_samples.load(Ordering::Acquire);
+        let rate = self.sample_rate.load(Ordering::Acquire).max(1);
+        samples_to_ms(samples, rate)
+    }
+
+    /// Normalized playback fraction in `0.0..=1.0`.
+    pub fn progress(&self) -> f32 {
+        self.snapshot().progress()
+    }
+
+    /// Read a snapshot of all playback clock fields.
+    pub fn snapshot(&self) -> ClockSnapshot {
+        let generation_id = self.generation_id.load(Ordering::Acquire);
+        let sample_rate = self.sample_rate.load(Ordering::Acquire).max(1);
+        let duration_ms = self.duration_ms.load(Ordering::Acquire);
+        let position_samples = self.position_samples.load(Ordering::Acquire);
+        let state = PlaybackState::from_u8(self.playback_state.load(Ordering::Acquire));
+        let volume_milli = self.volume_milli.load(Ordering::Acquire);
+        ClockSnapshot {
+            position_samples,
+            position_ms: samples_to_ms(position_samples, sample_rate),
+            sample_rate,
+            duration_ms,
+            generation_id,
+            state,
+            volume_milli,
+        }
+    }
+}
+
+fn samples_to_ms(samples: u64, sample_rate: u32) -> u64 {
+    let millis = (u128::from(samples) * 1_000) / u128::from(sample_rate.max(1));
+    u64::try_from(millis).unwrap_or(u64::MAX)
+}
+
+fn ms_to_samples(ms: u64, sample_rate: u32) -> u64 {
+    let samples = (u128::from(ms) * u128::from(sample_rate.max(1))) / 1_000;
+    u64::try_from(samples).unwrap_or(u64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn advances_samples_clamps_to_duration_and_bumps_generation() {
+        let clock = PlaybackClock::new();
+        let gen1 = clock.set_track(10_000, 48_000);
+        assert_eq!(gen1, 2);
+        clock.set_state(PlaybackState::Playing);
+
+        clock.advance_samples(48_000);
+        assert_eq!(clock.position_ms(), 1_000);
+        assert!((clock.progress() - 0.1).abs() < 1e-5);
+
+        clock.advance_samples(48_000 * 20);
+        assert_eq!(clock.position_ms(), 10_000);
+        assert!((clock.progress() - 1.0).abs() < 1e-5);
+
+        let gen2 = clock.seek_ms(3_500);
+        assert_eq!(gen2, 3);
+        assert_eq!(clock.position_ms(), 3_500);
+
+        let gen3 = clock.reset_generation();
+        assert_eq!(gen3, 4);
+        assert_eq!(clock.position_ms(), 0);
+
+        clock.set_volume_milli(1_500);
+        assert_eq!(clock.volume_milli(), MAX_VOLUME_MILLI);
+    }
+}

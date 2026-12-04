@@ -1,0 +1,28 @@
+//! Tier-0 UI-agnostic client state machines and render math.
+//!
+//! `timbre-client-core` depends strictly on `timbre-client-kernel` and `std`.
+
+pub mod ambient;
+pub mod lyrics;
+pub mod outbox;
+pub mod queue;
+pub mod recovery;
+pub mod search;
+pub mod sphere;
+
+pub use ambient::{AMBIENT_BYTE_LEN, AMBIENT_HEIGHT, AMBIENT_WIDTH, AmbientField};
+pub use lyrics::{
+    DEFAULT_SPRING_DAMPING, DEFAULT_SPRING_STIFFNESS, LyricsEngine, SpringScroll, WordProgress,
+    viewport_edge_alpha,
+};
+pub use outbox::{
+    DeadLetterEntry, DeliveryOutcome, OutboxOp, OutboxOpKind, OutboxQueue, OutboxTargetKind,
+    is_valid_op_id,
+};
+pub use queue::{PREVIOUS_RESTART_THRESHOLD_MS, QueueEngine, RepeatMode, StepPrevious};
+pub use recovery::{
+    BannerRecovery, FullPageRecovery, RecoveryAction, RecoveryContext, RecoveryRouter,
+    RecoverySurface, TlsDialogRecovery, ToastRecovery,
+};
+pub use search::{SearchEntry, SearchHit, SearchIndex, fold_text};
+pub use sphere::{SphereProjector, SphereQuad};
