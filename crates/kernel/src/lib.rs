@@ -8,28 +8,48 @@ pub mod failure;
 pub mod ids;
 pub mod log;
 pub mod model;
+pub mod model_browse;
 pub mod model_media;
+pub mod model_sync;
 mod names;
 pub mod ports;
+pub mod search;
 pub mod secret;
 pub mod sync;
 pub mod visual;
 
 pub use clock::{ClockSnapshot, PlaybackClock, PlaybackState};
-pub use failure::{ClientFailure, FailureCode, Fallible, RecoveryKind};
-pub use ids::{AlbumId, ArtId, ArtistId, FolderId, InvalidId, PlaylistId, ServerId, TrackId};
+pub use failure::{ClientFailure, FailureCode, Fallible, RecoveryKind, TlsMismatch};
+pub use ids::{
+    AlbumId, ArtId, ArtistId, FolderId, InvalidId, PlaylistId, ServerId, TrackId, is_valid_id,
+};
 pub use log::{Level, LogEvent, LogValue, Logger, NoopLogger, Value};
 pub use model::{
     Album, Artist, Bookmark, CompilationKind, Credit, DiscTitle, ExplicitStatus, FolderEntry,
     ItemDate, LyricsLine, LyricsTrack, Movement, PlayQueue, Playlist, PlaylistSummary, ReplayGain,
     Track, WordCue,
 };
+pub use model_browse::{
+    AlbumDetail, AlbumListQuery, AlbumSort, ArtistDetail, FavoriteKind, Folder, FolderFetch, Genre,
+    LibraryRoot, NowPlayingReport, Page, PageQuery, PatchField, PlaylistCreate, PlaylistUpdate,
+    SaveBookmark, SavePlayQueue, ScrobbleReport, SearchQuery, SearchResults,
+};
 pub use model_media::{
-    AuthMode, Capabilities, StreamDecision, StreamSource, TranscodeCodec, TranscodeTarget,
+    ArtworkFetch, AuthCredential, AuthMe, AuthMode, Capabilities, DeviceInfo, LogoutOutcome,
+    ScanStatus, StreamDecision, StreamHead, StreamProfile, StreamRangeChunk, StreamSource,
+    TranscodeCodec, TranscodeRequest, TranscodeStreamChunk, TranscodeTarget,
+};
+pub use model_sync::{
+    ActivitySyncPage, ActivityTombstone, ActivityTombstoneKind, CatalogEntityKind, CatalogSyncPage,
+    CatalogTombstone, DeadLetterEntry, DownloadJob, DownloadStatus, OfflineBundleMeta, OutboxOp,
+    OutboxOpKind, OutboxSnapshot, OutboxTargetKind, PlaylistSyncPage, PlaylistTombstone,
+    SyncDomain, SyncRequest, SyncResponse, SyncedFavorite, SyncedRating, TrackPlayStats,
 };
 pub use ports::{
     AudioDsp, Backend, CacheStore, ClientMediaCaps, CredentialStore, OsMedia, OsMediaMetadata,
+    TofuPinStore,
 };
+pub use search::{SearchEntry, fold_text};
 pub use secret::{REDACTED, Secret};
 pub use sync::SyncCursor;
 pub use visual::{Rgb, SmokedPalette, SphereMode, ThemeMode};

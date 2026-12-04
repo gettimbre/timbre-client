@@ -1,0 +1,108 @@
+//! Failure codes, log events, and HTTP error envelope classification for `timbre-backend-api`.
+
+use serde::Deserialize;
+use timbre_client_kernel::{ClientFailure, FailureCode, LogEvent, RecoveryKind};
+
+/// Failure codes owned by `timbre-backend-api`.
+pub mod failures {
+    use super::FailureCode;
+
+    /// Base server URL was invalid or unsupported.
+    pub const INVALID_BASE_URL: FailureCode = FailureCode::new("timbre_api.invalid_base_url");
+    /// Server rejected or revoked the authentication credential.
+    pub const UNAUTHORIZED: FailureCode = FailureCode::new("timbre_api.unauthorized");
+    /// Requested resource was not found on the server (`404`).
+    pub const NOT_FOUND: FailureCode = FailureCode::new("timbre_api.not_found");
+    /// Optimistic concurrency conflict (`409 playlists.conflict`).
+    pub const CONFLICT: FailureCode = FailureCode::new("timbre_api.conflict");
+    /// Server reported unreadable library root permissions.
+    pub const LIBRARY_PERMISSION: FailureCode = FailureCode::new("timbre_api.library_permission");
+    /// Server returned `408`, `429`, or `5xx`.
+    pub const SERVER_UNAVAILABLE: FailureCode = FailureCode::new("timbre_api.server_unavailable");
+    /// Server rejected the request with another `4xx` status.
+    pub const REQUEST_REJECTED: FailureCode = FailureCode::new("timbre_api.request_rejected");
+    /// Server response JSON, identifier, or header could not be parsed.
+    pub const INVALID_RESPONSE: FailureCode = FailureCode::new("timbre_api.invalid_response");
+}
+
+/// Structured log events emitted by `timbre-backend-api`.
+pub mod log_events {
+    use super::LogEvent;
+
+    /// A `/api/v1` request returned a non-2xx error envelope.
+    pub const REQUEST_ERROR: LogEvent = LogEvent::new("timbre_api.request_error");
+    /// Device logout completed against `/api/v1/auth/logout`.
+    pub const LOGOUT_COMPLETED: LogEvent = LogEvent::new("timbre_api.logout_completed");
+}
+
+#[derive(Deserialize)]
+struct ErrorEnvelope {
+    error: ErrorBody,
+}
+
+#[derive(Deserialize)]
+struct ErrorBody {
+    code: String,
+    message: String,
+}
+
+/// Parse Timbre's `{ "error": { "code", "message" } }` envelope and HTTP status
+/// into a classified [`ClientFailure`]. Never masks `5xx`/`429`/`408` as `404`.
+pub(crate) fn classify_http_error(status: u16, body: &[u8]) -> Box<ClientFailure> {
+    let parsed = serde_json::from_slice::<ErrorEnvelope>(body).ok();
+    let server_code = parsed.as_ref().map(|e| e.error.code.as_str());
+    let server_msg = parsed.as_ref().map(|e| e.error.message.as_str());
+
+    let (code, recovery, default_msg) = match (status, server_code) {
+        (401, _) | (_, Some("api.unauthorized" | "api.auth_conflict" | "api.auth_unsupported")) => {
+            (
+                failures::UNAUTHORIZED,
+                RecoveryKind::AuthRevoked,
+                "Authentication failed or device key was revoked.",
+            )
+        }
+        (_, Some("playlists.conflict")) => (
+            failures::CONFLICT,
+            RecoveryKind::Conflict,
+            "Resource was modified on another device.",
+        ),
+        (_, Some("library.root_invalid")) => (
+            failures::LIBRARY_PERMISSION,
+            RecoveryKind::LibraryPermission,
+            "Server library root permissions prevented reading media.",
+        ),
+        (408 | 429 | 500..=599, _) => (
+            failures::SERVER_UNAVAILABLE,
+            RecoveryKind::ServerUnreachable,
+            "Timbre server is temporarily unavailable.",
+        ),
+        (404, _) => (
+            failures::NOT_FOUND,
+            RecoveryKind::NotFound,
+            "Requested item was not found on the server.",
+        ),
+        _ => (
+            failures::REQUEST_REJECTED,
+            RecoveryKind::Internal,
+            "Server rejected the request.",
+        ),
+    };
+
+    let public_message = server_msg.unwrap_or(default_msg);
+    let mut failure = ClientFailure::new(code, recovery, public_message).with_http_status(status);
+    if let Some(sc) = server_code {
+        failure = failure.with_server_code(sc);
+    }
+    Box::new(failure)
+}
+
+pub(crate) fn invalid_response(detail: impl Into<String>) -> Box<ClientFailure> {
+    Box::new(
+        ClientFailure::new(
+            failures::INVALID_RESPONSE,
+            RecoveryKind::Internal,
+            "Received a malformed response from the Timbre server.",
+        )
+        .with_detail(detail),
+    )
+}

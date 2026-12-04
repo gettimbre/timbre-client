@@ -9,6 +9,7 @@ pub mod queue;
 pub mod recovery;
 pub mod search;
 pub mod sphere;
+pub mod sync;
 
 pub use ambient::{AMBIENT_BYTE_LEN, AMBIENT_HEIGHT, AMBIENT_WIDTH, AmbientField};
 pub use lyrics::{
@@ -16,8 +17,8 @@ pub use lyrics::{
     viewport_edge_alpha,
 };
 pub use outbox::{
-    DeadLetterEntry, DeliveryOutcome, OutboxOp, OutboxOpKind, OutboxQueue, OutboxTargetKind,
-    is_valid_op_id,
+    DeadLetterEntry, DeliveryOutcome, OutboxOp, OutboxOpKind, OutboxQueue, OutboxSnapshot,
+    OutboxTargetKind, is_valid_op_id,
 };
 pub use queue::{PREVIOUS_RESTART_THRESHOLD_MS, QueueEngine, RepeatMode, StepPrevious};
 pub use recovery::{
@@ -26,3 +27,7 @@ pub use recovery::{
 };
 pub use search::{SearchEntry, SearchHit, SearchIndex, fold_text};
 pub use sphere::{SphereProjector, SphereQuad};
+pub use sync::{
+    DEFAULT_MAX_RESETS_PER_DOMAIN, DEFAULT_MAX_SYNC_PAGES, DEFAULT_SYNC_PAGE_LIMIT, SyncConfig,
+    SyncCoordinator, SyncReport,
+};

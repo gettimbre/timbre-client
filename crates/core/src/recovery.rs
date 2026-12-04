@@ -148,7 +148,6 @@ impl RecoveryRouter {
         match status {
             401 => RecoveryKind::AuthRevoked,
             404 => RecoveryKind::NotFound,
-            409 => RecoveryKind::Conflict,
             408 | 429 | 500..=599 => RecoveryKind::ServerUnreachable,
             _ => RecoveryKind::Internal,
         }
@@ -176,14 +175,7 @@ impl RecoveryRouter {
 
     /// Route a [`ClientFailure`] into its Round 5 recovery surface.
     pub fn route(failure: &ClientFailure, ctx: &RecoveryContext) -> RecoverySurface {
-        let effective_kind = match failure.http_status {
-            // Never let a transient server or rate-limit failure masquerade as 404.
-            Some(408 | 429 | 500..=599) => RecoveryKind::ServerUnreachable,
-            Some(401) => RecoveryKind::AuthRevoked,
-            _ => failure.recovery,
-        };
-
-        match effective_kind {
+        match effective_recovery_kind(failure) {
             RecoveryKind::ServerUnreachable | RecoveryKind::Offline => {
                 let mut actions = vec![RecoveryAction::RetryConnection];
                 if ctx.downloaded_tracks > 0 {
@@ -236,21 +228,35 @@ impl RecoveryRouter {
                 message: failure.public_message.clone(),
                 actions: vec![RecoveryAction::InspectSkipped, RecoveryAction::RetryScan],
             }),
-            RecoveryKind::TlsPinMismatch => RecoverySurface::TlsDialog(TlsDialogRecovery {
-                sphere_mode: SphereMode::Locked,
-                title: if ctx.tls_cert_rotated {
-                    "Server certificate changed".to_owned()
-                } else {
-                    "Trust local server certificate".to_owned()
-                },
-                message: failure.public_message.clone(),
-                fingerprint_sha256: ctx
+            RecoveryKind::TlsPinMismatch => {
+                let is_rotation = ctx.tls_cert_rotated
+                    || failure
+                        .tls_mismatch
+                        .as_ref()
+                        .is_some_and(|info| info.previous_sha256.is_some());
+                let fingerprint_sha256 = ctx
                     .tls_fingerprint
                     .clone()
-                    .unwrap_or_else(|| "unavailable".to_owned()),
-                is_rotation: ctx.tls_cert_rotated,
-                actions: vec![RecoveryAction::TrustServer, RecoveryAction::Cancel],
-            }),
+                    .or_else(|| {
+                        failure
+                            .tls_mismatch
+                            .as_ref()
+                            .map(|info| info.observed_sha256.clone())
+                    })
+                    .unwrap_or_else(|| "unavailable".to_owned());
+                RecoverySurface::TlsDialog(TlsDialogRecovery {
+                    sphere_mode: SphereMode::Locked,
+                    title: if is_rotation {
+                        "Server certificate changed".to_owned()
+                    } else {
+                        "Trust local server certificate".to_owned()
+                    },
+                    message: failure.public_message.clone(),
+                    fingerprint_sha256,
+                    is_rotation,
+                    actions: vec![RecoveryAction::TrustServer, RecoveryAction::Cancel],
+                })
+            }
             RecoveryKind::Conflict => RecoverySurface::Toast(ToastRecovery {
                 sphere_mode: SphereMode::Syncing,
                 title: "Playlist changed on another device".to_owned(),
@@ -264,5 +270,24 @@ impl RecoveryRouter {
                 actions: vec![RecoveryAction::Dismiss],
             }),
         }
+    }
+}
+
+const fn effective_recovery_kind(failure: &ClientFailure) -> RecoveryKind {
+    match failure.http_status {
+        Some(401) => RecoveryKind::AuthRevoked,
+        // Preserve explicit library-permission, TLS, and stream-fallback classifications;
+        // never let a transient 5xx/429/408 masquerade as 404.
+        Some(408 | 429 | 500..=599)
+            if !matches!(
+                failure.recovery,
+                RecoveryKind::LibraryPermission
+                    | RecoveryKind::TlsPinMismatch
+                    | RecoveryKind::StreamFallback
+            ) =>
+        {
+            RecoveryKind::ServerUnreachable
+        }
+        _ => failure.recovery,
     }
 }

@@ -4,8 +4,8 @@
 
 Implements pure, headless, UI-agnostic client state machines and deterministic
 render math: `QueueEngine`, `LyricsEngine` + `SpringScroll`, `RecoveryRouter`,
-`SearchIndex` + `fold_text`, `OutboxQueue`, `AmbientField`, and
-`SphereProjector`.
+`SearchIndex` + `fold_text`, `OutboxQueue`, `SyncCoordinator`, `AmbientField`,
+and `SphereProjector`.
 
 ## Dependencies
 
@@ -20,6 +20,10 @@ render math: `QueueEngine`, `LyricsEngine` + `SpringScroll`, `RecoveryRouter`,
   bumps `generation_id` on every mutation.
 - `RecoveryRouter` never maps `5xx`/`503` responses to `NotFound` and preserves
   playback queue and playhead on `AuthRevoked`.
+- `SyncCoordinator` drives multi-page bootstrap and incremental delta sync,
+  isolates `reset_required` wipes per server domain with a reset loop guard,
+  hydrates stale playlists, prunes catalog-deleted tracks from local playlists
+  and play queues, and flags offline bundles stale when `validator` changes.
 - `AmbientField` writes into a reusable `160x100` pixel buffer with zero
   per-frame heap reallocations.
 - Every `FailureCode` and `LogEvent` constant declared here carries the `core.`
@@ -27,5 +31,6 @@ render math: `QueueEngine`, `LyricsEngine` + `SpringScroll`, `RecoveryRouter`,
 
 ## Failures
 
-- Pure computations return structured domain outcomes (`StepPrevious`,
-  `RecoverySurface`, `DeliveryOutcome`) rather than panicking on edge inputs.
+- `core.sync_reset_loop`: server repeatedly demanded `reset_required` beyond the configured cap.
+- `core.sync_page_limit`: sync exceeded its page budget without finishing.
+- `core.sync_stalled_cursor`: server returned `has_more = true` without advancing `next_cursor`.

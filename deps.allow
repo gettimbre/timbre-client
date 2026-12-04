@@ -1,5 +1,21 @@
 # One line per direct external dependency: <crate-name> <reason>.
+bytes Zero-copy byte buffers for HTTP bodies and audio range chunks
 gpui Pure GPUI desktop rendering framework in crates/ui_gpui
+http Standard HTTP request, response, status, and header types
+http-body-util Body collection and Full body helpers for hyper requests and responses
+hyper HTTP/1.1 and HTTP/2 client transport (and local test servers)
+hyper-util Tokio IO adapters and HTTP/1.1+HTTP/2 client utilities for hyper
 image RGBA buffer and Frame types required by gpui::RenderImage
+keyring Cross-platform OS credential vault adapter in crates/edge/keychain
 ra-ap-rustc_lexer Rust source tokenizer for xtask repository checks
-serde_json Cargo metadata JSON parser for xtask repository checks
+rcgen Ephemeral self-signed TLS certificate generation for local TOFU integration tests
+rusqlite Bundled SQLite WAL mirror and offline bundle storage in crates/edge/storage
+rustls Post-quantum TLS 1.3 client with aws-lc-rs and custom LAN TOFU verifier
+rustls-pki-types Typed DER certificate and ServerName primitives for rustls verifier traits
+rustls-platform-verifier OS root certificate store verification for HTTPS servers
+serde Wire JSON and local mirror payload serialization in edge/storage and backends
+serde_json JSON parsing and encoding for xtask, storage, and native Timbre API backend
+sha2 SHA-256 certificate fingerprints and content-addressed offline blob/art digests
+tokio Async runtime, TCP sockets, timers, and concurrency primitives for edge/http
+tokio-rustls Async TLS stream adapter over Tokio TCP sockets
+url RFC 3986 URL and query-parameter parsing and encoding for HTTP and proxy routes

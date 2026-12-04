@@ -47,6 +47,8 @@ const fn is_format_char(ch: char) -> bool {
 /// Validate that `value` is a safe non-empty opaque identifier.
 pub fn is_valid_id(value: &str) -> bool {
     !value.is_empty()
+        && value != "."
+        && value != ".."
         && value.len() <= MAX_ID_BYTES
         && !value.chars().any(|ch| {
             ch.is_whitespace()
@@ -142,7 +144,16 @@ mod tests {
         assert_eq!(id.as_str(), "tr-42");
         assert_eq!(format!("{id}"), "tr-42");
 
-        for bad in ["", " ", "tr 1", "tr\n1", "tr\u{202e}1", "tr\u{200b}1"] {
+        for bad in [
+            "",
+            ".",
+            "..",
+            " ",
+            "tr 1",
+            "tr\n1",
+            "tr\u{202e}1",
+            "tr\u{200b}1",
+        ] {
             assert_eq!(TrackId::new(bad), Err(InvalidId), "must reject {bad:?}");
         }
         let too_long = "a".repeat(MAX_ID_BYTES + 1);

@@ -52,6 +52,10 @@ exceptions = [
     { crate = "tiny-skia-path", allow = ["BSD-3-Clause"] },
     { crate = "untrusted", allow = ["ISC"] },
     { crate = "v_frame", allow = ["BSD-2-Clause"] },
+    # Scoped to PQ-TLS (`aws-lc-rs`) and OS verifier root certificates (`rustls-platform-verifier`).
+    { crate = "aws-lc-rs", allow = ["ISC"] },
+    { crate = "aws-lc-sys", allow = ["ISC", "BSD-3-Clause"] },
+    { crate = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] },
 ]
 
 [licenses.private]

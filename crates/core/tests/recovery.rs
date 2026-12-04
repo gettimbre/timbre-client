@@ -177,4 +177,44 @@ fn aligns_with_real_timbre_server_failure_codes_and_scan_banners() {
     let scan_banner = RecoveryRouter::scan_unreadable_banner(3).unwrap();
     assert_eq!(scan_banner.sphere_mode, SphereMode::Scanning);
     assert!(scan_banner.message.contains("3 unreadable items"));
+
+    // 503 library.root_invalid preserves LibraryPermission banner instead of ServerUnreachable.
+    assert_eq!(
+        RecoveryRouter::classify_http(503, Some("library.root_invalid")),
+        RecoveryKind::LibraryPermission
+    );
+    let err_503_perm = ClientFailure::new(
+        codes::PORT_UNAVAILABLE,
+        RecoveryKind::LibraryPermission,
+        "Server library root permissions prevented reading media.",
+    )
+    .with_http_status(503)
+    .with_server_code("library.root_invalid");
+    assert!(matches!(
+        RecoveryRouter::route(&err_503_perm, &RecoveryContext::default()),
+        RecoverySurface::Banner(b) if b.sphere_mode == SphereMode::Scanning
+    ));
+
+    // 409 library.scan_running MUST NOT be misclassified as playlist Conflict.
+    assert_eq!(
+        RecoveryRouter::classify_http(409, Some("library.scan_running")),
+        RecoveryKind::Internal
+    );
+    assert_eq!(
+        RecoveryRouter::classify_http(409, Some("playlists.conflict")),
+        RecoveryKind::Conflict
+    );
+    let err_409_scan = ClientFailure::new(
+        codes::PORT_UNAVAILABLE,
+        RecoveryRouter::classify_http(409, Some("library.scan_running")),
+        "A library scan is already running.",
+    )
+    .with_http_status(409)
+    .with_server_code("library.scan_running");
+    match RecoveryRouter::route(&err_409_scan, &RecoveryContext::default()) {
+        RecoverySurface::Toast(toast) => {
+            assert_ne!(toast.title, "Playlist changed on another device");
+        }
+        other => panic!("expected Internal toast for 409 scan_running, got {other:?}"),
+    }
 }

@@ -3,87 +3,14 @@
 //! tokens, persistence restore, and dead-letter isolation.
 
 use std::collections::VecDeque;
+pub use timbre_client_kernel::{
+    DeadLetterEntry, OutboxOp, OutboxOpKind, OutboxSnapshot, OutboxTargetKind,
+};
 use timbre_client_kernel::{PlaylistId, TrackId};
 
 /// Maximum length of a Timbre `/api/v1/activity/scrobble` `op_id`.
 pub const MAX_OP_ID_LEN: usize = 64;
 const MAX_DEVICE_TAG_LEN: usize = 20;
-
-/// Catalog entity kind targeted by favorite or rating mutations.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum OutboxTargetKind {
-    /// Track target.
-    Track,
-    /// Album target.
-    Album,
-    /// Artist target.
-    Artist,
-}
-
-/// Offline mutation payload queued for replay once connected.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum OutboxOpKind {
-    /// Star or unstar a track, album, or artist.
-    SetFavorite {
-        /// Entity kind.
-        kind: OutboxTargetKind,
-        /// Target opaque id.
-        id: String,
-        /// Desired starred state.
-        starred: bool,
-    },
-    /// Set (`Some(1..=5)`) or clear (`None`) a user rating.
-    SetRating {
-        /// Entity kind.
-        kind: OutboxTargetKind,
-        /// Target opaque id.
-        id: String,
-        /// Rating value (`1..=5`), or `None` to clear.
-        rating: Option<u8>,
-    },
-    /// Completed playback scrobble carrying a unique printable ASCII `op_id`.
-    Scrobble {
-        /// Played track id.
-        track_id: TrackId,
-        /// Completion timestamp in Unix milliseconds.
-        played_at_ms: u64,
-        /// Client-generated idempotency key (`1..=64` printable ASCII).
-        op_id: String,
-    },
-    /// Optimistically guarded playlist mutation.
-    UpdatePlaylist {
-        /// Target playlist id.
-        playlist_id: PlaylistId,
-        /// Expected server `updated_at_ms` token (`409 playlists.conflict` on mismatch).
-        expected_updated_at_ms: Option<u64>,
-        /// Full replacement track list (mutually exclusive with add/remove).
-        replace_track_ids: Option<Vec<TrackId>>,
-        /// Tracks to append.
-        add_track_ids: Option<Vec<TrackId>>,
-        /// Entry indices to remove before appending.
-        remove_indices: Option<Vec<usize>>,
-    },
-}
-
-/// One queued offline mutation with retry metadata.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OutboxOp {
-    /// Monotonic local sequence number.
-    pub seq: u64,
-    /// Mutation payload.
-    pub kind: OutboxOpKind,
-    /// Number of failed delivery attempts so far.
-    pub attempts: u32,
-}
-
-/// Permanently rejected mutation moved out of the head-of-line queue.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DeadLetterEntry {
-    /// Original operation that could not be applied remotely.
-    pub op: OutboxOp,
-    /// Human-readable rejection reason (for logs or diagnostics).
-    pub reason: String,
-}
 
 /// Result of attempting to deliver an operation to the server.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -178,6 +105,26 @@ impl OutboxQueue {
             in_flight_seq: None,
             pending: VecDeque::from(pending),
             dead_letter,
+        }
+    }
+
+    /// Restore an outbox directly from a persisted [`OutboxSnapshot`].
+    pub fn from_snapshot(device_tag: &str, session_nonce: u64, snapshot: OutboxSnapshot) -> Self {
+        Self::restore(
+            device_tag,
+            session_nonce,
+            snapshot.next_seq,
+            snapshot.pending,
+            snapshot.dead_letter,
+        )
+    }
+
+    /// Capture a persistence snapshot of this outbox.
+    pub fn snapshot(&self) -> OutboxSnapshot {
+        OutboxSnapshot {
+            next_seq: self.next_seq,
+            pending: self.pending_ops(),
+            dead_letter: self.dead_letter.clone(),
         }
     }
 

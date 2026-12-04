@@ -67,6 +67,17 @@ pub enum RecoveryKind {
     Internal,
 }
 
+/// Details attached to a [`RecoveryKind::TlsPinMismatch`] failure.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TlsMismatch {
+    /// Target `host:port` authority whose certificate failed verification.
+    pub host_port: String,
+    /// Observed leaf certificate SHA-256 fingerprint (64 lowercase hex chars).
+    pub observed_sha256: String,
+    /// Previously trusted SHA-256 fingerprint when a stored pin rotated.
+    pub previous_sha256: Option<String>,
+}
+
 /// Cross-boundary client error carrying a stable code, recovery classification,
 /// safe user-facing message, and optional server/HTTP metadata.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,6 +94,8 @@ pub struct ClientFailure {
     pub http_status: Option<u16>,
     /// Optional internal diagnostic detail (never rendered directly to users).
     pub detail: Option<String>,
+    /// Optional TLS certificate mismatch details for LAN TOFU recovery prompts.
+    pub tls_mismatch: Option<TlsMismatch>,
 }
 
 impl ClientFailure {
@@ -99,6 +112,7 @@ impl ClientFailure {
             server_code: None,
             http_status: None,
             detail: None,
+            tls_mismatch: None,
         }
     }
 
@@ -120,6 +134,13 @@ impl ClientFailure {
     #[must_use]
     pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = Some(detail.into());
+        self
+    }
+
+    /// Attach TLS pin mismatch metadata.
+    #[must_use]
+    pub fn with_tls_mismatch(mut self, mismatch: TlsMismatch) -> Self {
+        self.tls_mismatch = Some(mismatch);
         self
     }
 }

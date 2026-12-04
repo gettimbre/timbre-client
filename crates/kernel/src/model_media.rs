@@ -1,4 +1,6 @@
-//! Server capability discovery, auth mode, and stream negotiation models.
+//! Server capability discovery, auth session, scan, artwork, and stream models.
+
+use crate::secret::Secret;
 
 /// Authentication credential modes advertised by `/api/v1/capabilities`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -9,6 +11,84 @@ pub enum AuthMode {
     Bearer,
     /// Trusted reverse-proxy forwarded identity.
     Forwarded,
+}
+
+/// Active outbound authentication credential attached to backend requests.
+#[derive(Clone, Debug)]
+pub enum AuthCredential {
+    /// Unauthenticated requests (for public endpoints or forwarded proxy sessions).
+    None,
+    /// Per-device API key sent via `X-Timbre-Key`.
+    ApiKey(Secret<String>),
+    /// OIDC / Mandate bearer token sent via `Authorization: Bearer`.
+    Bearer(Secret<String>),
+}
+
+/// Device or server default streaming profile.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StreamProfile {
+    /// Maximum bitrate ceiling in kbps, when set.
+    pub max_bitrate_kbps: Option<u32>,
+    /// Default stream format (`"raw"`, `"opus"`, `"mp3"`, `"aac"`), when set.
+    pub format: Option<String>,
+}
+
+/// Non-secret authenticated device record returned by `GET /api/v1/auth/me`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceInfo {
+    /// Opaque device id.
+    pub id: String,
+    /// User-assigned device label.
+    pub label: String,
+    /// Non-secret lookup prefix of the active key.
+    pub key_prefix: String,
+    /// Creation timestamp in Unix milliseconds.
+    pub created_at_ms: u64,
+    /// Last use timestamp in Unix milliseconds, when recorded.
+    pub last_used_at_ms: Option<u64>,
+    /// Expiration timestamp in Unix milliseconds, when set.
+    pub expires_at_ms: Option<u64>,
+    /// Default streaming profile configured on this device.
+    pub stream_profile: StreamProfile,
+}
+
+/// Authenticated principal and device metadata from `GET /api/v1/auth/me`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthMe {
+    /// Canonical user name.
+    pub user: String,
+    /// Declared permissions held by this principal.
+    pub permissions: Vec<String>,
+    /// Authenticating device record, when using a device credential.
+    pub device: Option<DeviceInfo>,
+    /// Whether `POST /api/v1/auth/logout` can revoke the calling device.
+    pub can_revoke_device: bool,
+}
+
+/// Outcome of `POST /api/v1/auth/logout`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogoutOutcome {
+    /// `true` when the calling device key was revoked.
+    pub revoked: bool,
+    /// Opaque device id that was revoked, if any.
+    pub device_id: Option<String>,
+}
+
+/// Current or most recent library scan status (`GET`/`POST /api/v1/library/scan`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScanStatus {
+    /// Whether a scan is currently running.
+    pub scanning: bool,
+    /// Indexed catalog tracks.
+    pub tracks: u64,
+    /// Folders inspected in the current or last scan.
+    pub folders: u64,
+    /// Files opened by the tag reader in the current or last scan.
+    pub tag_reads: u64,
+    /// Files that could not be read in the current or last scan.
+    pub unreadable: u64,
+    /// Completion timestamp of the last scan in Unix milliseconds, when known.
+    pub finished_at_ms: Option<u64>,
 }
 
 /// Output codecs supported by server-side transcoding.
@@ -115,5 +195,81 @@ pub enum StreamDecision {
         reason: Option<String>,
         /// Inspected source stream metadata.
         source: StreamSource,
+    },
+}
+
+/// Response metadata from `HEAD /api/v1/stream/{id}`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StreamHead {
+    /// Total source audio asset length in bytes.
+    pub total_size: u64,
+    /// Strong `ETag` validator returned by the server, when present.
+    pub etag: Option<String>,
+    /// Response MIME `Content-Type`.
+    pub content_type: String,
+}
+
+/// One direct-play audio byte chunk from `GET /api/v1/stream/{id}`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StreamRangeChunk {
+    /// Received byte payload.
+    pub data: Vec<u8>,
+    /// Inclusive starting byte offset within the full asset.
+    pub content_range_start: u64,
+    /// Inclusive ending byte offset within the full asset.
+    pub content_range_end: u64,
+    /// Total asset byte length.
+    pub total_size: u64,
+    /// Strong `ETag` validator returned by the server, when present.
+    pub etag: Option<String>,
+    /// Response MIME `Content-Type`.
+    pub content_type: String,
+}
+
+/// Parameters for `GET /api/v1/stream/{id}/transcode`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TranscodeRequest {
+    /// Output codec (`opus`, `aac`, `mp3`).
+    pub codec: TranscodeCodec,
+    /// Target bitrate in kbps, when overriding server defaults.
+    pub bitrate_kbps: Option<u32>,
+    /// Maximum output channel count requested from the server, when capped.
+    pub max_channels: Option<u8>,
+    /// Maximum output sample rate in Hz requested from the server, when capped.
+    pub max_sample_rate: Option<u32>,
+    /// Requested playback seek offset in milliseconds.
+    pub offset_ms: u64,
+    /// Whether to request an estimated `Content-Length` header.
+    pub estimate_length: bool,
+}
+
+/// Transcoded audio stream payload and timing header from `/api/v1/stream/{id}/transcode`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TranscodeStreamChunk {
+    /// Encoded audio bytes.
+    pub data: Vec<u8>,
+    /// Exact start timestamp reported by the server's `X-Timbre-Start-Ms` header.
+    pub actual_start_ms: u64,
+    /// Response MIME `Content-Type`.
+    pub content_type: String,
+    /// Optional `Content-Length` reported by the server.
+    pub content_length: Option<u64>,
+}
+
+/// Outcome of `GET /api/v1/artwork/{id}`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ArtworkFetch {
+    /// Server answered `304 Not Modified` matching `If-None-Match`.
+    NotModified,
+    /// Server answered `200 OK` with encoded image bytes and cache validators.
+    Bytes {
+        /// Encoded image payload.
+        data: Vec<u8>,
+        /// Response MIME `Content-Type`.
+        content_type: String,
+        /// Strong `ETag` returned by the server, when present.
+        etag: Option<String>,
+        /// `true` when `Cache-Control` marks the asset `immutable`.
+        immutable: bool,
     },
 }
