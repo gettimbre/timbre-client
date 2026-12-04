@@ -113,11 +113,52 @@ impl PlaybackClock {
     /// Configure duration and sample rate for a newly active track and reset
     /// the playhead to sample 0 atomically with respect to [`Self::snapshot`].
     pub fn set_track(&self, duration_ms: u64, sample_rate: u32) -> u64 {
-        let rate = sample_rate.max(1);
+        self.set_track_at(duration_ms, sample_rate, 0)
+    }
+
+    /// Atomically configure duration, sample rate, and initial sample offset in
+    /// one seqlock transaction so readers never observe an intermediate `0` playhead.
+    pub fn set_track_at(&self, duration_ms: u64, sample_rate: u32, position_samples: u64) -> u64 {
         let odd = self.lock_write();
+        self.write_track_fields(odd, duration_ms, sample_rate, position_samples)
+    }
+
+    /// Wait-free variant of [`Self::set_track`] for real-time audio callbacks.
+    ///
+    /// Returns `None` without spinning if another writer currently holds the seqlock.
+    pub fn try_set_track(&self, duration_ms: u64, sample_rate: u32) -> Option<u64> {
+        self.try_set_track_at(duration_ms, sample_rate, 0)
+    }
+
+    /// Wait-free variant of [`Self::set_track_at`] for real-time audio callbacks.
+    ///
+    /// Returns `None` without spinning if another writer currently holds the seqlock.
+    pub fn try_set_track_at(
+        &self,
+        duration_ms: u64,
+        sample_rate: u32,
+        position_samples: u64,
+    ) -> Option<u64> {
+        let odd = self.try_lock_write()?;
+        Some(self.write_track_fields(odd, duration_ms, sample_rate, position_samples))
+    }
+
+    fn write_track_fields(
+        &self,
+        odd: u64,
+        duration_ms: u64,
+        sample_rate: u32,
+        position_samples: u64,
+    ) -> u64 {
+        let rate = sample_rate.max(1);
+        let clamped_pos = if duration_ms > 0 {
+            position_samples.min(ms_to_samples(duration_ms, rate))
+        } else {
+            position_samples
+        };
         self.sample_rate.store(rate, Ordering::Relaxed);
         self.duration_ms.store(duration_ms, Ordering::Relaxed);
-        self.position_samples.store(0, Ordering::Relaxed);
+        self.position_samples.store(clamped_pos, Ordering::Relaxed);
         let next_gen = self.generation_id.load(Ordering::Relaxed).saturating_add(1);
         self.generation_id.store(next_gen, Ordering::Relaxed);
         self.unlock_write(odd);
@@ -177,6 +218,18 @@ impl PlaybackClock {
     /// the generation token so stale decoder frames are discarded.
     pub fn seek_ms(&self, position_ms: u64) -> u64 {
         let odd = self.lock_write();
+        self.write_seek_fields(odd, position_ms)
+    }
+
+    /// Wait-free variant of [`Self::seek_ms`] for real-time audio callbacks.
+    ///
+    /// Returns `None` without spinning if another writer currently holds the seqlock.
+    pub fn try_seek_ms(&self, position_ms: u64) -> Option<u64> {
+        let odd = self.try_lock_write()?;
+        Some(self.write_seek_fields(odd, position_ms))
+    }
+
+    fn write_seek_fields(&self, odd: u64, position_ms: u64) -> u64 {
         let rate = self.sample_rate.load(Ordering::Relaxed).max(1);
         let duration_ms = self.duration_ms.load(Ordering::Relaxed);
         let clamped_ms = if duration_ms > 0 {

@@ -1,0 +1,5 @@
+# Container format extensions and Symphonia field names are identifiers,
+# not English words: Core Audio Format (`caf`) and `TimeBase::numer`.
+[default.extend-words]
+caf = "caf"
+numer = "numer"

@@ -83,3 +83,26 @@ fn concurrent_track_swaps_and_advances_never_expose_torn_snapshots() {
     swapper.join().unwrap();
     advancer.join().unwrap();
 }
+
+#[test]
+fn atomic_set_track_at_and_wait_free_try_methods_never_expose_zero_offset() {
+    let clock = PlaybackClock::new();
+    let gen1 = clock.set_track_at(10_000, 96_000, 480_000);
+    let snap = clock.snapshot();
+    assert_eq!(snap.generation_id, gen1);
+    assert_eq!(snap.sample_rate, 96_000);
+    assert_eq!(snap.position_samples, 480_000);
+    assert_eq!(snap.position_ms, 5_000);
+
+    // Wait-free `try_set_track_at` clamps offset to duration_ms and bumps generation.
+    let gen2 = clock
+        .try_set_track_at(2_000, 48_000, 999_999)
+        .expect("uncontended try_set_track_at");
+    assert_eq!(gen2, gen1 + 1);
+    assert_eq!(clock.snapshot().position_samples, 96_000);
+    assert_eq!(clock.snapshot().position_ms, 2_000);
+
+    let gen3 = clock.try_seek_ms(750).expect("uncontended try_seek_ms");
+    assert_eq!(gen3, gen2 + 1);
+    assert_eq!(clock.snapshot().position_ms, 750);
+}

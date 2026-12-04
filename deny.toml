@@ -56,6 +56,23 @@ exceptions = [
     { crate = "aws-lc-rs", allow = ["ISC"] },
     { crate = "aws-lc-sys", allow = ["ISC", "BSD-3-Clause"] },
     { crate = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] },
+    # Scoped to pure-Rust audio decoding (`symphonia` MPL-2.0 and `opus-pure` BSD-3-Clause).
+    { crate = "opus-pure", allow = ["BSD-3-Clause"] },
+    { crate = "symphonia", allow = ["MPL-2.0"] },
+    { crate = "symphonia-bundle-flac", allow = ["MPL-2.0"] },
+    { crate = "symphonia-bundle-mp3", allow = ["MPL-2.0"] },
+    { crate = "symphonia-codec-aac", allow = ["MPL-2.0"] },
+    { crate = "symphonia-codec-alac", allow = ["MPL-2.0"] },
+    { crate = "symphonia-codec-pcm", allow = ["MPL-2.0"] },
+    { crate = "symphonia-codec-vorbis", allow = ["MPL-2.0"] },
+    { crate = "symphonia-common", allow = ["MPL-2.0"] },
+    { crate = "symphonia-core", allow = ["MPL-2.0"] },
+    { crate = "symphonia-format-caf", allow = ["MPL-2.0"] },
+    { crate = "symphonia-format-isomp4", allow = ["MPL-2.0"] },
+    { crate = "symphonia-format-mkv", allow = ["MPL-2.0"] },
+    { crate = "symphonia-format-ogg", allow = ["MPL-2.0"] },
+    { crate = "symphonia-format-riff", allow = ["MPL-2.0"] },
+    { crate = "symphonia-metadata", allow = ["MPL-2.0"] },
 ]
 
 [licenses.private]
@@ -70,6 +87,11 @@ allow-wildcard-paths = true
 # gpui's subtree preserves strict duplicate checks across all other client crates.
 skip-tree = [
     { crate = "gpui@0.2.2", reason = "upstream gpui 0.2.2 internal transitive duplicates across desktop targets" },
+]
+# cpal 0.18.2 pulls both jni 0.22 (jni-sys 0.4.1) and ndk 0.9 (jni-sys 0.3.1,
+# a compatibility shim re-exporting jni-sys 0.4.1) on Android targets.
+skip = [
+    { crate = "jni-sys@0.3.1", reason = "cpal 0.18.2 Android ndk 0.9 compat shim over jni-sys 0.4.1" },
 ]
 
 [sources]

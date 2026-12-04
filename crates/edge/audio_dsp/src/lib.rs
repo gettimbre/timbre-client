@@ -1,0 +1,48 @@
+//! Platform-agnostic real-time-safe audio decode and DSP pipeline.
+//!
+//! Decodes local and streaming audio via `symphonia` (`opt-simd`) and
+//! `opus-pure`, performs exact gapless delay/padding trim, BS.775 stereo channel
+//! mapping, continuous `rubato` resampling, peak-clamped ReplayGain + C1 safety
+//! soft clipping, and lock-free `rtrb` PCM + timeline marker streaming into
+//! [`AudioSink`] (`impl timbre_client_kernel::AudioDsp`).
+
+pub mod channels;
+mod decode;
+mod decode_opus;
+mod decode_symphonia;
+pub mod engine;
+pub mod events;
+mod fade;
+pub mod gain;
+mod ogg_opus;
+mod ogg_seek;
+pub mod resample;
+pub mod ring;
+pub mod sink;
+mod sink_fades;
+mod sink_markers;
+pub mod source;
+mod stream_source;
+mod symphonia_seek;
+mod worker;
+mod worker_cmds;
+mod worker_io;
+mod worker_splice;
+
+pub use channels::{
+    MAX_CHANNELS, MAX_SAMPLE_RATE, MIN_SAMPLE_RATE, map_to_stereo, sanitize_sample,
+};
+pub use engine::{AudioEngine, FallbackSplice, LoadTrack, PreloadTrack};
+pub use events::{failures, log_events};
+pub use fade::volume_curve;
+pub use gain::{
+    GainConfig, ReplayGainMode, apply_gain_and_soft_clip, apply_linear_gain, apply_soft_clip,
+    compute_linear_gain, soft_clip,
+};
+pub use resample::ContinuousResampler;
+pub use ring::{
+    AudioEvent, EVENT_RING_CAPACITY, MARKER_RING_CAPACITY, MarkerKind, PCM_RING_SECONDS,
+    SharedControl, TimelineMarker,
+};
+pub use sink::AudioSink;
+pub use source::{AbortToken, AudioSource, FileSource, MemorySource, StreamSource, StreamWriter};

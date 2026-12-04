@@ -1,0 +1,15 @@
+[package]
+name = "timbre-edge-audio-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+cpal.workspace = true
+timbre-client-kernel.workspace = true
+timbre-edge-audio-dsp.workspace = true
+
+[lints]
+workspace = true
