@@ -6,6 +6,7 @@ use crate::spike_data::PALETTE_PRESETS;
 use crate::theme::tokens_for;
 use gpui::{Context, Render, SharedString, Window, div, prelude::*, px};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use timbre_client_kernel::{SphereMode, ThemeMode};
 
 /// Callback receiving a typed UI selection plus GPUI `App` context.
@@ -19,10 +20,12 @@ pub(crate) struct TopBarControlsView {
     pub(crate) palette_idx: usize,
     pub(crate) on_theme: SelectCallback<ThemeMode>,
     pub(crate) on_palette: SelectCallback<usize>,
+    pub(crate) renders: Arc<AtomicU64>,
 }
 
 impl Render for TopBarControlsView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        self.renders.fetch_add(1, Ordering::Relaxed);
         let tokens = tokens_for(self.theme);
         let mut controls = div().flex().items_center().gap(px(6.0));
         if self.theme == ThemeMode::Song {
@@ -118,10 +121,12 @@ pub(crate) struct SphereSelectorView {
     pub(crate) theme: ThemeMode,
     pub(crate) selected: SphereMode,
     pub(crate) on_select: SelectCallback<SphereMode>,
+    pub(crate) renders: Arc<AtomicU64>,
 }
 
 impl Render for SphereSelectorView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        self.renders.fetch_add(1, Ordering::Relaxed);
         let tokens = tokens_for(self.theme);
         let mut strip = div().size_full().flex().flex_col().gap(px(4.0));
         for mode in SphereMode::ALL {
@@ -176,10 +181,12 @@ pub(crate) struct TransportButtonsView {
     pub(crate) playing: bool,
     pub(crate) on_toggle_play: ActionCallback,
     pub(crate) on_restart: ActionCallback,
+    pub(crate) renders: Arc<AtomicU64>,
 }
 
 impl Render for TransportButtonsView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        self.renders.fetch_add(1, Ordering::Relaxed);
         let tokens = tokens_for(self.theme);
         let toggle = Arc::clone(&self.on_toggle_play);
         let restart = Arc::clone(&self.on_restart);

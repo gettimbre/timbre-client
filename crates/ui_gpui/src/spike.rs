@@ -5,10 +5,9 @@
 //! static chrome subtrees via `AnyView::cached(...)`.
 
 use crate::chrome_views::{SphereSelectorView, TopBarControlsView, TransportButtonsView};
-use crate::failures::WINDOW_OPEN_FAILED;
-use crate::log_events::{SPIKE_WINDOW_OPENED, THEME_CHANGED};
+use crate::log_events::THEME_CHANGED;
 use crate::spike_data::{
-    PALETTE_PRESETS, SAMPLE_DURATION_MS, SAMPLE_RATE_HZ, StderrLogger, sample_enhanced_lyrics,
+    PALETTE_PRESETS, SAMPLE_DURATION_MS, SAMPLE_RATE_HZ, sample_enhanced_lyrics,
     spawn_simulated_dac_clock,
 };
 use crate::theme::tokens_for;
@@ -17,34 +16,33 @@ use crate::views::{
     cached_flex_h,
 };
 use gpui::{
-    AnyView, App, Application, Bounds, Context, Entity, FocusHandle, KeyDownEvent, Render, Window,
-    WindowBounds, WindowOptions, div, prelude::*, px, size,
+    AnyView, Context, Entity, FocusHandle, KeyDownEvent, Render, Window, div, prelude::*, px,
 };
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use timbre_client_core::LyricsEngine;
 use timbre_client_kernel::{
-    ClientFailure, Level, Logger, PlaybackClock, PlaybackState, RecoveryKind, SmokedPalette,
-    SphereMode, ThemeMode, Value,
+    Level, Logger, PlaybackClock, PlaybackState, SmokedPalette, SphereMode, ThemeMode, Value,
 };
 
-struct SpikeView {
+pub(crate) struct SpikeView {
     focus: FocusHandle,
     theme: ThemeMode,
     palette_idx: usize,
     sphere_mode: SphereMode,
     playing: bool,
-    clock: Arc<PlaybackClock>,
+    mount_ambient: bool,
+    pub(crate) clock: Arc<PlaybackClock>,
     stop_ticker: Arc<AtomicBool>,
     logger: Arc<dyn Logger>,
-    ambient: Entity<AmbientView>,
-    brand_sphere: Entity<SphereView>,
-    hero_sphere: Entity<SphereView>,
-    lyrics: Entity<LyricsView>,
-    scrubber: Entity<ScrubberView>,
-    top_controls: Entity<TopBarControlsView>,
-    sphere_selector: Entity<SphereSelectorView>,
-    transport_buttons: Entity<TransportButtonsView>,
+    pub(crate) ambient: Entity<AmbientView>,
+    pub(crate) brand_sphere: Entity<SphereView>,
+    pub(crate) hero_sphere: Entity<SphereView>,
+    pub(crate) lyrics: Entity<LyricsView>,
+    pub(crate) scrubber: Entity<ScrubberView>,
+    pub(crate) top_controls: Entity<TopBarControlsView>,
+    pub(crate) sphere_selector: Entity<SphereSelectorView>,
+    pub(crate) transport_buttons: Entity<TransportButtonsView>,
 }
 
 impl Drop for SpikeView {
@@ -54,7 +52,11 @@ impl Drop for SpikeView {
 }
 
 impl SpikeView {
-    fn new(logger: Arc<dyn Logger>, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(
+        logger: Arc<dyn Logger>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let clock = Arc::new(PlaybackClock::new());
         clock.set_track(SAMPLE_DURATION_MS, SAMPLE_RATE_HZ);
         clock.set_state(PlaybackState::Playing);
@@ -85,6 +87,7 @@ impl SpikeView {
             on_palette: Arc::new(move |idx, cx| {
                 let _ = weak_pal.update(cx, |this, cx| this.set_palette(idx, cx));
             }),
+            renders: Arc::new(AtomicU64::new(0)),
         });
 
         let weak_sphere = cx.weak_entity();
@@ -94,6 +97,7 @@ impl SpikeView {
             on_select: Arc::new(move |mode, cx| {
                 let _ = weak_sphere.update(cx, |this, cx| this.set_sphere_mode(mode, cx));
             }),
+            renders: Arc::new(AtomicU64::new(0)),
         });
 
         let weak_play = cx.weak_entity();
@@ -107,14 +111,19 @@ impl SpikeView {
             on_restart: Arc::new(move |cx| {
                 let _ = weak_restart.update(cx, Self::restart);
             }),
+            renders: Arc::new(AtomicU64::new(0)),
         });
 
+        let focus = cx.focus_handle();
+        focus.focus(window);
+
         Self {
-            focus: cx.focus_handle(),
+            focus,
             theme,
             palette_idx: 0,
             sphere_mode,
             playing,
+            mount_ambient: true,
             clock,
             stop_ticker,
             logger,
@@ -127,6 +136,12 @@ impl SpikeView {
             sphere_selector,
             transport_buttons,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn unmount_ambient(&mut self, cx: &mut Context<Self>) {
+        self.mount_ambient = false;
+        cx.notify();
     }
 
     fn active_palette(&self) -> Option<SmokedPalette> {
@@ -167,7 +182,7 @@ impl SpikeView {
         });
     }
 
-    fn set_theme(&mut self, next: ThemeMode, cx: &mut Context<Self>) {
+    pub(crate) fn set_theme(&mut self, next: ThemeMode, cx: &mut Context<Self>) {
         if self.theme == next {
             return;
         }
@@ -181,7 +196,7 @@ impl SpikeView {
         cx.notify();
     }
 
-    fn set_palette(&mut self, idx: usize, cx: &mut Context<Self>) {
+    pub(crate) fn set_palette(&mut self, idx: usize, cx: &mut Context<Self>) {
         self.palette_idx = idx;
         let palette = self.active_palette();
         let theme = self.theme;
@@ -209,7 +224,7 @@ impl SpikeView {
         cx.notify();
     }
 
-    fn toggle_play(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_play(&mut self, cx: &mut Context<Self>) {
         self.playing = !self.playing;
         self.clock.set_state(if self.playing {
             PlaybackState::Playing
@@ -225,7 +240,7 @@ impl SpikeView {
         cx.notify();
     }
 
-    fn restart(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn restart(&mut self, cx: &mut Context<Self>) {
         self.clock.seek_ms(0);
         // Notify both timeline leaves so restarting while paused repaints immediately.
         self.lyrics.update(cx, |_, cx| cx.notify());
@@ -300,12 +315,14 @@ impl Render for SpikeView {
                     this.toggle_play(cx);
                 }
             }))
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .child(AnyView::from(self.ambient.clone()).cached(cached_fill())),
-            )
+            .when(self.mount_ambient, |root| {
+                root.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .child(AnyView::from(self.ambient.clone()).cached(cached_fill())),
+                )
+            })
             .child(
                 div()
                     .relative()
@@ -346,49 +363,4 @@ impl Render for SpikeView {
                     .child(self.render_transport_bar()),
             )
     }
-}
-
-/// Launch the interactive Round 5 GPUI desktop rendering spike.
-pub fn run_spike() {
-    let logger: Arc<dyn Logger> = Arc::new(StderrLogger);
-    Application::new().run(move |cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(1120.0), px(740.0)), cx);
-        let view_logger = Arc::clone(&logger);
-        let opened = cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                ..WindowOptions::default()
-            },
-            |_window, cx| cx.new(|cx| SpikeView::new(view_logger, cx)),
-        );
-        match opened {
-            Ok(_) => {
-                logger.emit(
-                    Level::Info,
-                    SPIKE_WINDOW_OPENED,
-                    &[("width", Value::Int(1120)), ("height", Value::Int(740))],
-                );
-                cx.activate(true);
-            }
-            Err(err) => {
-                let failure = ClientFailure::new(
-                    WINDOW_OPEN_FAILED,
-                    RecoveryKind::Internal,
-                    "Failed to open desktop window.",
-                )
-                .with_detail(err.to_string());
-                logger.emit(
-                    Level::Error,
-                    SPIKE_WINDOW_OPENED,
-                    &[
-                        ("code", Value::Str(failure.code.as_str())),
-                        (
-                            "detail",
-                            Value::Str(failure.detail.as_deref().unwrap_or("")),
-                        ),
-                    ],
-                );
-            }
-        }
-    });
 }

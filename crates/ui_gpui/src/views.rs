@@ -7,6 +7,7 @@ use crate::scrubber_element::ScrubberElement;
 use crate::sphere_element::MatrixSphereElement;
 use gpui::{Context, Render, SharedString, StyleRefinement, Window, div, prelude::*, px};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use timbre_client_core::LyricsEngine;
 use timbre_client_kernel::{PlaybackClock, SmokedPalette, SphereMode, ThemeMode};
 
@@ -15,6 +16,7 @@ pub struct AmbientView {
     theme: ThemeMode,
     song_palette: Option<SmokedPalette>,
     animate: bool,
+    renders: Arc<AtomicU64>,
 }
 
 impl AmbientView {
@@ -24,7 +26,13 @@ impl AmbientView {
             theme,
             song_palette,
             animate,
+            renders: Arc::new(AtomicU64::new(0)),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn render_counter(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.renders)
     }
 
     /// Update theme, palette, or animation flag and notify only this leaf view.
@@ -44,6 +52,7 @@ impl AmbientView {
 
 impl Render for AmbientView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        self.renders.fetch_add(1, Ordering::Relaxed);
         AmbientGradientElement::new("ambient-bg", self.theme, self.song_palette)
             .animate(self.animate)
     }
@@ -56,6 +65,7 @@ pub struct SphereView {
     size_px: f32,
     theme: ThemeMode,
     animate: bool,
+    renders: Arc<AtomicU64>,
 }
 
 impl SphereView {
@@ -73,7 +83,13 @@ impl SphereView {
             size_px,
             theme,
             animate,
+            renders: Arc::new(AtomicU64::new(0)),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn render_counter(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.renders)
     }
 
     /// Update mode, theme, or animation state and notify only this leaf view.
@@ -93,6 +109,7 @@ impl SphereView {
 
 impl Render for SphereView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        self.renders.fetch_add(1, Ordering::Relaxed);
         MatrixSphereElement::new(self.id.clone(), self.mode, self.size_px, self.theme)
             .animate(self.animate)
     }
@@ -104,6 +121,7 @@ pub struct LyricsView {
     engine: Arc<LyricsEngine>,
     clock: Arc<PlaybackClock>,
     theme: ThemeMode,
+    renders: Arc<AtomicU64>,
 }
 
 impl LyricsView {
@@ -119,7 +137,13 @@ impl LyricsView {
             engine,
             clock,
             theme,
+            renders: Arc::new(AtomicU64::new(0)),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn render_counter(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.renders)
     }
 
     /// Update theme and notify only this leaf view.
@@ -131,6 +155,7 @@ impl LyricsView {
 
 impl Render for LyricsView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        self.renders.fetch_add(1, Ordering::Relaxed);
         SpringLyricsElement::new(
             "living-lyrics",
             self.track_key,
@@ -145,12 +170,22 @@ impl Render for LyricsView {
 pub struct ScrubberView {
     clock: Arc<PlaybackClock>,
     theme: ThemeMode,
+    renders: Arc<AtomicU64>,
 }
 
 impl ScrubberView {
     /// Create a timeline scrubber leaf view.
     pub fn new(clock: Arc<PlaybackClock>, theme: ThemeMode) -> Self {
-        Self { clock, theme }
+        Self {
+            clock,
+            theme,
+            renders: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn render_counter(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.renders)
     }
 
     /// Update theme and notify only this leaf view.
@@ -162,6 +197,7 @@ impl ScrubberView {
 
 impl Render for ScrubberView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        self.renders.fetch_add(1, Ordering::Relaxed);
         ScrubberElement::new("scrubber", Arc::clone(&self.clock), self.theme)
     }
 }

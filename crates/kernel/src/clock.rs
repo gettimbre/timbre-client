@@ -281,6 +281,9 @@ impl PlaybackClock {
                 .compare_exchange_weak(current, odd, Ordering::AcqRel, Ordering::Acquire)
                 .is_ok()
             {
+                // Pair with `snapshot()`'s `Acquire` fence so subsequent `Relaxed`
+                // payload stores cannot become visible before `seq = odd` on ARM64.
+                fence(Ordering::Release);
                 return odd;
             }
             std::hint::spin_loop();
@@ -293,10 +296,16 @@ impl PlaybackClock {
             return None;
         }
         let odd = current.wrapping_add(1);
-        self.seq
+        if self
+            .seq
             .compare_exchange(current, odd, Ordering::AcqRel, Ordering::Acquire)
-            .ok()
-            .map(|_| odd)
+            .is_ok()
+        {
+            fence(Ordering::Release);
+            Some(odd)
+        } else {
+            None
+        }
     }
 
     fn unlock_write(&self, odd: u64) {

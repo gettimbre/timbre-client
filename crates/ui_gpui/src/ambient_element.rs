@@ -13,12 +13,20 @@ use gpui::{
 use image::{Frame, RgbaImage};
 use std::panic::Location;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use timbre_client_core::{AMBIENT_HEIGHT, AMBIENT_WIDTH, AmbientField};
 use timbre_client_kernel::{SmokedPalette, ThemeMode};
 
 /// Minimum interval between CPU field uploads (~30 Hz keeps CPU under 0.3 ms/frame).
 pub const AMBIENT_FRAME_INTERVAL: Duration = Duration::from_millis(33);
+
+static RELEASE_DROPPED_IMAGES: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(test)]
+pub(crate) fn release_dropped_image_count() -> u64 {
+    RELEASE_DROPPED_IMAGES.load(Ordering::Acquire)
+}
 
 struct AmbientGpuState {
     field: AmbientField,
@@ -138,18 +146,18 @@ impl Element for AmbientGradientElement {
         let state_entity = window
             .with_element_state::<Entity<AmbientGpuState>, Entity<AmbientGpuState>>(
                 global_id,
-                |prev, window| {
+                |prev, _window| {
                     let entity = prev.unwrap_or_else(|| {
                         let created = cx.new(|_| AmbientGpuState::new(theme, song_palette));
                         // Drop the final GPU sprite-atlas tile when this element unmounts
                         // or when the window closes so textures never leak.
-                        window
-                            .observe_release(&created, cx, |state, window, _cx| {
-                                if let Some(img) = state.image.take() {
-                                    let _ = window.drop_image(img);
-                                }
-                            })
-                            .detach();
+                        cx.observe_release(&created, |state, cx| {
+                            if let Some(img) = state.image.take() {
+                                cx.drop_image(img, None);
+                                RELEASE_DROPPED_IMAGES.fetch_add(1, Ordering::AcqRel);
+                            }
+                        })
+                        .detach();
                         created
                     });
                     (entity.clone(), entity)
