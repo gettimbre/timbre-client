@@ -9,7 +9,7 @@ use bytes::Bytes;
 use http::Request;
 use http_body_util::Full;
 use hyper::client::conn::{http1, http2};
-use hyper_util::rt::{TokioExecutor, TokioIo};
+use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -195,6 +195,7 @@ impl ConnectionPool {
             })??;
             if tls_stream.get_ref().1.alpn_protocol() == Some(b"h2".as_slice()) {
                 let (sender, conn) = http2::Builder::new(TokioExecutor::new())
+                    .timer(TokioTimer::new())
                     .keep_alive_interval(Some(DEFAULT_H2_KEEPALIVE_INTERVAL))
                     .keep_alive_timeout(DEFAULT_H2_KEEPALIVE_TIMEOUT)
                     .keep_alive_while_idle(true)
