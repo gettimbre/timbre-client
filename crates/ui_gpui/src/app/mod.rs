@@ -320,12 +320,14 @@ impl Render for TimbreApp {
             .track_focus(&self.focus)
             .size_full()
             .relative()
+            .bg(tokens.on_accent)
             .text_color(tokens.ink_primary)
             .on_key_down(cx.listener(Self::handle_key_down))
             .child(
                 div()
                     .absolute()
                     .inset_0()
+                    .overflow_hidden()
                     .child(AnyView::from(self.ambient.clone()).cached(cached_fill())),
             );
 

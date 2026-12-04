@@ -310,6 +310,7 @@ impl Render for SpikeView {
             .track_focus(&self.focus)
             .size_full()
             .relative()
+            .bg(tokens.on_accent)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "space" {
                     this.toggle_play(cx);
@@ -320,6 +321,7 @@ impl Render for SpikeView {
                     div()
                         .absolute()
                         .inset_0()
+                        .overflow_hidden()
                         .child(AnyView::from(self.ambient.clone()).cached(cached_fill())),
                 )
             })

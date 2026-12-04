@@ -8,7 +8,8 @@
 
 use gpui::{
     App, AppContext, Bounds, Corners, Element, ElementId, Entity, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, Length, Pixels, RenderImage, Style, Window, px,
+    InspectorElementId, IntoElement, LayoutId, Length, Pixels, RenderImage, Style, Window, point,
+    px, size,
 };
 use image::{Frame, RgbaImage};
 use std::panic::Location;
@@ -207,8 +208,26 @@ impl Element for AmbientGradientElement {
             window.request_animation_frame();
         }
         if let Some(render_image) = image {
-            let _ = window.paint_image(bounds, Corners::all(px(0.0)), render_image, 0, false);
+            let paint_bounds = overscan_bounds(bounds);
+            let _ = window.paint_image(paint_bounds, Corners::all(px(0.0)), render_image, 0, false);
         }
+    }
+}
+
+/// Expand the painted quad by one source texel per edge so GPUI's unpadded
+/// sprite-atlas bilinear sampler never bleeds adjacent/transparent atlas pixels
+/// into the visible viewport perimeter (clipped by the parent's `overflow_hidden`).
+fn overscan_bounds(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+    let inner_w = f32::from(u16::try_from(AMBIENT_WIDTH.saturating_sub(2)).unwrap_or(158));
+    let inner_h = f32::from(u16::try_from(AMBIENT_HEIGHT.saturating_sub(2)).unwrap_or(98));
+    let pad_x = bounds.size.width / inner_w;
+    let pad_y = bounds.size.height / inner_h;
+    Bounds {
+        origin: point(bounds.origin.x - pad_x, bounds.origin.y - pad_y),
+        size: size(
+            bounds.size.width + pad_x * 2.0,
+            bounds.size.height + pad_y * 2.0,
+        ),
     }
 }
 
@@ -272,5 +291,15 @@ mod tests {
             field.current_stops(),
             SmokedPalette::MONO_DARK
         ));
+
+        let raw = Bounds {
+            origin: point(px(0.0), px(0.0)),
+            size: size(px(1580.0), px(980.0)),
+        };
+        let padded = overscan_bounds(raw);
+        assert!((f32::from(padded.origin.x) + 10.0).abs() < 0.01);
+        assert!((f32::from(padded.origin.y) + 10.0).abs() < 0.01);
+        assert!((f32::from(padded.size.width) - 1600.0).abs() < 0.01);
+        assert!((f32::from(padded.size.height) - 1000.0).abs() < 0.01);
     }
 }

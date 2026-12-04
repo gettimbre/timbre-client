@@ -1,5 +1,6 @@
 //! Deterministic `160x100` 3-blob drifting atmospheric gradient renderer with
-//! precomputed monochrome film grain and zero per-frame allocations.
+//! smooth C2 radial falloff, sub-LSB ordered dithering, and zero per-frame
+//! allocations.
 
 use timbre_client_kernel::{Rgb, SmokedPalette, ThemeMode};
 
@@ -12,7 +13,6 @@ pub const AMBIENT_BYTE_LEN: usize = AMBIENT_WIDTH * AMBIENT_HEIGHT * 4;
 
 const CROSSFADE_RATE: f32 = 2.2;
 const MAX_STEP_DT: f32 = 0.25;
-const GRAIN_AMPLITUDE: f32 = 3.2;
 
 #[derive(Clone, Copy)]
 struct Blob {
@@ -27,7 +27,6 @@ struct Blob {
 #[derive(Clone, Debug)]
 pub struct AmbientField {
     current_stops: [[f32; 3]; 3],
-    grain: Vec<i8>,
     pixels: Vec<u8>,
 }
 
@@ -38,12 +37,10 @@ impl Default for AmbientField {
 }
 
 impl AmbientField {
-    /// Allocate the reusable pixel buffer and precompute the deterministic
-    /// monochrome film-grain mask once.
+    /// Allocate the reusable pixel buffer once.
     pub fn new() -> Self {
         Self {
             current_stops: palette_to_f32(SmokedPalette::MONO_DARK),
-            grain: build_grain_table(AMBIENT_WIDTH * AMBIENT_HEIGHT),
             pixels: vec![0; AMBIENT_BYTE_LEN],
         }
     }
@@ -115,7 +112,7 @@ impl AmbientField {
             0.0
         };
         let blobs = build_blobs(t, self.current_stops, is_light);
-        paint_field(&mut self.pixels, &self.grain, &blobs, is_light, bgra);
+        paint_field(&mut self.pixels, &blobs, is_light, bgra);
         &self.pixels
     }
 }
@@ -125,47 +122,51 @@ fn build_blobs(t: f32, stops: [[f32; 3]; 3], is_light: bool) -> [Blob; 3] {
     let h = f32::from(u16::try_from(AMBIENT_HEIGHT).unwrap_or(100));
     [
         Blob {
-            cx: w * (0.34 + 0.14 * (t * 0.11).sin()),
-            cy: h * (0.20 + 0.11 * (t * 0.09).cos()),
-            inv_radius: 1.0 / (w * 0.66),
+            cx: w * (0.28 + 0.14 * (t * 0.11).sin()),
+            cy: h * (0.18 + 0.10 * (t * 0.09).cos()),
+            inv_radius: 1.0 / (w * 0.72),
             rgb: stops[0],
-            alpha: 0.56,
+            alpha: if is_light { 0.48 } else { 0.44 },
         },
         Blob {
-            cx: w * (0.74 + 0.13 * (t * 0.08 + 1.2).cos()),
-            cy: h * (0.72 + 0.13 * (t * 0.10 + 0.6).sin()),
-            inv_radius: 1.0 / (w * 0.60),
+            cx: w * (0.78 + 0.12 * (t * 0.08 + 1.2).cos()),
+            cy: h * (0.76 + 0.12 * (t * 0.10 + 0.6).sin()),
+            inv_radius: 1.0 / (w * 0.66),
             rgb: stops[1],
-            alpha: 0.48,
+            alpha: if is_light { 0.42 } else { 0.38 },
         },
         Blob {
-            cx: w * (0.50 + 0.16 * (t * 0.07 + 2.4).sin()),
-            cy: h * (0.45 + 0.14 * (t * 0.08 + 1.8).cos()),
-            inv_radius: 1.0 / (w * 0.48),
+            cx: w * (0.52 + 0.15 * (t * 0.07 + 2.4).sin()),
+            cy: h * (0.44 + 0.13 * (t * 0.08 + 1.8).cos()),
+            inv_radius: 1.0 / (w * 0.56),
             rgb: stops[2],
-            alpha: if is_light { 0.42 } else { 0.36 },
+            alpha: if is_light { 0.36 } else { 0.24 },
         },
     ]
 }
 
-fn paint_field(pixels: &mut [u8], grain: &[i8], blobs: &[Blob; 3], is_light: bool, bgra: bool) {
+fn paint_field(pixels: &mut [u8], blobs: &[Blob; 3], is_light: bool, bgra: bool) {
     let inv_diag =
         1.0 / f32::from(u16::try_from(AMBIENT_WIDTH + AMBIENT_HEIGHT - 2).unwrap_or(258));
     for (idx, chunk) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let px_x = f32::from(u16::try_from(idx % AMBIENT_WIDTH).unwrap_or(0));
-        let px_y = f32::from(u16::try_from(idx / AMBIENT_WIDTH).unwrap_or(0));
+        let col = idx % AMBIENT_WIDTH;
+        let row = idx / AMBIENT_WIDTH;
+        let px_x = f32::from(u16::try_from(col).unwrap_or(0));
+        let px_y = f32::from(u16::try_from(row).unwrap_or(0));
         let diag = ((px_x + px_y) * inv_diag).clamp(0.0, 1.0);
 
         let mut rgb = base_gradient(diag, is_light);
         for blob in blobs {
-            let dx = px_x - blob.cx;
-            let dy = px_y - blob.cy;
-            let dist = (dx * dx + dy * dy).sqrt() * blob.inv_radius;
-            if dist >= 1.0 {
+            let dx = (px_x - blob.cx) * blob.inv_radius;
+            let dy = (px_y - blob.cy) * blob.inv_radius;
+            let dist_sq = dx * dx + dy * dy;
+            if dist_sq >= 1.0 {
                 continue;
             }
-            let falloff = radial_falloff(dist);
-            let alpha = (blob.alpha * falloff).clamp(0.0, 0.88);
+            let u = 1.0 - dist_sq;
+            // C2 smooth bell avoids pointed cone peaks and visible mid-ring ridges.
+            let falloff = u * u * u;
+            let alpha = (blob.alpha * falloff).clamp(0.0, 0.85);
             if is_light {
                 for (dst, &src_ch) in rgb.iter_mut().zip(blob.rgb.iter()) {
                     let mult = (*dst * src_ch) / 255.0;
@@ -179,7 +180,9 @@ fn paint_field(pixels: &mut [u8], grain: &[i8], blobs: &[Blob; 3], is_light: boo
             }
         }
 
-        let dither = f32::from(grain.get(idx).copied().unwrap_or(0)) * (GRAIN_AMPLITUDE / 127.0);
+        // Sub-LSB 2x2 ordered dither breaks 8-bit quantization steps under hardware
+        // bilinear upscaling without magnifying coarse noise into visible blotches.
+        let dither = bayer2_dither(col, row);
         let red = f32_to_u8(rgb[0] + dither);
         let green = f32_to_u8(rgb[1] + dither);
         let blue = f32_to_u8(rgb[2] + dither);
@@ -199,7 +202,7 @@ fn base_gradient(t: f32, is_light: bool) -> [f32; 3] {
             [228.0, 231.0, 239.0],
         )
     } else {
-        ([16.0, 17.0, 21.0], [9.0, 10.0, 13.0], [18.0, 20.0, 26.0])
+        ([14.0, 15.0, 19.0], [9.0, 10.0, 13.0], [16.0, 18.0, 23.0])
     };
     if t <= 0.5 {
         lerp_rgb(c0, c1, t * 2.0)
@@ -216,14 +219,12 @@ fn lerp_rgb(a: [f32; 3], b: [f32; 3], k: f32) -> [f32; 3] {
     ]
 }
 
-/// Two-segment radial falloff matching Round 5 stops `(0.0 -> 1.0, 0.55 -> 0.38, 1.0 -> 0.0)`.
-fn radial_falloff(dist: f32) -> f32 {
-    if dist <= 0.55 {
-        let u = dist / 0.55;
-        1.0 - 0.62 * u
-    } else {
-        let u = (dist - 0.55) / 0.45;
-        0.38 * (1.0 - u)
+fn bayer2_dither(col: usize, row: usize) -> f32 {
+    match (col & 1, row & 1) {
+        (0, 0) => -0.375,
+        (1, 0) => 0.125,
+        (0, 1) => 0.375,
+        _ => -0.125,
     }
 }
 
@@ -237,19 +238,6 @@ fn palette_to_f32(palette: SmokedPalette) -> [[f32; 3]; 3] {
 
 fn rgb_to_f32(rgb: Rgb) -> [f32; 3] {
     [f32::from(rgb.r), f32::from(rgb.g), f32::from(rgb.b)]
-}
-
-fn build_grain_table(len: usize) -> Vec<i8> {
-    let mut state: u32 = 0x5f37_59df;
-    let mut out = Vec::with_capacity(len);
-    for _ in 0..len {
-        state ^= state << 13;
-        state ^= state >> 17;
-        state ^= state << 5;
-        let signed = i8::from_le_bytes([state.to_le_bytes()[0]]);
-        out.push(signed);
-    }
-    out
 }
 
 #[expect(
@@ -294,6 +282,17 @@ mod tests {
         let min_r = dark_px.iter().map(|p| p[0]).min().unwrap();
         let max_r = dark_px.iter().map(|p| p[0]).max().unwrap();
         assert!(max_r > min_r + 10, "gradient must be non-uniform");
+        let max_adj_delta = dark_px
+            .windows(2)
+            .enumerate()
+            .filter(|(idx, _)| (idx + 1) % AMBIENT_WIDTH != 0)
+            .map(|(_, pair)| pair[0][0].abs_diff(pair[1][0]))
+            .max()
+            .unwrap();
+        assert!(
+            max_adj_delta <= 2,
+            "upscaled 160x100 gradient must stay silky smooth (got max delta {max_adj_delta})"
+        );
 
         let mut light_field = AmbientField::new();
         for _ in 0..40 {
