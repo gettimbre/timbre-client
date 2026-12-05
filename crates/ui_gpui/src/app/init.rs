@@ -3,44 +3,16 @@
 
 use crate::app::TimbreApp;
 use crate::app::art_cache::ArtGpuCache;
+use crate::app::init_leaves::{InputEntities, create_inputs, create_leaf_views};
 use crate::app::state::AppViewState;
-use crate::app::text_input::{EscapeCallback, TextInput};
+use crate::app::text_input::EscapeCallback;
 use crate::host::AppHost;
-use crate::scrubber_element::SeekCallback;
-use crate::views::{AmbientView, ClockLabelView, LyricsView, ScrubberView, SphereView};
-use gpui::{Context, Entity, Timer, UniformListScrollHandle, Window, prelude::*};
+use gpui::{Context, Timer, UniformListScrollHandle, Window, prelude::*};
 use std::sync::Arc;
 use std::time::Duration;
-use timbre_client_core::{LyricsEngine, PlaybackSession};
-use timbre_client_kernel::{LyricsTrack, SphereMode, ThemeMode};
+use timbre_client_core::PlaybackSession;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(180);
-
-struct LeafViews {
-    ambient: Entity<AmbientView>,
-    brand_sphere: Entity<SphereView>,
-    onboarding_sphere: Entity<SphereView>,
-    recovery_full_sphere: Entity<SphereView>,
-    recovery_tls_sphere: Entity<SphereView>,
-    recovery_toast_sphere: Entity<SphereView>,
-    recovery_banner_sphere: Entity<SphereView>,
-    search_sphere: Entity<SphereView>,
-    drawer_lyrics: Entity<LyricsView>,
-    expand_lyrics: Entity<LyricsView>,
-    scrubber: Entity<ScrubberView>,
-    expand_scrubber: Entity<ScrubberView>,
-    bar_elapsed_label: Entity<ClockLabelView>,
-    bar_duration_label: Entity<ClockLabelView>,
-    expand_elapsed_label: Entity<ClockLabelView>,
-    expand_duration_label: Entity<ClockLabelView>,
-}
-
-struct InputEntities {
-    server_url: Entity<TextInput>,
-    credential: Entity<TextInput>,
-    search: Entity<TextInput>,
-    new_playlist: Entity<TextInput>,
-}
 
 impl TimbreApp {
     /// Construct the desktop application view wired to `host`.
@@ -89,8 +61,14 @@ impl TimbreApp {
             || "https://127.0.0.1:4533".to_owned(),
             |s| s.base_url.clone(),
         );
-        let inputs = create_inputs(initial_url, theme, cx);
+        let inputs = create_inputs(initial_url, theme, window, cx);
         wire_input_callbacks(&inputs, cx);
+
+        let search_handle = inputs.search.read(cx).focus_handle().clone();
+        let focus_subs = vec![
+            cx.on_focus(&search_handle, window, |_, _, cx| cx.notify()),
+            cx.on_blur(&search_handle, window, |_, _, cx| cx.notify()),
+        ];
 
         let focus = cx.focus_handle();
         focus.focus(window);
@@ -98,6 +76,7 @@ impl TimbreApp {
         let app = Self {
             host: Arc::clone(&host),
             focus,
+            _focus_subs: focus_subs,
             state,
             playback,
             art_cache,
@@ -108,7 +87,9 @@ impl TimbreApp {
             recovery_tls_sphere: leaves.recovery_tls_sphere,
             recovery_toast_sphere: leaves.recovery_toast_sphere,
             recovery_banner_sphere: leaves.recovery_banner_sphere,
-            search_sphere: leaves.search_sphere,
+            search_bar_sphere: leaves.search_bar_sphere,
+            search_empty_sphere: leaves.search_empty_sphere,
+            expand_sphere: leaves.expand_sphere,
             drawer_lyrics: leaves.drawer_lyrics,
             expand_lyrics: leaves.expand_lyrics,
             scrubber: leaves.scrubber,
@@ -156,157 +137,6 @@ fn spawn_initial_device_enum(host: Arc<dyn AppHost>, cx: &mut Context<TimbreApp>
         }
     })
     .detach();
-}
-
-fn create_leaf_views(
-    host: &Arc<dyn AppHost>,
-    theme: ThemeMode,
-    sphere_mode: SphereMode,
-    initial_elapsed_secs: u64,
-    cx: &mut Context<TimbreApp>,
-) -> LeafViews {
-    let clock = host.clock();
-    let empty_lyrics = Arc::new(LyricsEngine::new(LyricsTrack {
-        language: None,
-        description: None,
-        synced: false,
-        lines: Vec::new(),
-    }));
-    let weak_seek = cx.weak_entity();
-    let seek_cb: SeekCallback = Arc::new(move |ms, cx| {
-        let _ = weak_seek.update(cx, |app, cx| app.action_seek_ms(ms, cx));
-    });
-
-    let bar_elapsed_label = cx.new(|cx| {
-        let mut v = ClockLabelView::new(theme, false);
-        v.set_secs(initial_elapsed_secs, cx);
-        v
-    });
-    let expand_elapsed_label = cx.new(|cx| {
-        let mut v = ClockLabelView::new(theme, false);
-        v.set_secs(initial_elapsed_secs, cx);
-        v
-    });
-
-    LeafViews {
-        ambient: cx.new(|_| AmbientView::new(theme, None, true)),
-        brand_sphere: new_sphere("app-brand-sphere", sphere_mode, 24.0, theme, cx),
-        onboarding_sphere: new_sphere("onboarding-sphere", SphereMode::Exploring, 56.0, theme, cx),
-        recovery_full_sphere: new_sphere(
-            "recovery-full-sphere",
-            SphereMode::Offline,
-            64.0,
-            theme,
-            cx,
-        ),
-        recovery_tls_sphere: new_sphere("tls-lock-sphere", SphereMode::Locked, 36.0, theme, cx),
-        recovery_toast_sphere: new_sphere(
-            "recovery-toast-sphere",
-            SphereMode::Transcoding,
-            24.0,
-            theme,
-            cx,
-        ),
-        recovery_banner_sphere: new_sphere(
-            "recovery-banner-sphere",
-            SphereMode::Locked,
-            22.0,
-            theme,
-            cx,
-        ),
-        search_sphere: new_sphere("search-sphere", SphereMode::Exploring, 48.0, theme, cx),
-        drawer_lyrics: cx.new(|_| {
-            LyricsView::with_options(
-                "drawer-lyrics",
-                0,
-                Arc::clone(&empty_lyrics),
-                Arc::clone(&clock),
-                theme,
-                16.0,
-                32.0,
-                Some(Arc::clone(&seek_cb)),
-            )
-        }),
-        expand_lyrics: cx.new(|_| {
-            LyricsView::with_options(
-                "expand-lyrics",
-                0,
-                empty_lyrics,
-                Arc::clone(&clock),
-                theme,
-                28.0,
-                52.0,
-                Some(Arc::clone(&seek_cb)),
-            )
-        }),
-        scrubber: cx.new(|_| {
-            ScrubberView::with_on_seek(
-                "bar-scrubber",
-                Arc::clone(&clock),
-                theme,
-                Arc::clone(&seek_cb),
-            )
-        }),
-        expand_scrubber: cx
-            .new(|_| ScrubberView::with_on_seek("exp-scrubber", clock, theme, seek_cb)),
-        bar_elapsed_label,
-        bar_duration_label: cx.new(|_| ClockLabelView::new(theme, true)),
-        expand_elapsed_label,
-        expand_duration_label: cx.new(|_| ClockLabelView::new(theme, true)),
-    }
-}
-
-fn create_inputs(
-    initial_url: String,
-    theme: ThemeMode,
-    cx: &mut Context<TimbreApp>,
-) -> InputEntities {
-    InputEntities {
-        server_url: cx.new(|cx| {
-            TextInput::new(
-                "onboarding-url",
-                "https://127.0.0.1:4533",
-                initial_url,
-                false,
-                theme,
-                4.0,
-                cx,
-            )
-        }),
-        credential: cx.new(|cx| {
-            TextInput::new(
-                "onboarding-cred",
-                "Device key (tbk_...)",
-                "",
-                true,
-                theme,
-                4.0,
-                cx,
-            )
-        }),
-        search: cx.new(|cx| {
-            TextInput::new(
-                "global-search-input",
-                "Search tracks, artists, albums...",
-                "",
-                false,
-                theme,
-                8.0,
-                cx,
-            )
-        }),
-        new_playlist: cx.new(|cx| {
-            TextInput::new(
-                "new-playlist-input",
-                "New playlist name",
-                "",
-                false,
-                theme,
-                4.0,
-                cx,
-            )
-        }),
-    }
 }
 
 fn start_polling_loop(cx: &mut Context<TimbreApp>) {
@@ -364,14 +194,4 @@ fn wire_input_callbacks(inputs: &InputEntities, cx: &mut Context<TimbreApp>) {
             let _ = weak_pl.update(cx, TimbreApp::action_create_playlist);
         }));
     });
-}
-
-fn new_sphere(
-    id: &'static str,
-    mode: SphereMode,
-    size_px: f32,
-    theme: ThemeMode,
-    cx: &mut Context<TimbreApp>,
-) -> Entity<SphereView> {
-    cx.new(|_| SphereView::new(id, mode, size_px, theme, true))
 }

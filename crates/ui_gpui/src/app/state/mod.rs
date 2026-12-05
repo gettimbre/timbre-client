@@ -3,13 +3,15 @@
 mod helpers;
 
 pub use helpers::{
-    ALBUM_GRID_CARD_MIN_W, AlbumLayoutMode, NavSection, ShortcutAction, format_audio_tag,
-    format_duration_ms, format_fingerprint_hex, grid_column_count, grid_row_count, grid_row_slice,
-    resolve_shortcut,
+    ALBUM_GRID_CARD_MIN_W, AlbumLayoutMode, NavSection, SearchFilter, ShortcutAction,
+    album_sort_short_label, format_album_runtime, format_audio_tag, format_duration_ms,
+    format_fingerprint_hex, format_track_count, grid_column_count, grid_row_count, grid_row_slice,
+    join_meta_parts, next_album_sort, resolve_shortcut,
 };
 
 use crate::host::{SavedServer, SyncSummary, derive_server_id};
 use std::collections::HashSet;
+use std::time::Instant;
 use timbre_client_core::{
     BannerRecovery, FullPageRecovery, RecoveryContext, RecoveryRouter, RecoverySurface, RightTab,
     SearchIndex, TlsDialogRecovery, ToastRecovery,
@@ -122,6 +124,8 @@ pub struct AppViewState {
     pub search_index: SearchIndex,
     /// Current search query string.
     pub search_query: String,
+    /// Active search filter pill (`All`, `Albums`, `Tracks`, or genre).
+    pub search_filter: SearchFilter,
     /// Cached queue track metadata hydrated for Queue drawer rendering.
     pub queue_tracks: Vec<Track>,
     /// Whether the active track currently has synced/unsynced lyrics loaded.
@@ -161,6 +165,15 @@ pub struct AppViewState {
     pub fallback_in_flight_key: Option<u64>,
     /// Poll tick counter throttling background `scan_status` refreshes.
     pub scan_poll_ticks: u8,
+    /// Track key whose background stream load is currently in flight.
+    pub loading_track_key: Option<u64>,
+    /// `true` once the active track has been committed to `AudioEngine`.
+    pub engine_has_track: bool,
+    /// Optimistic Play/Pause transition target and timestamp guarding against
+    /// audio-fade lag on the next poll tick.
+    pub pending_toggle: Option<(PlaybackState, Instant)>,
+    /// Volume to restore when the mute button is pressed again.
+    pub pre_mute_volume: Option<f32>,
     /// Signals `TimbreApp::render` to restore root `FocusHandle` for shortcuts.
     pub needs_root_focus: bool,
 }
@@ -206,6 +219,7 @@ impl Default for AppViewState {
             selected_playlist: None,
             search_index: SearchIndex::default(),
             search_query: String::new(),
+            search_filter: SearchFilter::All,
             queue_tracks: Vec::new(),
             has_lyrics: false,
             elapsed_secs: 0,
@@ -225,6 +239,10 @@ impl Default for AppViewState {
             awaiting_gapless_key: None,
             fallback_in_flight_key: None,
             scan_poll_ticks: 0,
+            loading_track_key: None,
+            engine_has_track: false,
+            pending_toggle: None,
+            pre_mute_volume: None,
             needs_root_focus: false,
         }
     }

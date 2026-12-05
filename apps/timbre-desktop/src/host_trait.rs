@@ -265,7 +265,7 @@ impl AppHost for DesktopHost {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
-            .map(DesktopAudioOutput::active_device)
+            .and_then(DesktopAudioOutput::active_device)
     }
 
     fn switch_output_device(&self, device_id: Option<&str>) -> Fallible<AudioDeviceInfo> {

@@ -5,10 +5,10 @@ use crate::host::PlayTrackOutcome;
 use crate::log_events::STREAM_FALLBACK_STATE;
 use gpui::Context;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use timbre_client_core::StepPrevious;
 use timbre_client_kernel::{
-    Fallible, Level, LogValue, PlaybackState, SavePlayQueue, Track, TrackId,
+    ClockSnapshot, Fallible, Level, LogValue, PlaybackState, Track, TrackId,
 };
 
 impl TimbreApp {
@@ -44,137 +44,35 @@ impl TimbreApp {
         cx.notify();
     }
 
-    pub(crate) fn action_play_track_id(&mut self, track_id: TrackId, cx: &mut Context<Self>) {
-        if let Some(track) = self.resolve_track_local(&track_id) {
-            self.action_play_tracks(vec![track], 0, false, cx);
-            return;
-        }
-        let host = Arc::clone(&self.host);
-        cx.spawn(async move |this, cx| {
-            let loaded = cx
-                .background_executor()
-                .spawn(async move { host.track_by_id(&track_id) })
-                .await;
-            let _ = this.update(cx, |app, cx| {
-                if let Ok(Some(track)) = loaded {
-                    app.action_play_tracks(vec![track], 0, false, cx);
-                }
-            });
-        })
-        .detach();
-    }
-
-    /// Start playback of `track_id` at `start_ms`, hydrating metadata via
-    /// `host.track_by_id` whenever the track is not in the local 5,000-track page.
-    pub(crate) fn play_or_hydrate_track_id(
-        &mut self,
-        track_id: TrackId,
-        start_ms: u64,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(track) = self.resolve_track_local(&track_id) {
-            self.start_playback_of_track(track, start_ms, cx);
-            return;
-        }
-        let host = Arc::clone(&self.host);
-        let expected_id = track_id.clone();
-        cx.spawn(async move |this, cx| {
-            let loaded = cx
-                .background_executor()
-                .spawn(async move { host.track_by_id(&track_id) })
-                .await;
-            let _ = this.update(cx, |app, cx| {
-                if app.playback.queue().current_track() != Some(&expected_id) {
-                    return;
-                }
-                if let Ok(Some(track)) = loaded {
-                    if !app.state.queue_tracks.iter().any(|t| t.id == track.id) {
-                        app.state.queue_tracks.push(track.clone());
-                    }
-                    app.start_playback_of_track(track, start_ms, cx);
-                }
-            });
-        })
-        .detach();
-    }
-
-    pub(crate) fn action_add_to_queue(&mut self, track: Track, cx: &mut Context<Self>) {
-        self.playback.queue_mut().add_to_queue(track.id.clone());
-        self.playback.clear_pending_preload();
-        self.host
-            .set_queue_generation(self.playback.queue().generation_id());
-        if !self.state.queue_tracks.iter().any(|t| t.id == track.id) {
-            self.state.queue_tracks.push(track);
-        }
-        self.sync_play_queue_remote(cx);
-        self.persist_ui_prefs();
-        cx.notify();
-    }
-
-    pub(crate) fn action_jump_queue(&mut self, visible_index: usize, cx: &mut Context<Self>) {
-        let Some(track_id) = self.playback.queue_mut().jump_to(visible_index) else {
-            return;
-        };
-        self.playback.clear_pending_preload();
-        self.host
-            .set_queue_generation(self.playback.queue().generation_id());
-        self.play_or_hydrate_track_id(track_id, 0, cx);
-        self.sync_play_queue_remote(cx);
-        cx.notify();
-    }
-
-    pub(crate) fn action_remove_queue_at(&mut self, visible_index: usize, cx: &mut Context<Self>) {
-        let _ = self.playback.queue_mut().remove_at(visible_index);
-        self.playback.clear_pending_preload();
-        self.host
-            .set_queue_generation(self.playback.queue().generation_id());
-        self.sync_play_queue_remote(cx);
-        self.persist_ui_prefs();
-        cx.notify();
-    }
-
-    pub(crate) fn action_move_queue(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
-        if self.playback.queue_mut().move_item(from, to) {
-            self.playback.clear_pending_preload();
-            self.host
-                .set_queue_generation(self.playback.queue().generation_id());
-            self.sync_play_queue_remote(cx);
-            self.persist_ui_prefs();
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn action_clear_queue(&mut self, cx: &mut Context<Self>) {
-        let _ = self.host.stop();
-        self.host.set_stopped_clock(0, 0);
-        self.playback.queue_mut().set_queue(Vec::new(), None, 1);
-        self.playback.clear_active_track();
-        self.state.queue_tracks.clear();
-        self.state.has_lyrics = false;
-        self.state.pending_resume_ms = None;
-        self.state.awaiting_gapless_key = None;
-        self.state.fallback_in_flight_key = None;
-        self.sync_clock_labels(0, 0, cx);
-        self.sync_play_queue_remote(cx);
-        self.persist_ui_prefs();
-        self.sync_leaf_views(cx);
-        cx.notify();
-    }
-
     pub(crate) fn action_toggle_play(&mut self, cx: &mut Context<Self>) {
-        match self.host.clock().state() {
-            PlaybackState::Playing => self.host.pause(),
-            PlaybackState::Paused => self.host.play(),
-            PlaybackState::Stopped | PlaybackState::Buffering => {
-                let resume_ms = self.state.pending_resume_ms.take().unwrap_or(0);
-                if let Some(track) = self.playback.active_track().cloned() {
-                    self.start_playback_of_track(track, resume_ms, cx);
-                } else if let Some(track_id) = self.playback.queue().current_track().cloned() {
-                    self.play_or_hydrate_track_id(track_id, resume_ms, cx);
-                }
+        let clock_state = self.host.clock().state();
+        let loading = self.state.loading_track_key.is_some();
+        if self.state.playback_state == PlaybackState::Playing
+            || clock_state == PlaybackState::Playing
+            || (self.state.playback_state == PlaybackState::Buffering && loading)
+        {
+            self.host.pause();
+            self.state.playback_state = PlaybackState::Paused;
+            self.state.pending_toggle = Some((PlaybackState::Paused, Instant::now()));
+        } else if loading {
+            self.host.play();
+            self.state.playback_state = PlaybackState::Buffering;
+            self.state.pending_toggle = None;
+        } else if self.state.engine_has_track
+            && (clock_state != PlaybackState::Stopped || self.host.active_output_device().is_none())
+        {
+            self.host.play();
+            self.state.playback_state = PlaybackState::Playing;
+            self.state.pending_toggle = Some((PlaybackState::Playing, Instant::now()));
+        } else {
+            let resume_ms = self.state.pending_resume_ms.take().unwrap_or(0);
+            if let Some(track) = self.playback.active_track().cloned() {
+                self.start_playback_of_track(track, resume_ms, cx);
+            } else if let Some(track_id) = self.playback.queue().current_track().cloned() {
+                self.play_or_hydrate_track_id(track_id, resume_ms, cx);
             }
+            return;
         }
-        self.state.playback_state = self.host.clock().state();
         self.sync_leaf_views(cx);
         cx.notify();
     }
@@ -183,6 +81,9 @@ impl TimbreApp {
         self.state.awaiting_gapless_key = None;
         let Some(next_id) = self.playback.advance_next(auto) else {
             let _ = self.host.stop();
+            self.state.loading_track_key = None;
+            self.state.engine_has_track = false;
+            self.state.pending_toggle = None;
             self.state.playback_state = PlaybackState::Stopped;
             self.sync_leaf_views(cx);
             cx.notify();
@@ -270,6 +171,42 @@ impl TimbreApp {
         self.expand_scrubber.update(cx, |_, cx| cx.notify());
     }
 
+    pub(crate) fn action_preview_volume(&mut self, volume: f32) {
+        let clamped = self.playback.set_volume(volume);
+        self.host.set_volume(clamped);
+    }
+
+    pub(crate) fn on_active_track_started(
+        &mut self,
+        duration_ms: u64,
+        snap: ClockSnapshot,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.loading_track_key = None;
+        self.state.engine_has_track = true;
+        if self.state.playback_state == PlaybackState::Paused {
+            // Every committed load starts the engine; a pause pressed while
+            // buffering is replayed here before the clock reports Playing.
+            self.host.pause();
+            self.state.pending_toggle = Some((PlaybackState::Paused, Instant::now()));
+        } else {
+            self.state.playback_state = snap.state;
+        }
+        let duration = self.active_duration_ms().max(duration_ms);
+        self.sync_clock_labels(self.state.elapsed_secs, duration, cx);
+    }
+
+    pub(crate) fn action_toggle_mute(&mut self, volume: f32, cx: &mut Context<Self>) {
+        if volume <= 0.01 {
+            // Muted since startup has nothing to return to; fall back to the session default.
+            let restore = self.state.pre_mute_volume.take().unwrap_or(0.85);
+            self.action_set_volume(restore, cx);
+        } else {
+            self.state.pre_mute_volume = Some(volume);
+            self.action_set_volume(0.0, cx);
+        }
+    }
+
     pub(crate) fn action_set_volume(&mut self, volume: f32, cx: &mut Context<Self>) {
         let clamped = self.playback.set_volume(volume);
         self.host.set_volume(clamped);
@@ -308,6 +245,9 @@ impl TimbreApp {
         self.state.pending_resume_ms = None;
         self.state.awaiting_gapless_key = None;
         self.state.fallback_in_flight_key = None;
+        self.state.loading_track_key = Some(track_key);
+        self.state.engine_has_track = false;
+        self.state.pending_toggle = None;
         self.state.elapsed_secs = start_ms / 1_000;
         self.state.toast_recovery = None;
         self.state.playback_state = PlaybackState::Buffering;
@@ -331,14 +271,23 @@ impl TimbreApp {
                 })
                 .await;
             let _ = this.update(cx, |app, cx| {
-                // Drop stale results if the user already switched to another track.
                 if app.playback.active_track_key() != track_key {
                     return;
                 }
+                app.state.loading_track_key = None;
                 match res {
-                    Err(err) => app.route_failure(&err, cx),
+                    Err(err) => {
+                        app.state.engine_has_track = false;
+                        app.state.pending_toggle = None;
+                        app.route_failure(&err, cx);
+                    }
                     Ok(PlayTrackOutcome::Started { .. }) => {
-                        app.state.playback_state = PlaybackState::Playing;
+                        app.state.engine_has_track = true;
+                        if app.state.playback_state == PlaybackState::Paused {
+                            app.host.pause();
+                        } else {
+                            app.state.playback_state = PlaybackState::Playing;
+                        }
                         app.sync_leaf_views(cx);
                         cx.notify();
                     }
@@ -356,27 +305,6 @@ impl TimbreApp {
         self.playback
             .active_track()
             .map_or(snap_dur, |t| t.duration_ms.max(snap_dur))
-    }
-
-    pub(crate) fn sync_play_queue_remote(&self, cx: &mut Context<Self>) {
-        let host = Arc::clone(&self.host);
-        let pos_ms = self
-            .state
-            .pending_resume_ms
-            .unwrap_or_else(|| self.host.clock().position_ms());
-        let payload = SavePlayQueue {
-            track_ids: self.playback.queue().visible_tracks(),
-            current_index: self.playback.queue().current_index(),
-            position_ms: pos_ms,
-            client: Some("timbre-desktop".to_owned()),
-        };
-        cx.spawn(async move |_, cx| {
-            let _ = cx
-                .background_executor()
-                .spawn(async move { host.save_play_queue(&payload) })
-                .await;
-        })
-        .detach();
     }
 }
 

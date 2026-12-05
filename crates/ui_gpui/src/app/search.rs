@@ -1,303 +1,358 @@
 //! Dedicated instant local Search view (`Ctrl+K`, `max-w: 1060px`) powered by
-//! `core::SearchIndex` (`<16ms`, Cyrillic `yo -> ye` and NFD diacritic folding).
+//! `core::SearchIndex` with embedded `search_sphere` input and filter chips.
 
 use crate::app::TimbreApp;
-use crate::app::state::NavSection;
-use crate::app::widgets::{primary_button, render_cover_box, secondary_button};
+use crate::app::search_results::collect_search_matches;
+use crate::app::state::SearchFilter;
+use crate::app::widgets::{borderless_icon_button, secondary_button};
+use crate::icons::Icon;
 use crate::theme::{ThemeTokens, tokens_for};
 use crate::views::cached_fixed;
-use gpui::{AnyElement, AnyView, Context, SharedString, div, prelude::*, px};
-use timbre_client_core::fold_text;
-use timbre_client_kernel::{Album, SearchEntry};
+use gpui::{
+    AnyElement, AnyView, Context, FontWeight, MouseButton, SharedString, Window, div, prelude::*,
+    px,
+};
+use std::collections::BTreeSet;
 
 impl TimbreApp {
-    pub(crate) fn render_search_view(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn render_search_view(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let tokens = tokens_for(self.state.theme);
         let query = self.state.search_query.clone();
         let trimmed = query.trim();
+        let has_filter = self.state.search_filter != SearchFilter::All;
 
-        let body = if trimmed.is_empty() {
-            div()
-                .p(px(28.0))
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(tokens.line)
-                .bg(tokens.pane_card)
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(10.0))
-                .child(AnyView::from(self.search_sphere.clone()).cached(cached_fixed(48.0, 48.0)))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(tokens.ink_secondary)
-                        .child("Type to search your library instantly"),
-                )
-                .into_any_element()
+        let search_box = self.render_search_box(trimmed, window, &tokens, cx);
+        let filter_pills = self.render_search_pills(&tokens, cx);
+
+        let body = if trimmed.is_empty() && !has_filter {
+            self.render_search_idle_card(&tokens)
         } else {
-            self.render_search_results(trimmed, tokens, cx)
+            self.render_search_results(trimmed, &tokens, cx)
         };
 
         div()
             .id("search-view-scroll")
             .size_full()
+            .min_w(px(0.0))
             .overflow_y_scroll()
-            .p(px(28.0))
+            .px(px(28.0))
+            .py(px(24.0))
             .child(
                 div()
                     .w_full()
                     .max_w(px(1060.0))
+                    .min_w(px(0.0))
                     .flex()
                     .flex_col()
-                    .gap(px(20.0))
-                    .child(self.search_input.clone())
+                    .gap(px(16.0))
+                    .child(search_box)
+                    .child(filter_pills)
                     .child(body),
             )
+    }
+
+    fn render_search_box(
+        &self,
+        trimmed: &str,
+        window: &Window,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let focused = self.search_input.read(cx).is_focused(window);
+        let focus_handle = self.search_input.read(cx).focus_handle().clone();
+
+        div()
+            .id("search-input-box")
+            .w_full()
+            .h(px(48.0))
+            .px(px(15.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(if focused {
+                tokens.accent
+            } else {
+                tokens.line_hi
+            })
+            .bg(tokens.pane_card)
+            .flex()
+            .items_center()
+            .gap(px(12.0))
+            .on_mouse_down(MouseButton::Left, move |_, window, _| {
+                focus_handle.focus(window);
+            })
+            .child(
+                div()
+                    .w(px(22.0))
+                    .h(px(22.0))
+                    .flex_shrink_0()
+                    .overflow_hidden()
+                    .child(
+                        AnyView::from(self.search_bar_sphere.clone())
+                            .cached(cached_fixed(22.0, 22.0)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .child(self.search_input.clone()),
+            )
+            .when(!trimmed.is_empty(), |row| {
+                row.child(
+                    borderless_icon_button(
+                        "search-clear-x",
+                        Icon::Close,
+                        14.0,
+                        26.0,
+                        false,
+                        tokens,
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.state.search_query.clear();
+                        this.search_input
+                            .update(cx, |input, cx| input.set_value("", cx));
+                        let handle = this.search_input.read(cx).focus_handle().clone();
+                        handle.focus(window);
+                        this.sync_leaf_views(cx);
+                        cx.notify();
+                    })),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn render_search_idle_card(&self, tokens: &ThemeTokens) -> AnyElement {
+        div()
+            .p(px(36.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(tokens.line)
+            .bg(tokens.pane_card)
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(10.0))
+            .child(
+                div()
+                    .w(px(44.0))
+                    .h(px(44.0))
+                    .flex_shrink_0()
+                    .overflow_hidden()
+                    .child(
+                        AnyView::from(self.search_empty_sphere.clone())
+                            .cached(cached_fixed(44.0, 44.0)),
+                    ),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(tokens.ink_primary)
+                    .child("Search your library instantly"),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(tokens.ink_secondary)
+                    .child("Match albums, artists, tracks, or select a filter chip above"),
+            )
+            .into_any_element()
+    }
+
+    fn render_search_pills(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
+        let genres: Vec<String> = self
+            .state
+            .albums
+            .iter()
+            .flat_map(|al| al.genres.iter())
+            .filter(|g| !g.trim().is_empty())
+            .cloned()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .take(5)
+            .collect();
+
+        let mut filters = vec![
+            ("All".to_owned(), SearchFilter::All),
+            ("Albums".to_owned(), SearchFilter::Albums),
+            ("Tracks".to_owned(), SearchFilter::Tracks),
+        ];
+        for g in genres {
+            filters.push((g.clone(), SearchFilter::Genre(g)));
+        }
+
+        let mut row = div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.0));
+        for (idx, (label, target)) in filters.into_iter().enumerate() {
+            let active = self.state.search_filter == target;
+            row = row.child(
+                div()
+                    .id(SharedString::from(format!("srch-pill-{idx}")))
+                    .h(px(28.0))
+                    .px(px(12.0))
+                    .rounded(px(6.0))
+                    .border_1()
+                    .border_color(if active { tokens.accent } else { tokens.line })
+                    .bg(if active {
+                        tokens.accent
+                    } else {
+                        tokens.pane_sidebar
+                    })
+                    .hover(|s| {
+                        if active {
+                            s.opacity(0.92)
+                        } else {
+                            s.border_color(tokens.line_hi)
+                        }
+                    })
+                    .flex()
+                    .items_center()
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if active {
+                        tokens.on_accent
+                    } else {
+                        tokens.ink_secondary
+                    })
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.state.search_filter = target.clone();
+                        cx.notify();
+                    }))
+                    .child(label),
+            );
+        }
+        row.into_any_element()
+    }
+
+    fn render_search_no_match(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .p(px(32.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(tokens.line)
+            .bg(tokens.pane_card)
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(12.0))
+            .child(
+                div()
+                    .w(px(44.0))
+                    .h(px(44.0))
+                    .flex_shrink_0()
+                    .overflow_hidden()
+                    .child(
+                        AnyView::from(self.search_empty_sphere.clone())
+                            .cached(cached_fixed(44.0, 44.0)),
+                    ),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(tokens.ink_primary)
+                    .child("Nothing matched your search"),
+            )
+            .child(
+                secondary_button("search-clear-btn", "Reset search", false, tokens).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.state.search_query.clear();
+                        this.state.search_filter = SearchFilter::All;
+                        this.search_input
+                            .update(cx, |input, cx| input.set_value("", cx));
+                        this.sync_leaf_views(cx);
+                        cx.notify();
+                    }),
+                ),
+            )
+            .into_any_element()
     }
 
     fn render_search_results(
         &mut self,
         trimmed: &str,
-        tokens: ThemeTokens,
+        tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let hits: Vec<SearchEntry> = self
-            .state
-            .search_index
-            .search(trimmed, 30)
-            .into_iter()
-            .map(|h| h.entry.clone())
-            .collect();
-        let folded_q = fold_text(trimmed);
-        let matching_albums: Vec<Album> = self
-            .state
-            .albums
-            .iter()
-            .filter(|al| {
-                fold_text(&al.name).contains(&folded_q)
-                    || fold_text(&al.display_artist).contains(&folded_q)
-            })
-            .take(6)
-            .cloned()
-            .collect();
-
+        let (hits, matching_albums) = collect_search_matches(&self.state, trimmed);
         if hits.is_empty() && matching_albums.is_empty() {
-            return div()
-                .p(px(32.0))
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(tokens.line)
-                .bg(tokens.pane_card)
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(12.0))
-                .child(AnyView::from(self.search_sphere.clone()).cached(cached_fixed(48.0, 48.0)))
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(tokens.ink_primary)
-                        .child("Nothing matched your search"),
-                )
-                .child(
-                    secondary_button("search-clear-btn", "Clear search", false, tokens).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.state.search_query.clear();
-                            this.search_input
-                                .update(cx, |input, cx| input.set_value("", cx));
-                            this.sync_leaf_views(cx);
-                            cx.notify();
-                        }),
-                    ),
-                )
-                .into_any_element();
+            return self.render_search_no_match(tokens, cx);
         }
 
-        let top_card = hits
-            .first()
-            .map(|top| render_search_top_card(top, tokens, cx));
+        let top_card = if let Some(al) = matching_albums.first() {
+            Some(self.render_search_top_album(al, tokens, cx))
+        } else {
+            hits.first()
+                .map(|top| self.render_search_top_track(top, tokens, cx))
+        };
         let album_cards = self.render_search_albums(&matching_albums, tokens, cx);
-        let track_rows = render_search_tracks(&hits, tokens, cx);
+        let track_rows = self.render_search_tracks(&hits, tokens, cx);
 
         div()
+            .w_full()
             .flex()
             .flex_col()
-            .gap(px(18.0))
-            .when_some(top_card, gpui::ParentElement::child)
+            .gap(px(20.0))
+            .when(top_card.is_some() || !hits.is_empty(), |col| {
+                col.child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_start()
+                        .gap(px(22.0))
+                        .when_some(top_card, |row, card| {
+                            row.child(
+                                div()
+                                    .w(px(310.0))
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(8.0))
+                                    .child(section_kicker("TOP RESULT", tokens))
+                                    .child(card),
+                            )
+                        })
+                        .when(!hits.is_empty(), |row| {
+                            row.child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(8.0))
+                                    .child(section_kicker("TRACKS", tokens))
+                                    .child(track_rows),
+                            )
+                        }),
+                )
+            })
             .when(!matching_albums.is_empty(), |col| {
                 col.child(
                     div()
                         .flex()
                         .flex_col()
                         .gap(px(8.0))
-                        .child(div().text_xs().text_color(tokens.ink_faint).child("Albums"))
+                        .child(section_kicker("ALBUMS", tokens))
                         .child(album_cards),
-                )
-            })
-            .when(!hits.is_empty(), |col| {
-                col.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.0))
-                        .child(div().text_xs().text_color(tokens.ink_faint).child("Tracks"))
-                        .child(track_rows),
                 )
             })
             .into_any_element()
     }
-
-    fn render_search_albums(
-        &mut self,
-        albums: &[Album],
-        tokens: ThemeTokens,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let mut album_cards = div().flex().flex_wrap().gap(px(12.0));
-        for (idx, al) in albums.iter().enumerate() {
-            let art = self.cover_image(al.cover_art_id.as_ref(), false, cx);
-            let aid = al.id.clone();
-            album_cards = album_cards.child(
-                div()
-                    .id(SharedString::from(format!("srch-al-{idx}")))
-                    .w(px(146.0))
-                    .p(px(6.0))
-                    .rounded(px(6.0))
-                    .hover(|s| s.bg(tokens.hover_fill))
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.0))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.state.nav = NavSection::Albums;
-                        this.state.grid_showing_detail = true;
-                        this.action_select_album(aid.clone(), cx);
-                        cx.notify();
-                    }))
-                    .child(render_cover_box(
-                        art,
-                        al.id.as_str(),
-                        134.0,
-                        2.0,
-                        false,
-                        tokens,
-                    ))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(tokens.ink_primary)
-                            .truncate()
-                            .child(al.name.clone()),
-                    ),
-            );
-        }
-        album_cards.into_any_element()
-    }
 }
 
-fn render_search_top_card(
-    top: &SearchEntry,
-    tokens: ThemeTokens,
-    cx: &mut Context<TimbreApp>,
-) -> AnyElement {
-    let tid = top.id.clone();
+fn section_kicker(label: &'static str, tokens: &ThemeTokens) -> gpui::Div {
     div()
-        .p(px(16.0))
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(tokens.line_hi)
-        .bg(tokens.pane_card)
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(14.0))
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(tokens.ink_faint)
-                        .child("Top result"),
-                )
-                .child(
-                    div()
-                        .text_base()
-                        .text_color(tokens.ink_primary)
-                        .truncate()
-                        .child(top.title.clone()),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(tokens.ink_secondary)
-                        .truncate()
-                        .child(format!("{} - {}", top.artist, top.album)),
-                ),
-        )
-        .child(
-            primary_button("srch-top-play", "Play", tokens).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.action_play_track_id(tid.clone(), cx);
-                },
-            )),
-        )
-        .into_any_element()
-}
-
-fn render_search_tracks(
-    hits: &[SearchEntry],
-    tokens: ThemeTokens,
-    cx: &mut Context<TimbreApp>,
-) -> AnyElement {
-    let mut track_rows = div().flex().flex_col().gap(px(3.0));
-    for (idx, hit) in hits.iter().enumerate() {
-        let tid = hit.id.clone();
-        track_rows = track_rows.child(
-            div()
-                .id(SharedString::from(format!("srch-tr-{idx}")))
-                .h(px(38.0))
-                .px(px(12.0))
-                .rounded(px(6.0))
-                .hover(|s| s.bg(tokens.hover_fill))
-                .flex()
-                .items_center()
-                .gap(px(12.0))
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.action_play_track_id(tid.clone(), cx);
-                }))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .text_xs()
-                        .text_color(tokens.ink_primary)
-                        .truncate()
-                        .child(hit.title.clone()),
-                )
-                .child(
-                    div()
-                        .w(px(180.0))
-                        .text_xs()
-                        .text_color(tokens.ink_secondary)
-                        .truncate()
-                        .child(hit.artist.clone()),
-                )
-                .child(
-                    div()
-                        .w(px(180.0))
-                        .text_xs()
-                        .text_color(tokens.ink_faint)
-                        .truncate()
-                        .child(hit.album.clone()),
-                ),
-        );
-    }
-    track_rows.into_any_element()
+        .text_size(px(11.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(tokens.ink_secondary)
+        .child(label)
 }

@@ -35,7 +35,8 @@ pub(crate) enum DriverCmd {
 /// Handle to the desktop `cpal` audio output driver running on its own non-UI OS thread.
 pub struct DesktopAudioOutput {
     cmd_tx: SyncSender<DriverCmd>,
-    active_info: Arc<Mutex<AudioDeviceInfo>>,
+    active_info: Arc<Mutex<Option<AudioDeviceInfo>>>,
+    fallback_sample_rate: u32,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -81,12 +82,7 @@ impl DesktopAudioOutput {
     ) -> Fallible<Self> {
         let preferred = preferred_device_id.map(str::to_owned);
         let initial_rate = sink.output_sample_rate();
-        let active_info = Arc::new(Mutex::new(AudioDeviceInfo {
-            id: String::new(),
-            name: String::new(),
-            is_default: true,
-            default_sample_rate: initial_rate,
-        }));
+        let active_info = Arc::new(Mutex::new(None));
         let active_info_bg = Arc::clone(&active_info);
         let (cmd_tx, cmd_rx) = mpsc::sync_channel(DRIVER_CMD_CAPACITY);
         let (init_tx, init_rx) = mpsc::channel::<Fallible<()>>();
@@ -116,21 +112,28 @@ impl DesktopAudioOutput {
         Ok(Self {
             cmd_tx,
             active_info,
+            fallback_sample_rate: initial_rate,
             worker: Some(worker),
         })
     }
 
-    /// Currently active output device descriptor.
-    pub fn active_device(&self) -> AudioDeviceInfo {
+    /// Currently active output device descriptor (`None` when parked without audio hardware).
+    pub fn active_device(&self) -> Option<AudioDeviceInfo> {
         self.active_info
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
 
-    /// Currently active output stream sample rate in Hz.
+    /// Returns `true` when a live OS audio output stream is currently attached.
+    pub fn has_active_device(&self) -> bool {
+        self.active_device().is_some()
+    }
+
+    /// Currently active output stream sample rate in Hz (or configured sink fallback when parked).
     pub fn sample_rate(&self) -> u32 {
-        self.active_device().default_sample_rate
+        self.active_device()
+            .map_or(self.fallback_sample_rate, |info| info.default_sample_rate)
     }
 
     /// Switch output cleanly to `device_id` (`None` selects the OS default output).
@@ -177,7 +180,7 @@ fn run_driver_thread(
     sink: AudioSink,
     on_disconnect: Arc<dyn Fn(DisconnectReason) + Send + Sync>,
     logger: Arc<dyn Logger>,
-    active_info: Arc<Mutex<AudioDeviceInfo>>,
+    active_info: Arc<Mutex<Option<AudioDeviceInfo>>>,
     cmd_rx: &Receiver<DriverCmd>,
     internal_tx: SyncSender<DriverCmd>,
     init_tx: &Sender<Fallible<()>>,

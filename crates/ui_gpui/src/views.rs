@@ -335,12 +335,13 @@ impl Render for ClockLabelView {
         let tokens = tokens_for(self.theme);
         div()
             .w(px(38.0))
-            .text_xs()
+            .text_size(px(11.0))
             .text_color(if self.faint {
                 tokens.ink_faint
             } else {
                 tokens.ink_secondary
             })
+            .when(self.faint, gpui::Styled::text_right)
             .child(format_duration_ms(self.secs.saturating_mul(1_000)))
     }
 }

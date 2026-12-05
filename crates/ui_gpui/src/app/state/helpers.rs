@@ -1,7 +1,7 @@
 //! Pure navigation enums, keyboard shortcut dispatch, grid virtualization row
-//! math, and minimal Round 5 audio tag / duration / fingerprint formatters.
+//! math, and minimal Round 5 audio tag / duration / editorial formatters.
 
-use timbre_client_kernel::Track;
+use timbre_client_kernel::{AlbumSort, Track};
 
 /// Left sidebar navigation sections.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -52,11 +52,46 @@ impl NavSection {
 /// Album workspace presentation mode.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum AlbumLayoutMode {
-    /// Fixed 332px album list paired with Album Detail stage.
+    /// Fixed 320px album list paired with Album Detail stage.
     #[default]
     Split,
     /// Virtualized row-based album cover grid.
     Grid,
+}
+
+/// Search scope or genre filter pill selection.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SearchFilter {
+    /// Show all matching categories.
+    #[default]
+    All,
+    /// Show matching albums first.
+    Albums,
+    /// Show matching tracks.
+    Tracks,
+    /// Filter results to a specific genre tag.
+    Genre(String),
+}
+
+/// Short human label for an [`AlbumSort`] cycle pill.
+pub const fn album_sort_short_label(sort: AlbumSort) -> &'static str {
+    match sort {
+        AlbumSort::Name => "A-Z",
+        AlbumSort::Newest => "New",
+        AlbumSort::Artist => "Artist",
+        AlbumSort::Year => "Year",
+        _ => "Sort",
+    }
+}
+
+/// Advance to the next desktop album sort option (`Name -> Newest -> Artist -> Year`).
+pub const fn next_album_sort(sort: AlbumSort) -> AlbumSort {
+    match sort {
+        AlbumSort::Name => AlbumSort::Newest,
+        AlbumSort::Newest => AlbumSort::Artist,
+        AlbumSort::Artist => AlbumSort::Year,
+        _ => AlbumSort::Name,
+    }
 }
 
 /// Global keyboard shortcut action resolved from a keydown event.
@@ -143,6 +178,45 @@ pub fn format_duration_ms(ms: u64) -> String {
     } else {
         format!("{mins}:{secs:02}")
     }
+}
+
+/// Format track count with singular/plural grammar (`"1 track"`, `"12 tracks"`).
+pub fn format_track_count(count: usize) -> String {
+    if count == 1 {
+        "1 track".to_owned()
+    } else {
+        format!("{count} tracks")
+    }
+}
+
+/// Format combined album runtime for editorial hero badges (`"< 1 min"`, `"28 min"`, `"2h 02m"`).
+pub fn format_album_runtime(ms: u64) -> String {
+    let total_mins = ms / 60_000;
+    if total_mins == 0 {
+        "< 1 min".to_owned()
+    } else if total_mins < 60 {
+        format!("{total_mins} min")
+    } else {
+        let hours = total_mins / 60;
+        let mins = total_mins % 60;
+        format!("{hours}h {mins:02}m")
+    }
+}
+
+/// Join non-empty metadata segments with middle-dot separators, omitting blanks.
+pub fn join_meta_parts(parts: &[&str]) -> String {
+    let mut out = String::new();
+    for part in parts {
+        let trimmed = part.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push_str("  \u{00b7}  ");
+        }
+        out.push_str(trimmed);
+    }
+    out
 }
 
 /// Format a minimal Round 5 audiophile signal tag (e.g. `FLAC 24/48`, `OPUS 160`).

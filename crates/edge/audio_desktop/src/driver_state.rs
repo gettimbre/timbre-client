@@ -34,7 +34,7 @@ pub(crate) struct DriverState {
     pub(crate) control: Arc<SharedControl>,
     pub(crate) on_disconnect: Arc<dyn Fn(DisconnectReason) + Send + Sync>,
     pub(crate) logger: Arc<dyn Logger>,
-    pub(crate) active_info: Arc<Mutex<AudioDeviceInfo>>,
+    pub(crate) active_info: Arc<Mutex<Option<AudioDeviceInfo>>>,
     pub(crate) internal_tx: SyncSender<DriverCmd>,
     pub(crate) next_stream_id: u64,
     pub(crate) active: Option<ActiveStream>,
@@ -128,7 +128,7 @@ impl DriverState {
         *self
             .active_info
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = info.clone();
+            .unwrap_or_else(PoisonError::into_inner) = Some(info.clone());
         self.active = Some(ActiveStream {
             stream_id,
             stream,
@@ -191,6 +191,10 @@ impl DriverState {
                 ],
             );
             drop(dead.stream);
+            *self
+                .active_info
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = None;
             if let Ok(recovered) = dead.sink_return_rx.recv_timeout(SINK_RETURN_TIMEOUT) {
                 self.parked_sink = Some(recovered);
             }

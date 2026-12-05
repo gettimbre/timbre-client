@@ -6,12 +6,18 @@ use timbre_client_kernel::ThemeMode;
 /// Flat monochrome chrome tokens floated over the living atmospheric canvas.
 #[derive(Clone, Copy, Debug)]
 pub struct ThemeTokens {
+    /// Root backdrop fill behind the ambient atmospheric canvas.
+    pub backdrop: Hsla,
     /// Sidebar and secondary drawer translucent fill.
     pub pane_sidebar: Hsla,
+    /// Subtle translucent fill for the split library browser column.
+    pub pane_subtle: Hsla,
     /// Card and control surface translucent fill.
     pub pane_card: Hsla,
     /// Bottom transport bar translucent fill.
     pub pane_transport: Hsla,
+    /// Elevated opaque popover and dialog surface preventing background bleed.
+    pub pane_popover: Hsla,
     /// Standard 1px architectural hairline.
     pub line: Hsla,
     /// Emphasized 1px hairline for active controls.
@@ -53,27 +59,33 @@ fn rgba_u8(r: u8, g: u8, b: u8, a: f32) -> Hsla {
 pub fn tokens_for(theme: ThemeMode) -> ThemeTokens {
     match theme {
         ThemeMode::Mono | ThemeMode::Song => ThemeTokens {
+            backdrop: rgba_u8(9, 10, 13, 1.0),
             pane_sidebar: rgba_u8(10, 11, 15, 0.44),
-            pane_card: rgba_u8(10, 11, 15, 0.34),
+            pane_subtle: rgba_u8(10, 11, 15, 0.22),
+            pane_card: rgba_u8(14, 15, 20, 0.54),
             pane_transport: rgba_u8(9, 10, 14, 0.78),
-            line: rgba_u8(244, 244, 246, 0.10),
-            line_hi: rgba_u8(244, 244, 246, 0.22),
+            pane_popover: rgba_u8(15, 16, 22, 0.96),
+            line: rgba_u8(244, 244, 246, 0.09),
+            line_hi: rgba_u8(244, 244, 246, 0.20),
             ink_primary: rgba_u8(244, 244, 246, 1.0),
             ink_secondary: rgba_u8(160, 162, 174, 1.0),
             ink_faint: rgba_u8(99, 101, 116, 1.0),
             accent: rgba_u8(244, 244, 246, 1.0),
-            on_accent: rgba_u8(10, 11, 15, 1.0),
+            on_accent: rgba_u8(9, 10, 13, 1.0),
             sphere_ink: rgba_u8(214, 216, 224, 1.0),
             sphere_hot: rgba_u8(255, 255, 255, 1.0),
-            hover_fill: rgba_u8(244, 244, 246, 0.05),
-            active_fill: rgba_u8(244, 244, 246, 0.09),
+            hover_fill: rgba_u8(244, 244, 246, 0.045),
+            active_fill: rgba_u8(244, 244, 246, 0.08),
         },
         ThemeMode::Light => ThemeTokens {
-            pane_sidebar: rgba_u8(248, 249, 252, 0.46),
-            pane_card: rgba_u8(248, 249, 252, 0.36),
+            backdrop: rgba_u8(237, 240, 245, 1.0),
+            pane_sidebar: rgba_u8(248, 249, 252, 0.44),
+            pane_subtle: rgba_u8(248, 249, 252, 0.24),
+            pane_card: rgba_u8(255, 255, 255, 0.62),
             pane_transport: rgba_u8(246, 247, 251, 0.80),
-            line: rgba_u8(16, 17, 22, 0.11),
-            line_hi: rgba_u8(16, 17, 22, 0.24),
+            pane_popover: rgba_u8(250, 251, 254, 0.98),
+            line: rgba_u8(16, 17, 22, 0.10),
+            line_hi: rgba_u8(16, 17, 22, 0.20),
             ink_primary: rgba_u8(16, 17, 22, 1.0),
             ink_secondary: rgba_u8(84, 87, 100, 1.0),
             ink_faint: rgba_u8(130, 134, 148, 1.0),
@@ -81,8 +93,8 @@ pub fn tokens_for(theme: ThemeMode) -> ThemeTokens {
             on_accent: rgba_u8(248, 249, 252, 1.0),
             sphere_ink: rgba_u8(24, 25, 32, 1.0),
             sphere_hot: rgba_u8(0, 0, 0, 1.0),
-            hover_fill: rgba_u8(16, 17, 22, 0.05),
-            active_fill: rgba_u8(16, 17, 22, 0.09),
+            hover_fill: rgba_u8(16, 17, 22, 0.045),
+            active_fill: rgba_u8(16, 17, 22, 0.085),
         },
     }
 }
@@ -123,6 +135,10 @@ mod tests {
         assert_eq!(mono.accent, song.accent);
         assert!(mono.ink_primary.l > 0.9);
         assert!(light.ink_primary.l < 0.15);
+        assert!(mono.pane_subtle.a < mono.pane_sidebar.a);
+        assert!(light.pane_subtle.a < light.pane_sidebar.a);
+        assert!(mono.pane_popover.a >= 0.95);
+        assert!(light.pane_popover.a >= 0.95);
 
         let dim = lyric_word_color(ThemeMode::Mono, 0.0, 1.0, 1.0);
         let lit = lyric_word_color(ThemeMode::Mono, 1.0, 1.0, 1.0);

@@ -1,20 +1,25 @@
-//! Playlists sidebar, inline create input, delete button, and hydrated track detail.
+//! Playlists sidebar, inline create input with SVG `+`, delete button, and
+//! transparent hydrated track detail.
 
 use crate::app::TimbreApp;
-use crate::app::state::format_duration_ms;
-use crate::app::widgets::{primary_button, secondary_button};
+use crate::app::album_tracks::render_secondary_track_row;
+use crate::app::ellipsis::EllipsisExt;
+use crate::app::state::{format_album_runtime, format_track_count};
+use crate::app::widgets::{active_row_tick, primary_icon_button, square_icon_button};
+use crate::icons::Icon;
 use crate::theme::{ThemeTokens, tokens_for};
-use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
-use timbre_client_kernel::{Playlist, Track};
+use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px};
+use timbre_client_kernel::{Playlist, PlaylistId, PlaylistSummary, Track};
 
 impl TimbreApp {
     pub(crate) fn render_playlists_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = tokens_for(self.state.theme);
-        let left_col = self.render_playlist_sidebar(tokens, cx);
+        let left_col = self.render_playlist_sidebar(&tokens, cx);
         let detail = match &self.state.selected_playlist {
-            Some((playlist, tracks)) => self.render_playlist_detail(playlist, tracks, tokens, cx),
+            Some((playlist, tracks)) => self.render_playlist_detail(playlist, tracks, &tokens, cx),
             None => div()
                 .flex_1()
+                .min_w(px(0.0))
                 .h_full()
                 .flex()
                 .items_center()
@@ -28,93 +33,97 @@ impl TimbreApp {
                 .into_any_element(),
         };
 
-        div().size_full().flex().child(left_col).child(detail)
+        div()
+            .size_full()
+            .min_w(px(0.0))
+            .min_h(px(0.0))
+            .overflow_hidden()
+            .flex()
+            .child(left_col)
+            .child(detail)
     }
 
-    fn render_playlist_sidebar(&self, tokens: ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
+    fn render_playlist_sidebar(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
         let selected_id = self.state.selected_playlist_id.clone();
         let mut list = div().flex().flex_col().gap(px(2.0));
         for (idx, pl) in self.state.playlists.iter().enumerate() {
-            let active = selected_id.as_ref() == Some(&pl.id);
-            let pid = pl.id.clone();
-            list = list.child(
-                div()
-                    .id(SharedString::from(format!("pl-row-{idx}")))
-                    .h(px(38.0))
-                    .px(px(10.0))
-                    .rounded(px(2.0))
-                    .border_l_2()
-                    .border_color(if active {
-                        tokens.accent
-                    } else {
-                        gpui::transparent_black()
-                    })
-                    .bg(if active {
-                        tokens.active_fill
-                    } else {
-                        gpui::transparent_black()
-                    })
-                    .hover(|s| s.bg(tokens.hover_fill))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.action_select_playlist(pid.clone(), cx);
-                    }))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .text_xs()
-                            .text_color(tokens.ink_primary)
-                            .truncate()
-                            .child(pl.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(tokens.ink_faint)
-                            .child(pl.song_count.to_string()),
-                    ),
-            );
+            list = list.child(render_playlist_list_row(
+                idx,
+                pl,
+                selected_id.as_ref(),
+                tokens,
+                cx,
+            ));
         }
 
         div()
-            .w(px(268.0))
+            .w(px(280.0))
             .flex_shrink_0()
             .h_full()
             .border_r_1()
             .border_color(tokens.line)
-            .bg(tokens.pane_card)
-            .p(px(10.0))
+            .bg(tokens.pane_subtle)
             .flex()
             .flex_col()
-            .gap(px(10.0))
+            .overflow_hidden()
+            .child(
+                div()
+                    .px(px(16.0))
+                    .pt(px(16.0))
+                    .pb(px(10.0))
+                    .text_size(px(18.0))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(tokens.ink_primary)
+                    .child("Playlists"),
+            )
             .when(!self.state.offline_mode, |col| {
-                col.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(div().flex_1().child(self.new_playlist_input.clone()))
-                        .child(
-                            primary_button("pl-create-btn", "+", tokens)
-                                .w(px(34.0))
-                                .h(px(36.0))
-                                .px(px(0.0))
-                                .on_click(
-                                    cx.listener(|this, _, _, cx| this.action_create_playlist(cx)),
-                                ),
-                        ),
-                )
+                col.child(self.render_playlist_create_row(tokens, cx))
             })
             .child(
                 div()
                     .id("pl-list-scroll")
                     .flex_1()
+                    .min_h(px(0.0))
+                    .px(px(8.0))
+                    .pb(px(8.0))
                     .overflow_y_scroll()
                     .child(list),
+            )
+            .into_any_element()
+    }
+
+    fn render_playlist_create_row(
+        &self,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .px(px(12.0))
+            .pb(px(10.0))
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .child(self.new_playlist_input.clone()),
+            )
+            .child(
+                div()
+                    .id("pl-create-btn")
+                    .w(px(36.0))
+                    .h(px(36.0))
+                    .flex_shrink_0()
+                    .rounded(px(4.0))
+                    .bg(tokens.accent)
+                    .hover(|s| s.opacity(0.90))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| this.action_create_playlist(cx)))
+                    .child(crate::icons::icon(Icon::Plus, 15.0, tokens.on_accent)),
             )
             .into_any_element()
     }
@@ -123,152 +132,188 @@ impl TimbreApp {
         &self,
         playlist: &Playlist,
         tracks: &[Track],
-        tokens: ThemeTokens,
+        tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let play_all = tracks.to_vec();
-        let shf_all = tracks.to_vec();
-        let del_id = playlist.summary.id.clone();
-        let rows = render_playlist_rows(tracks, tokens, cx);
+        let header =
+            render_playlist_detail_header(playlist, tracks, self.state.offline_mode, tokens, cx);
+        let rows = self.render_playlist_rows(tracks, tokens, cx);
 
         div()
             .id("pl-detail-scroll")
             .flex_1()
+            .min_w(px(0.0))
             .h_full()
             .overflow_y_scroll()
-            .p(px(28.0))
+            .px(px(28.0))
+            .py(px(24.0))
             .child(
                 div()
+                    .w_full()
                     .max_w(px(1160.0))
+                    .min_w(px(0.0))
                     .flex()
                     .flex_col()
-                    .gap(px(16.0))
-                    .child(
-                        div()
-                            .pb(px(14.0))
-                            .border_b_1()
-                            .border_color(tokens.line)
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(4.0))
-                                    .child(
-                                        div()
-                                            .text_xl()
-                                            .text_color(tokens.ink_primary)
-                                            .child(playlist.summary.name.clone()),
-                                    )
-                                    .child(div().text_xs().text_color(tokens.ink_faint).child(
-                                        format!(
-                                            "{} tracks - {}",
-                                            tracks.len(),
-                                            format_duration_ms(playlist.summary.duration_ms)
-                                        ),
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.0))
-                                    .when(!play_all.is_empty(), |r| {
-                                        r.child(primary_button("pl-play", "Play", tokens).on_click(
-                                            cx.listener(move |this, _, _, cx| {
-                                                this.action_play_tracks(
-                                                    play_all.clone(),
-                                                    0,
-                                                    false,
-                                                    cx,
-                                                );
-                                            }),
-                                        ))
-                                        .child(
-                                            secondary_button("pl-shf", "Shuffle", false, tokens)
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.action_play_tracks(
-                                                        shf_all.clone(),
-                                                        0,
-                                                        true,
-                                                        cx,
-                                                    );
-                                                })),
-                                        )
-                                    })
-                                    .when(!self.state.offline_mode, |r| {
-                                        r.child(
-                                            secondary_button("pl-del", "Delete", false, tokens)
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.action_delete_playlist(del_id.clone(), cx);
-                                                })),
-                                        )
-                                    }),
-                            ),
-                    )
+                    .gap(px(18.0))
+                    .child(header)
                     .child(rows),
             )
             .into_any_element()
     }
+
+    fn render_playlist_rows(
+        &self,
+        tracks: &[Track],
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut rows = div().w_full().flex().flex_col().gap(px(2.0));
+        for (idx, tr) in tracks.iter().enumerate() {
+            let sub = if tr.display_artist.trim().is_empty() {
+                tr.album.clone()
+            } else {
+                tr.display_artist.clone()
+            };
+            rows = rows.child(render_secondary_track_row(
+                self, "pl-tr", idx, tr, tracks, sub, tokens, cx,
+            ));
+        }
+        rows.into_any_element()
+    }
 }
 
-fn render_playlist_rows(
-    tracks: &[Track],
-    tokens: ThemeTokens,
+fn render_playlist_list_row(
+    idx: usize,
+    pl: &PlaylistSummary,
+    selected_id: Option<&PlaylistId>,
+    tokens: &ThemeTokens,
     cx: &mut Context<TimbreApp>,
 ) -> AnyElement {
-    let mut rows = div().flex().flex_col().gap(px(2.0));
-    for (idx, tr) in tracks.iter().enumerate() {
-        let q = tracks.to_vec();
-        rows = rows.child(
+    let active = selected_id == Some(&pl.id);
+    let pid = pl.id.clone();
+    div()
+        .id(SharedString::from(format!("pl-row-{idx}")))
+        .relative()
+        .w_full()
+        .h(px(40.0))
+        .px(px(10.0))
+        .rounded(px(2.0))
+        .bg(if active {
+            tokens.active_fill
+        } else {
+            gpui::transparent_black()
+        })
+        .hover(|s| s.bg(tokens.hover_fill))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .cursor_pointer()
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.action_select_playlist(pid.clone(), cx);
+        }))
+        .child(active_row_tick(40.0, active, tokens))
+        .child(
             div()
-                .id(SharedString::from(format!("pl-tr-{idx}")))
-                .h(px(38.0))
-                .px(px(10.0))
-                .rounded(px(2.0))
-                .hover(|s| s.bg(tokens.hover_fill))
+                .flex_1()
+                .min_w(px(0.0))
+                .text_size(px(13.0))
+                .font_weight(if active {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::MEDIUM
+                })
+                .text_color(tokens.ink_primary)
+                .child_ellipsis(pl.name.clone()),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_xs()
+                .text_color(tokens.ink_faint)
+                .child(pl.song_count.to_string()),
+        )
+        .into_any_element()
+}
+
+fn render_playlist_detail_header(
+    playlist: &Playlist,
+    tracks: &[Track],
+    offline_mode: bool,
+    tokens: &ThemeTokens,
+    cx: &mut Context<TimbreApp>,
+) -> AnyElement {
+    let play_all = tracks.to_vec();
+    let shf_all = tracks.to_vec();
+    let del_id = playlist.summary.id.clone();
+    let sub = format!(
+        "{}  \u{00b7}  {}",
+        format_track_count(tracks.len()),
+        format_album_runtime(playlist.summary.duration_ms)
+    );
+
+    div()
+        .pb(px(16.0))
+        .border_b_1()
+        .border_color(tokens.line)
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(16.0))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(tokens.ink_secondary)
+                        .child("PLAYLIST"),
+                )
+                .child(
+                    div()
+                        .text_size(px(26.0))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(tokens.ink_primary)
+                        .child_ellipsis(playlist.summary.name.clone()),
+                )
+                .child(div().text_xs().text_color(tokens.ink_faint).child(sub)),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
                 .flex()
                 .items_center()
-                .gap(px(12.0))
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.action_play_tracks(q.clone(), idx, false, cx);
-                }))
-                .child(
-                    div()
-                        .w(px(24.0))
-                        .text_xs()
-                        .text_color(tokens.ink_faint)
-                        .child(format!("{}", idx + 1)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .text_xs()
-                        .text_color(tokens.ink_primary)
-                        .truncate()
-                        .child(tr.title.clone()),
-                )
-                .child(
-                    div()
-                        .w(px(180.0))
-                        .text_xs()
-                        .text_color(tokens.ink_secondary)
-                        .truncate()
-                        .child(tr.display_artist.clone()),
-                )
-                .child(
-                    div()
-                        .w(px(44.0))
-                        .text_right()
-                        .text_xs()
-                        .text_color(tokens.ink_faint)
-                        .child(format_duration_ms(tr.duration_ms)),
-                ),
-        );
-    }
-    rows.into_any_element()
+                .gap(px(8.0))
+                .when(!play_all.is_empty(), |r| {
+                    r.child(
+                        primary_icon_button("pl-play", Icon::Play, "Play", tokens).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.action_play_tracks(play_all.clone(), 0, false, cx);
+                            }),
+                        ),
+                    )
+                    .child(
+                        square_icon_button("pl-shf", Icon::Shuffle, false, tokens).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.action_play_tracks(shf_all.clone(), 0, true, cx);
+                            }),
+                        ),
+                    )
+                })
+                .when(!offline_mode, |r| {
+                    r.child(
+                        square_icon_button("pl-del", Icon::Close, false, tokens).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.action_delete_playlist(del_id.clone(), cx);
+                            }),
+                        ),
+                    )
+                }),
+        )
+        .into_any_element()
 }

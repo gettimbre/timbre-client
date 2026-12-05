@@ -5,10 +5,14 @@
 
 use crate::app::TimbreApp;
 use crate::app::state::{PendingTlsPrompt, format_fingerprint_hex};
-use crate::app::widgets::{primary_button, secondary_button};
+use crate::app::widgets::{
+    borderless_icon_button, popover_shadow, primary_button, primary_icon_button, secondary_button,
+    secondary_icon_button,
+};
+use crate::icons::Icon;
 use crate::theme::{ThemeTokens, tokens_for};
 use crate::views::cached_fixed;
-use gpui::{AnyView, Context, SharedString, div, prelude::*, px};
+use gpui::{AnyView, Context, FontWeight, SharedString, div, prelude::*, px};
 use timbre_client_core::{BannerRecovery, FullPageRecovery, RecoveryAction, ToastRecovery};
 
 fn action_label(action: &RecoveryAction) -> String {
@@ -32,6 +36,39 @@ fn action_label(action: &RecoveryAction) -> String {
     }
 }
 
+fn action_icon(action: &RecoveryAction) -> Option<Icon> {
+    match action {
+        RecoveryAction::RetryConnection
+        | RecoveryAction::ScanLibrary
+        | RecoveryAction::RetryScan
+        | RecoveryAction::RetryLossless => Some(Icon::Refresh),
+        RecoveryAction::PlayOffline { .. } => Some(Icon::Download),
+        RecoveryAction::ReconnectDevice | RecoveryAction::TrustServer => Some(Icon::Shield),
+        RecoveryAction::InspectSkipped => Some(Icon::Folders),
+        RecoveryAction::SwitchServer
+        | RecoveryAction::SwitchAccount
+        | RecoveryAction::BackToAlbums
+        | RecoveryAction::ClearSearch
+        | RecoveryAction::Dismiss
+        | RecoveryAction::Cancel => None,
+    }
+}
+
+fn recovery_action_button(
+    id: SharedString,
+    action: &RecoveryAction,
+    primary: bool,
+    tokens: &ThemeTokens,
+) -> gpui::Stateful<gpui::Div> {
+    let label = action_label(action);
+    match (primary, action_icon(action)) {
+        (true, Some(ic)) => primary_icon_button(id, ic, label, tokens),
+        (true, None) => primary_button(id, label, tokens),
+        (false, Some(ic)) => secondary_icon_button(id, ic, label, false, tokens),
+        (false, None) => secondary_button(id, label, false, tokens),
+    }
+}
+
 impl TimbreApp {
     pub(crate) fn render_full_page_recovery(
         &self,
@@ -39,16 +76,16 @@ impl TimbreApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let tokens = tokens_for(self.state.theme);
-        let mut actions = div().flex().items_center().justify_center().gap(px(8.0));
+        let mut actions = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_center()
+            .gap(px(8.0));
         for (idx, action) in full.actions.iter().enumerate() {
             let act = action.clone();
-            let label = action_label(action);
             let id = SharedString::from(format!("rec-full-{idx}"));
-            let btn = if idx == 0 {
-                primary_button(id, label, tokens)
-            } else {
-                secondary_button(id, label, false, tokens)
-            };
+            let btn = recovery_action_button(id, action, idx == 0, &tokens);
             actions = actions.child(btn.on_click(cx.listener(move |this, _, window, cx| {
                 this.action_handle_recovery(&act, window, cx);
             })));
@@ -78,7 +115,8 @@ impl TimbreApp {
                     )
                     .child(
                         div()
-                            .text_base()
+                            .text_size(px(19.0))
+                            .font_weight(FontWeight::BOLD)
                             .text_color(tokens.ink_primary)
                             .child(full.title.clone()),
                     )
@@ -102,16 +140,21 @@ impl TimbreApp {
         let mut actions = div().flex().items_center().gap(px(6.0));
         for (idx, action) in toast.actions.iter().enumerate() {
             let act = action.clone();
-            let label = action_label(action);
             let id = SharedString::from(format!("rec-toast-{idx}"));
-            let btn = if idx == 0 {
-                primary_button(id, label, tokens).h(px(28.0))
+            if *action == RecoveryAction::Dismiss {
+                actions = actions.child(
+                    borderless_icon_button(id, Icon::Close, 13.0, 26.0, false, &tokens).on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.action_handle_recovery(&act, window, cx);
+                        }),
+                    ),
+                );
             } else {
-                secondary_button(id, label, false, tokens).h(px(28.0))
-            };
-            actions = actions.child(btn.on_click(cx.listener(move |this, _, window, cx| {
-                this.action_handle_recovery(&act, window, cx);
-            })));
+                let btn = recovery_action_button(id, action, idx == 0, &tokens).h(px(28.0));
+                actions = actions.child(btn.on_click(cx.listener(move |this, _, window, cx| {
+                    this.action_handle_recovery(&act, window, cx);
+                })));
+            }
         }
 
         div()
@@ -126,7 +169,8 @@ impl TimbreApp {
             .rounded(px(4.0))
             .border_1()
             .border_color(tokens.line_hi)
-            .bg(tokens.pane_transport)
+            .bg(tokens.pane_popover)
+            .shadow(popover_shadow(self.state.theme))
             .flex()
             .items_center()
             .gap(px(12.0))
@@ -168,7 +212,7 @@ impl TimbreApp {
             let label = action_label(action);
             let id = SharedString::from(format!("rec-banner-{idx}"));
             actions = actions.child(
-                secondary_button(id, label, false, tokens)
+                secondary_button(id, label, false, &tokens)
                     .h(px(28.0))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.action_handle_recovery(&act, window, cx);
@@ -230,7 +274,8 @@ impl TimbreApp {
                     .rounded(px(4.0))
                     .border_1()
                     .border_color(tokens.line_hi)
-                    .bg(tokens.pane_transport)
+                    .bg(tokens.pane_popover)
+                    .shadow(popover_shadow(self.state.theme))
                     .flex()
                     .flex_col()
                     .gap(px(14.0))
@@ -272,20 +317,20 @@ impl TimbreApp {
                                 "This local server uses a self-signed certificate. Pin its SHA-256 fingerprint to trust future connections."
                             }),
                     )
-                    .child(fingerprint_box("SHA-256 fingerprint", fp, true, tokens))
+                    .child(fingerprint_box("SHA-256 fingerprint", fp, true, &tokens))
                     .when_some(prev_fp, |col, old| {
                         col.child(fingerprint_box(
                             "Previously trusted fingerprint",
                             old,
                             false,
-                            tokens,
+                            &tokens,
                         ))
                     })
-                    .child(Self::render_tls_dialog_actions(tokens, cx)),
+                    .child(Self::render_tls_dialog_actions(&tokens, cx)),
             )
     }
 
-    fn render_tls_dialog_actions(tokens: ThemeTokens, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_tls_dialog_actions(tokens: &ThemeTokens, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
             .items_center()
@@ -299,11 +344,10 @@ impl TimbreApp {
                 )),
             )
             .child(
-                primary_button("tls-trust", "Trust this server", tokens).on_click(cx.listener(
-                    |this, _, window, cx| {
+                primary_icon_button("tls-trust", Icon::Shield, "Trust this server", tokens)
+                    .on_click(cx.listener(|this, _, window, cx| {
                         this.action_handle_recovery(&RecoveryAction::TrustServer, window, cx);
-                    },
-                )),
+                    })),
             )
     }
 }
@@ -312,7 +356,7 @@ fn fingerprint_box(
     label: &'static str,
     value: String,
     primary: bool,
-    tokens: ThemeTokens,
+    tokens: &ThemeTokens,
 ) -> impl IntoElement {
     div()
         .p(px(10.0))

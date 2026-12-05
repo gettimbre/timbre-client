@@ -10,26 +10,37 @@ mod actions_library;
 mod actions_mutations;
 mod actions_playback;
 mod actions_poll;
+mod actions_queue;
 mod actions_recovery;
 mod album_detail;
+mod album_tracks;
 mod albums;
+mod albums_grid;
 pub mod art_cache;
 mod artists;
+pub mod cover_art;
+mod cover_motifs;
+mod cover_motifs_b;
 mod drawer;
+mod drawer_queue;
+mod ellipsis;
 mod expand;
 mod favorites;
 mod folders;
 mod init;
+mod init_leaves;
 mod onboarding;
 mod playlists;
 mod recovery;
 mod search;
+mod search_results;
 mod settings;
 mod sidebar;
 pub mod state;
 pub mod text_input;
 mod tracks;
 mod transport;
+mod volume_slider;
 pub mod widgets;
 
 use crate::app::art_cache::ArtGpuCache;
@@ -41,12 +52,12 @@ use crate::views::{
     AmbientView, ClockLabelView, LyricsView, ScrubberView, SphereView, cached_fill,
 };
 use gpui::{
-    AnyView, Context, Entity, FocusHandle, KeyDownEvent, Render, UniformListScrollHandle, Window,
-    div, prelude::*, px,
+    AnyView, Context, Entity, FocusHandle, KeyDownEvent, Render, Subscription,
+    UniformListScrollHandle, Window, div, prelude::*, px,
 };
 use std::sync::Arc;
 use timbre_client_core::PlaybackSession;
-use timbre_client_kernel::{SmokedPalette, SphereMode, ThemeMode};
+use timbre_client_kernel::{SmokedPalette, ThemeMode};
 use timbre_edge_palette::fallback_palette_for_album;
 
 /// Root GPUI desktop application view hosting onboarding, workspace panes,
@@ -54,6 +65,7 @@ use timbre_edge_palette::fallback_palette_for_album;
 pub struct TimbreApp {
     pub(crate) host: Arc<dyn AppHost>,
     pub(crate) focus: FocusHandle,
+    pub(crate) _focus_subs: Vec<Subscription>,
     pub(crate) state: AppViewState,
     pub(crate) playback: PlaybackSession,
     pub(crate) art_cache: Entity<ArtGpuCache>,
@@ -64,7 +76,9 @@ pub struct TimbreApp {
     pub(crate) recovery_tls_sphere: Entity<SphereView>,
     pub(crate) recovery_toast_sphere: Entity<SphereView>,
     pub(crate) recovery_banner_sphere: Entity<SphereView>,
-    pub(crate) search_sphere: Entity<SphereView>,
+    pub(crate) search_bar_sphere: Entity<SphereView>,
+    pub(crate) search_empty_sphere: Entity<SphereView>,
+    pub(crate) expand_sphere: Entity<SphereView>,
     pub(crate) drawer_lyrics: Entity<LyricsView>,
     pub(crate) expand_lyrics: Entity<LyricsView>,
     pub(crate) scrubber: Entity<ScrubberView>,
@@ -147,84 +161,6 @@ impl TimbreApp {
             .update(cx, |v, cx| v.set_secs(dur_secs, cx));
     }
 
-    pub(crate) fn sync_leaf_views(&self, cx: &mut Context<Self>) {
-        let theme = self.state.theme;
-        let pal = self.active_song_palette(cx);
-        let sphere_mode = self
-            .state
-            .active_sphere_mode(self.playback.is_fallback_active());
-        let onboarding_mode = if self.state.busy_connecting {
-            SphereMode::Syncing
-        } else {
-            SphereMode::Exploring
-        };
-        let full_mode = self
-            .state
-            .full_page_recovery
-            .as_ref()
-            .map_or(SphereMode::Offline, |f| f.sphere_mode);
-        let tls_mode = self
-            .state
-            .tls_prompt
-            .as_ref()
-            .map_or(SphereMode::Locked, |p| p.dialog.sphere_mode);
-        let toast_mode = self
-            .state
-            .toast_recovery
-            .as_ref()
-            .map_or(SphereMode::Transcoding, |t| t.sphere_mode);
-        let banner_mode = self
-            .state
-            .folder_banner
-            .as_ref()
-            .map_or(SphereMode::Locked, |b| b.sphere_mode);
-        let search_mode = if self.state.search_query.trim().is_empty() {
-            SphereMode::Exploring
-        } else {
-            SphereMode::Drifting
-        };
-
-        self.ambient
-            .update(cx, |v, cx| v.set_state(theme, pal, true, cx));
-        self.brand_sphere
-            .update(cx, |v, cx| v.set_state(sphere_mode, theme, true, cx));
-        self.onboarding_sphere
-            .update(cx, |v, cx| v.set_state(onboarding_mode, theme, true, cx));
-        self.recovery_full_sphere
-            .update(cx, |v, cx| v.set_state(full_mode, theme, true, cx));
-        self.recovery_tls_sphere
-            .update(cx, |v, cx| v.set_state(tls_mode, theme, true, cx));
-        self.recovery_toast_sphere
-            .update(cx, |v, cx| v.set_state(toast_mode, theme, true, cx));
-        self.recovery_banner_sphere
-            .update(cx, |v, cx| v.set_state(banner_mode, theme, true, cx));
-        self.search_sphere
-            .update(cx, |v, cx| v.set_state(search_mode, theme, true, cx));
-        self.drawer_lyrics
-            .update(cx, |v, cx| v.set_theme(theme, cx));
-        self.expand_lyrics
-            .update(cx, |v, cx| v.set_theme(theme, cx));
-        self.scrubber.update(cx, |v, cx| v.set_theme(theme, cx));
-        self.expand_scrubber
-            .update(cx, |v, cx| v.set_theme(theme, cx));
-        self.bar_elapsed_label
-            .update(cx, |v, cx| v.set_theme(theme, cx));
-        self.bar_duration_label
-            .update(cx, |v, cx| v.set_theme(theme, cx));
-        self.expand_elapsed_label
-            .update(cx, |v, cx| v.set_theme(theme, cx));
-        self.expand_duration_label
-            .update(cx, |v, cx| v.set_theme(theme, cx));
-        self.server_url_input
-            .update(cx, |input, cx| input.set_theme(theme, cx));
-        self.credential_input
-            .update(cx, |input, cx| input.set_theme(theme, cx));
-        self.search_input
-            .update(cx, |input, cx| input.set_theme(theme, cx));
-        self.new_playlist_input
-            .update(cx, |input, cx| input.set_theme(theme, cx));
-    }
-
     fn handle_key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -296,7 +232,7 @@ impl TimbreApp {
             return self.render_full_page_recovery(&full, cx).into_any_element();
         }
         match self.state.nav {
-            NavSection::Search => self.render_search_view(cx).into_any_element(),
+            NavSection::Search => self.render_search_view(window, cx).into_any_element(),
             NavSection::Albums => self.render_albums_view(window, cx).into_any_element(),
             NavSection::Artists => self.render_artists_view(cx).into_any_element(),
             NavSection::Tracks => self.render_tracks_view(cx).into_any_element(),
@@ -319,8 +255,9 @@ impl Render for TimbreApp {
         let mut root = div()
             .track_focus(&self.focus)
             .size_full()
+            .overflow_hidden()
             .relative()
-            .bg(tokens.on_accent)
+            .bg(tokens.backdrop)
             .text_color(tokens.ink_primary)
             .on_key_down(cx.listener(Self::handle_key_down))
             .child(
@@ -335,27 +272,39 @@ impl Render for TimbreApp {
             // Skip workspace behind Expand so translucent layers never bleed through.
             root = root.child(self.render_expand_overlay(cx));
         } else if connected {
+            let sidebar = self.state.sidebar_open.then(|| self.render_sidebar(cx));
             let main_stage = self.render_main_stage(window, cx);
+            let right_drawer = self
+                .state
+                .right_drawer_open
+                .then(|| self.render_right_drawer(cx).into_any_element());
+            let transport_bar = self.render_transport_bar(cx).into_any_element();
             root = root.child(
                 div()
                     .relative()
                     .size_full()
+                    .overflow_hidden()
                     .flex()
                     .flex_col()
                     .child(
                         div()
                             .flex_1()
                             .min_h(px(0.0))
+                            .w_full()
+                            .overflow_hidden()
                             .flex()
-                            .when(self.state.sidebar_open, |row| {
-                                row.child(self.render_sidebar(cx))
-                            })
-                            .child(div().flex_1().min_w(px(0.0)).h_full().child(main_stage))
-                            .when(self.state.right_drawer_open, |row| {
-                                row.child(self.render_right_drawer(cx))
-                            }),
+                            .when_some(sidebar, gpui::ParentElement::child)
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .h_full()
+                                    .overflow_hidden()
+                                    .child(main_stage),
+                            )
+                            .when_some(right_drawer, gpui::ParentElement::child),
                     )
-                    .child(self.render_transport_bar(cx)),
+                    .child(transport_bar),
             );
         } else if let Some(full) = self.state.full_page_recovery.clone() {
             root = root.child(self.render_full_page_recovery(&full, cx));

@@ -6,8 +6,8 @@ pub use buffer::{TextInputAction, TextInputState};
 
 use crate::theme::tokens_for;
 use gpui::{
-    Context, FocusHandle, KeyDownEvent, MouseDownEvent, Render, SharedString, Window, div,
-    prelude::*, px,
+    Context, FocusHandle, KeyDownEvent, MouseDownEvent, Render, SharedString, Subscription, Window,
+    div, prelude::*, px,
 };
 use std::sync::Arc;
 use timbre_client_kernel::ThemeMode;
@@ -24,13 +24,19 @@ pub struct TextInput {
     state: TextInputState,
     theme: ThemeMode,
     radius_px: f32,
+    embedded: bool,
     on_change: Option<TextCallback>,
     on_submit: Option<TextCallback>,
     on_escape: Option<EscapeCallback>,
+    _focus_subs: [Subscription; 2],
 }
 
 impl TextInput {
     /// Construct a GPUI text input view.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "configures input identity, placeholder, initial value, masking, theme, radius, and focus listeners"
+    )]
     pub fn new(
         id: impl Into<SharedString>,
         placeholder: impl Into<String>,
@@ -38,18 +44,29 @@ impl TextInput {
         masked: bool,
         theme: ThemeMode,
         radius_px: f32,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let focus = cx.focus_handle();
+        let on_focus = cx.on_focus(&focus, window, |_, _, cx| cx.notify());
+        let on_blur = cx.on_blur(&focus, window, |_, _, cx| cx.notify());
         Self {
             id: id.into(),
-            focus: cx.focus_handle(),
+            focus,
             state: TextInputState::with_value(placeholder, initial, masked),
             theme,
             radius_px,
+            embedded: false,
             on_change: None,
             on_submit: None,
             on_escape: None,
+            _focus_subs: [on_focus, on_blur],
         }
+    }
+
+    /// Render without an outer box border or background (for embedding inside Search).
+    pub fn set_embedded(&mut self, embedded: bool) {
+        self.embedded = embedded;
     }
 
     /// Attach a callback fired whenever the text changes.
@@ -129,22 +146,24 @@ impl TextInput {
         cx.stop_propagation();
         cx.notify();
 
+        // Defer callbacks until after GPUI releases this `TextInput` entity lease so
+        // parent handlers can safely read or update inputs via `sync_leaf_views`.
         match action {
             TextInputAction::Changed => {
                 if let Some(cb) = self.on_change.clone() {
                     let val = self.state.value().to_owned();
-                    cb(&val, window, cx);
+                    window.defer(cx, move |window, cx| cb(&val, window, cx));
                 }
             }
             TextInputAction::Submit => {
                 if let Some(cb) = self.on_submit.clone() {
                     let val = self.state.value().to_owned();
-                    cb(&val, window, cx);
+                    window.defer(cx, move |window, cx| cb(&val, window, cx));
                 }
             }
             TextInputAction::Escape => {
                 if let Some(cb) = self.on_escape.clone() {
-                    cb(window, cx);
+                    window.defer(cx, move |window, cx| cb(window, cx));
                 } else {
                     window.blur();
                 }
@@ -164,20 +183,11 @@ impl Render for TextInput {
         let placeholder = self.state.placeholder().to_owned();
         let focus_clone = self.focus.clone();
 
-        div()
+        let base = div()
             .id(self.id.clone())
             .track_focus(&self.focus)
             .w_full()
             .h(px(36.0))
-            .px(px(12.0))
-            .rounded(px(self.radius_px))
-            .border_1()
-            .border_color(if focused {
-                tokens.accent
-            } else {
-                tokens.line_hi
-            })
-            .bg(tokens.pane_card)
             .flex()
             .items_center()
             .overflow_hidden()
@@ -189,29 +199,44 @@ impl Render for TextInput {
                     cx.stop_propagation();
                 },
             )
-            .on_key_down(cx.listener(Self::on_key_down))
-            .child(if empty {
-                div()
-                    .flex()
-                    .items_center()
-                    .text_sm()
-                    .text_color(tokens.ink_faint)
-                    .when(focused, |row| {
-                        row.child(div().w(px(1.5)).h(px(15.0)).mr(px(2.0)).bg(tokens.accent))
-                    })
-                    .child(placeholder)
-            } else {
-                div()
-                    .flex()
-                    .items_center()
-                    .text_sm()
-                    .text_color(tokens.ink_primary)
-                    .when(all_selected, |row| row.bg(tokens.active_fill))
-                    .child(before)
-                    .when(focused, |row| {
-                        row.child(div().w(px(1.5)).h(px(15.0)).bg(tokens.accent))
-                    })
-                    .child(after)
-            })
+            .on_key_down(cx.listener(Self::on_key_down));
+
+        let framed = if self.embedded {
+            base
+        } else {
+            base.px(px(12.0))
+                .rounded(px(self.radius_px))
+                .border_1()
+                .border_color(if focused {
+                    tokens.accent
+                } else {
+                    tokens.line_hi
+                })
+                .bg(tokens.pane_card)
+        };
+
+        framed.child(if empty {
+            div()
+                .flex()
+                .items_center()
+                .text_sm()
+                .text_color(tokens.ink_faint)
+                .when(focused, |row| {
+                    row.child(div().w(px(1.5)).h(px(15.0)).mr(px(2.0)).bg(tokens.accent))
+                })
+                .child(placeholder)
+        } else {
+            div()
+                .flex()
+                .items_center()
+                .text_sm()
+                .text_color(tokens.ink_primary)
+                .when(all_selected, |row| row.bg(tokens.active_fill))
+                .child(before)
+                .when(focused, |row| {
+                    row.child(div().w(px(1.5)).h(px(15.0)).bg(tokens.accent))
+                })
+                .child(after)
+        })
     }
 }

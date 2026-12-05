@@ -2,11 +2,13 @@
 //! Device Key / Bearer auth input, saved servers quick-connect, and offline mode.
 
 use crate::app::TimbreApp;
-use crate::app::widgets::{primary_button, secondary_button};
+use crate::app::ellipsis::EllipsisExt;
+use crate::app::widgets::{primary_button, secondary_button, secondary_icon_button};
 use crate::host::SavedServer;
+use crate::icons::Icon;
 use crate::theme::{ThemeTokens, tokens_for};
 use crate::views::cached_fixed;
-use gpui::{AnyElement, AnyView, Context, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, AnyView, Context, FontWeight, SharedString, div, prelude::*, px};
 use timbre_client_kernel::AuthMode;
 
 impl TimbreApp {
@@ -15,7 +17,7 @@ impl TimbreApp {
         let auth_mode = self.state.onboarding_auth_mode;
         let saved = self.state.saved_servers.clone();
         let status_msg = self.state.onboarding_status.clone();
-        let mode_row = self.render_auth_mode_row(tokens, cx);
+        let mode_row = self.render_auth_mode_row(&tokens, cx);
 
         let mut card = div()
             .w(px(460.0))
@@ -27,8 +29,8 @@ impl TimbreApp {
             .flex()
             .flex_col()
             .gap(px(16.0))
-            .child(self.render_onboarding_brand(tokens))
-            .child(self.render_onboarding_url_row(tokens, cx))
+            .child(self.render_onboarding_brand(&tokens))
+            .child(self.render_onboarding_url_row(&tokens, cx))
             .child(mode_row)
             .when(auth_mode != AuthMode::Forwarded, |col| {
                 let cred_label = match auth_mode {
@@ -72,7 +74,7 @@ impl TimbreApp {
                     } else {
                         "Connect"
                     },
-                    tokens,
+                    &tokens,
                 )
                 .w_full()
                 .h(px(36.0))
@@ -80,7 +82,7 @@ impl TimbreApp {
             );
 
         if !saved.is_empty() {
-            card = card.child(render_saved_servers(&saved, tokens, cx));
+            card = card.child(render_saved_servers(&saved, &tokens, cx));
         }
 
         div()
@@ -93,7 +95,11 @@ impl TimbreApp {
             .child(card)
     }
 
-    fn render_onboarding_url_row(&self, tokens: ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
+    fn render_onboarding_url_row(
+        &self,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         div()
             .flex()
             .flex_col()
@@ -111,7 +117,7 @@ impl TimbreApp {
                     .gap(px(8.0))
                     .child(div().flex_1().child(self.server_url_input.clone()))
                     .child(
-                        secondary_button("probe-btn", "Discover", false, tokens)
+                        secondary_icon_button("probe-btn", Icon::Search, "Discover", false, tokens)
                             .h(px(36.0))
                             .on_click(cx.listener(|this, _, _, cx| this.action_probe_server(cx))),
                     ),
@@ -119,7 +125,7 @@ impl TimbreApp {
             .into_any_element()
     }
 
-    fn render_auth_mode_row(&self, tokens: ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
+    fn render_auth_mode_row(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
         let auth_mode = self.state.onboarding_auth_mode;
         let probed_modes = self.state.probed_caps.as_ref().map_or_else(
             || vec![AuthMode::ApiKey, AuthMode::Bearer],
@@ -162,7 +168,7 @@ impl TimbreApp {
         mode_row.into_any_element()
     }
 
-    fn render_onboarding_brand(&self, tokens: ThemeTokens) -> AnyElement {
+    fn render_onboarding_brand(&self, tokens: &ThemeTokens) -> AnyElement {
         div()
             .flex()
             .flex_col()
@@ -171,9 +177,10 @@ impl TimbreApp {
             .child(AnyView::from(self.onboarding_sphere.clone()).cached(cached_fixed(56.0, 56.0)))
             .child(
                 div()
-                    .text_lg()
+                    .text_size(px(20.0))
+                    .font_weight(FontWeight::BOLD)
                     .text_color(tokens.ink_primary)
-                    .child("TIMBRE"),
+                    .child("Timbre"),
             )
             .child(
                 div()
@@ -187,7 +194,7 @@ impl TimbreApp {
 
 fn render_saved_servers(
     saved: &[SavedServer],
-    tokens: ThemeTokens,
+    tokens: &ThemeTokens,
     cx: &mut Context<TimbreApp>,
 ) -> AnyElement {
     let mut list = div()
@@ -233,15 +240,13 @@ fn render_saved_servers(
                             div()
                                 .text_xs()
                                 .text_color(tokens.ink_primary)
-                                .truncate()
-                                .child(srv.name.clone()),
+                                .child_ellipsis(srv.name.clone()),
                         )
                         .child(
                             div()
                                 .text_xs()
                                 .text_color(tokens.ink_faint)
-                                .truncate()
-                                .child(sub),
+                                .child_ellipsis(sub),
                         ),
                 )
                 .child(

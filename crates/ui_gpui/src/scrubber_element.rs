@@ -134,10 +134,19 @@ impl Element for ScrubberElement {
                 clippy::cast_precision_loss,
                 reason = "scrubber ratio is visual pixel progress clamped to 0.0..=1.0"
             )]
-            let ratio = (preview_ms as f32 / snap.duration_ms as f32).clamp(0.0, 1.0);
-            ratio
+            let ratio = preview_ms as f32 / snap.duration_ms as f32;
+            if ratio.is_finite() {
+                ratio.clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
         } else {
-            snap.progress()
+            let raw = snap.progress();
+            if raw.is_finite() {
+                raw.clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
         };
         let tokens = tokens_for(self.theme);
 
@@ -145,6 +154,11 @@ impl Element for ScrubberElement {
         let origin_y = f32::from(bounds.origin.y);
         let width_px = f32::from(bounds.size.width);
         let height_px = f32::from(bounds.size.height);
+        let safe_w = if width_px.is_finite() {
+            width_px.max(0.0)
+        } else {
+            0.0
+        };
 
         let track_h = 3.0_f32;
         let track_y = origin_y + (height_px - track_h) * 0.5;
@@ -154,7 +168,7 @@ impl Element for ScrubberElement {
         };
         window.paint_quad(fill(track_bounds, tokens.line_hi));
 
-        let fill_w = (width_px * progress).clamp(0.0, width_px);
+        let fill_w = (safe_w * progress).clamp(0.0, safe_w);
         if fill_w > 0.5 {
             let fill_bounds = Bounds {
                 origin: point(bounds.origin.x, px(track_y)),
@@ -163,14 +177,15 @@ impl Element for ScrubberElement {
             window.paint_quad(fill(fill_bounds, tokens.accent));
         }
 
-        let thumb_bounds = Bounds {
-            origin: point(
-                px((origin_x + fill_w - 2.0).max(origin_x)),
-                px(track_y - 3.5),
-            ),
-            size: size(px(4.0), px(10.0)),
-        };
-        window.paint_quad(fill(thumb_bounds, tokens.accent));
+        if snap.duration_ms > 0 && safe_w > 0.5 {
+            let max_thumb_x = (origin_x + safe_w - 4.0).max(origin_x);
+            let thumb_x = (origin_x + fill_w - 2.0).clamp(origin_x, max_thumb_x);
+            let thumb_bounds = Bounds {
+                origin: point(px(thumb_x), px(track_y - 3.5)),
+                size: size(px(4.0), px(10.0)),
+            };
+            window.paint_quad(fill(thumb_bounds, tokens.accent));
+        }
 
         if snap.state == PlaybackState::Playing || is_dragging {
             window.request_animation_frame();
@@ -183,7 +198,7 @@ impl Element for ScrubberElement {
             self.on_seek.clone(),
             drag_state,
             origin_x,
-            width_px,
+            safe_w,
         );
     }
 }
@@ -281,7 +296,12 @@ fn commit_seek(
 /// Convert a horizontal click or drag coordinate on the scrubber into a
 /// clamped millisecond timestamp.
 pub fn seek_ms_from_click(left_x: f32, width: f32, click_x: f32, duration_ms: u64) -> u64 {
-    if width <= 0.0 || duration_ms == 0 {
+    if !left_x.is_finite()
+        || !width.is_finite()
+        || !click_x.is_finite()
+        || width <= 0.0
+        || duration_ms == 0
+    {
         return 0;
     }
     let frac = ((click_x - left_x) / width).clamp(0.0, 1.0);
@@ -305,5 +325,8 @@ mod tests {
         assert_eq!(seek_ms_from_click(100.0, 200.0, 200.0, 40_000), 20_000);
         assert_eq!(seek_ms_from_click(100.0, 200.0, 350.0, 40_000), 40_000);
         assert_eq!(seek_ms_from_click(100.0, 200.0, 50.0, 40_000), 0);
+        assert_eq!(seek_ms_from_click(100.0, 0.0, 50.0, 40_000), 0);
+        assert_eq!(seek_ms_from_click(100.0, f32::NAN, 50.0, 40_000), 0);
+        assert_eq!(seek_ms_from_click(100.0, 200.0, f32::NAN, 40_000), 0);
     }
 }

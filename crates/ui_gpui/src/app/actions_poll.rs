@@ -8,6 +8,7 @@ use crate::failures::STREAM_FALLBACK;
 use crate::log_events::STREAM_FALLBACK_STATE;
 use gpui::Context;
 use std::sync::Arc;
+use std::time::Duration;
 use timbre_client_core::{LyricsEngine, RecoveryContext, RecoveryRouter, RecoverySurface};
 use timbre_client_kernel::{
     ClientFailure, ClockSnapshot, Fallible, Level, LogValue, LyricsTrack, PlaybackState,
@@ -88,8 +89,7 @@ impl TimbreApp {
             // Repaint ONLY tiny cached ClockLabelView leaves -- never rebuild TimbreApp at 1Hz.
             self.sync_clock_labels(next_secs, dur_ms, cx);
         }
-        if snap.state != self.state.playback_state {
-            self.state.playback_state = snap.state;
+        if self.sync_playback_state_from_clock(snap.state) {
             dirty = true;
         }
 
@@ -148,14 +148,11 @@ impl TimbreApp {
                     ..
                 } => {
                     if let Some(promoted) = self.playback.promote_preloaded_track(track_key) {
+                        self.state.loading_track_key = None;
+                        self.state.engine_has_track = true;
                         self.on_gapless_track_promoted(promoted, track_key, duration_ms, cx);
                     } else if track_key == self.playback.active_track_key() {
-                        self.state.playback_state = snap.state;
-                        self.sync_clock_labels(
-                            self.state.elapsed_secs,
-                            self.active_duration_ms().max(duration_ms),
-                            cx,
-                        );
+                        self.on_active_track_started(duration_ms, snap, cx);
                     }
                     dirty = true;
                 }
@@ -214,6 +211,9 @@ impl TimbreApp {
                     track_key, code, ..
                 } => {
                     if track_key == self.playback.active_track_key() {
+                        self.state.loading_track_key = None;
+                        self.state.engine_has_track = false;
+                        self.state.pending_toggle = None;
                         let failure = ClientFailure::new(
                             code,
                             RecoveryKind::Internal,
@@ -353,5 +353,31 @@ impl TimbreApp {
             .spawn(move || {
                 let _ = host.submit_scrobble(&track_id, ts);
             });
+    }
+
+    fn sync_playback_state_from_clock(&mut self, clock_state: PlaybackState) -> bool {
+        if self.state.loading_track_key == Some(self.playback.active_track_key()) {
+            return false;
+        }
+        if clock_state == PlaybackState::Stopped
+            && self.state.engine_has_track
+            && self.host.active_output_device().is_none()
+        {
+            return false;
+        }
+        if let Some((target, since)) = self.state.pending_toggle {
+            if clock_state == target {
+                self.state.pending_toggle = None;
+            } else if since.elapsed() < Duration::from_millis(600) {
+                return false;
+            } else {
+                self.state.pending_toggle = None;
+            }
+        }
+        if clock_state != self.state.playback_state {
+            self.state.playback_state = clock_state;
+            return true;
+        }
+        false
     }
 }

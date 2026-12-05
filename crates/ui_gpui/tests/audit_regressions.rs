@@ -2,10 +2,13 @@
 
 use timbre_client_core::RecoveryAction;
 use timbre_client_kernel::{
-    AuthMode, ClientFailure, FailureCode, RecoveryKind, ServerId, ThemeMode, TrackId,
+    AlbumSort, AuthMode, ClientFailure, FailureCode, RecoveryKind, ServerId, ThemeMode, TrackId,
 };
 use timbre_ui_gpui::app::art_cache::{THUMB_ART_SIZE_PX, decode_to_render_image};
-use timbre_ui_gpui::app::state::AppViewState;
+use timbre_ui_gpui::app::state::{
+    AppViewState, album_sort_short_label, format_album_runtime, format_track_count,
+    join_meta_parts, next_album_sort,
+};
 use timbre_ui_gpui::host::{SavedServer, derive_server_id};
 
 const NET_OFFLINE: FailureCode = FailureCode::new("ui.test_offline_recovery");
@@ -127,4 +130,21 @@ fn apply_failure_uses_recovery_offline_count_and_reset_clears_server_state() {
     assert!(state.recovery_server_id.is_none());
     assert_eq!(state.recovery_offline_count, 0);
     assert!(state.needs_root_focus);
+}
+
+#[test]
+fn editorial_album_formatters_and_sort_cycle_handle_singular_runtime_and_empty_parts() {
+    assert_eq!(format_track_count(0), "0 tracks");
+    assert_eq!(format_track_count(1), "1 track");
+    assert_eq!(format_track_count(12), "12 tracks");
+    assert_eq!(format_album_runtime(25_000), "< 1 min");
+    assert_eq!(format_album_runtime(1_680_000), "28 min");
+    assert_eq!(format_album_runtime(7_364_000), "2h 02m");
+    assert_eq!(
+        join_meta_parts(&["", "2013", " ", "1 track"]),
+        "2013  \u{00b7}  1 track"
+    );
+    assert_eq!(album_sort_short_label(AlbumSort::Name), "A-Z");
+    assert_eq!(next_album_sort(AlbumSort::Name), AlbumSort::Newest);
+    assert_eq!(next_album_sort(AlbumSort::Year), AlbumSort::Name);
 }

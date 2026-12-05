@@ -5,6 +5,7 @@ pub mod app;
 mod chrome_views;
 pub mod failures;
 pub mod host;
+pub mod icons;
 pub mod log_events;
 pub mod lyrics_element;
 pub mod lyrics_paint;
@@ -20,6 +21,7 @@ pub mod views;
 pub use ambient_element::{AMBIENT_FRAME_INTERVAL, AmbientGradientElement};
 pub use app::TimbreApp;
 pub use host::AppHost;
+pub use icons::EmbeddedIcons;
 pub use lyrics_element::SpringLyricsElement;
 pub use lyrics_paint::{ACTIVE_WORD_LIFT_PX, line_word_tokens};
 pub use scrubber_element::{ScrubberElement, SeekCallback};
@@ -42,115 +44,119 @@ use timbre_client_kernel::{ClientFailure, Level, Logger, RecoveryKind, Value};
 /// Launch the full Round 5 Timbre desktop GPUI application wired to `host`.
 pub fn run_app(host: Arc<dyn AppHost>) {
     let logger = host.logger();
-    Application::new().run(move |cx: &mut App| {
-        cx.on_window_closed(|cx| {
-            if cx.windows().is_empty() {
-                cx.quit();
+    Application::new()
+        .with_assets(EmbeddedIcons)
+        .run(move |cx: &mut App| {
+            cx.on_window_closed(|cx| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+            let bounds = Bounds::centered(None, size(px(1360.0), px(840.0)), cx);
+            let window_host = Arc::clone(&host);
+            let opened = cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some(SharedString::new_static("Timbre")),
+                        ..TitlebarOptions::default()
+                    }),
+                    ..WindowOptions::default()
+                },
+                |window, cx| {
+                    window.set_window_title("Timbre");
+                    cx.new(|cx| TimbreApp::new(window_host, window, cx))
+                },
+            );
+            match opened {
+                Ok(_) => {
+                    logger.emit(
+                        Level::Info,
+                        APP_WINDOW_OPENED,
+                        &[("width", Value::Int(1360)), ("height", Value::Int(840))],
+                    );
+                    cx.activate(true);
+                }
+                Err(err) => {
+                    let failure = ClientFailure::new(
+                        WINDOW_OPEN_FAILED,
+                        RecoveryKind::Internal,
+                        "Failed to open desktop window.",
+                    )
+                    .with_detail(err.to_string());
+                    logger.emit(
+                        Level::Error,
+                        APP_WINDOW_OPENED,
+                        &[
+                            ("code", Value::Str(failure.code.as_str())),
+                            (
+                                "detail",
+                                Value::Str(failure.detail.as_deref().unwrap_or("")),
+                            ),
+                        ],
+                    );
+                }
             }
-        })
-        .detach();
-        let bounds = Bounds::centered(None, size(px(1360.0), px(840.0)), cx);
-        let window_host = Arc::clone(&host);
-        let opened = cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some(SharedString::new_static("Timbre")),
-                    ..TitlebarOptions::default()
-                }),
-                ..WindowOptions::default()
-            },
-            |window, cx| {
-                window.set_window_title("Timbre");
-                cx.new(|cx| TimbreApp::new(window_host, window, cx))
-            },
-        );
-        match opened {
-            Ok(_) => {
-                logger.emit(
-                    Level::Info,
-                    APP_WINDOW_OPENED,
-                    &[("width", Value::Int(1360)), ("height", Value::Int(840))],
-                );
-                cx.activate(true);
-            }
-            Err(err) => {
-                let failure = ClientFailure::new(
-                    WINDOW_OPEN_FAILED,
-                    RecoveryKind::Internal,
-                    "Failed to open desktop window.",
-                )
-                .with_detail(err.to_string());
-                logger.emit(
-                    Level::Error,
-                    APP_WINDOW_OPENED,
-                    &[
-                        ("code", Value::Str(failure.code.as_str())),
-                        (
-                            "detail",
-                            Value::Str(failure.detail.as_deref().unwrap_or("")),
-                        ),
-                    ],
-                );
-            }
-        }
-    });
+        });
 }
 
 /// Launch the interactive Round 5 GPUI desktop rendering spike.
 pub fn run_spike() {
     let logger: Arc<dyn Logger> = Arc::new(StderrLogger);
-    Application::new().run(move |cx: &mut App| {
-        cx.on_window_closed(|cx| {
-            if cx.windows().is_empty() {
-                cx.quit();
+    Application::new()
+        .with_assets(EmbeddedIcons)
+        .run(move |cx: &mut App| {
+            cx.on_window_closed(|cx| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+            let bounds = Bounds::centered(None, size(px(1120.0), px(740.0)), cx);
+            let view_logger = Arc::clone(&logger);
+            let opened = cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some(SharedString::new_static("Timbre")),
+                        ..TitlebarOptions::default()
+                    }),
+                    ..WindowOptions::default()
+                },
+                |window, cx| {
+                    window.set_window_title("Timbre");
+                    cx.new(|cx| SpikeView::new(view_logger, window, cx))
+                },
+            );
+            match opened {
+                Ok(_) => {
+                    logger.emit(
+                        Level::Info,
+                        SPIKE_WINDOW_OPENED,
+                        &[("width", Value::Int(1120)), ("height", Value::Int(740))],
+                    );
+                    cx.activate(true);
+                }
+                Err(err) => {
+                    let failure = ClientFailure::new(
+                        WINDOW_OPEN_FAILED,
+                        RecoveryKind::Internal,
+                        "Failed to open desktop window.",
+                    )
+                    .with_detail(err.to_string());
+                    logger.emit(
+                        Level::Error,
+                        SPIKE_WINDOW_OPENED,
+                        &[
+                            ("code", Value::Str(failure.code.as_str())),
+                            (
+                                "detail",
+                                Value::Str(failure.detail.as_deref().unwrap_or("")),
+                            ),
+                        ],
+                    );
+                }
             }
-        })
-        .detach();
-        let bounds = Bounds::centered(None, size(px(1120.0), px(740.0)), cx);
-        let view_logger = Arc::clone(&logger);
-        let opened = cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some(SharedString::new_static("Timbre")),
-                    ..TitlebarOptions::default()
-                }),
-                ..WindowOptions::default()
-            },
-            |window, cx| {
-                window.set_window_title("Timbre");
-                cx.new(|cx| SpikeView::new(view_logger, window, cx))
-            },
-        );
-        match opened {
-            Ok(_) => {
-                logger.emit(
-                    Level::Info,
-                    SPIKE_WINDOW_OPENED,
-                    &[("width", Value::Int(1120)), ("height", Value::Int(740))],
-                );
-                cx.activate(true);
-            }
-            Err(err) => {
-                let failure = ClientFailure::new(
-                    WINDOW_OPEN_FAILED,
-                    RecoveryKind::Internal,
-                    "Failed to open desktop window.",
-                )
-                .with_detail(err.to_string());
-                logger.emit(
-                    Level::Error,
-                    SPIKE_WINDOW_OPENED,
-                    &[
-                        ("code", Value::Str(failure.code.as_str())),
-                        (
-                            "detail",
-                            Value::Str(failure.detail.as_deref().unwrap_or("")),
-                        ),
-                    ],
-                );
-            }
-        }
-    });
+        });
 }
