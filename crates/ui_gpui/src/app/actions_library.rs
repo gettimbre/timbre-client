@@ -24,10 +24,11 @@ impl TimbreApp {
                 .spawn(async move {
                     let albums = host.list_albums(sort).unwrap_or_default();
                     let artists = host.list_artists().unwrap_or_default();
-                    let tracks = host.list_tracks(5_000, 0).unwrap_or_default();
+                    let tracks = host.list_tracks(100_000, 0).unwrap_or_default();
                     let favorites = host.list_favorites().unwrap_or_default();
                     let playlists = host.list_playlists().unwrap_or_default();
                     let search_entries = host.load_search_entries().unwrap_or_default();
+                    let search_index = SearchIndex::new(search_entries);
                     let offline_ids = host.offline_track_ids().unwrap_or_default();
                     let folders = host.list_folders().unwrap_or_default();
 
@@ -53,7 +54,7 @@ impl TimbreApp {
                         tracks,
                         favorites,
                         playlists,
-                        search_entries,
+                        search_index,
                         offline_ids,
                         folders,
                         first_album,
@@ -71,7 +72,7 @@ impl TimbreApp {
                     tracks,
                     favorites,
                     playlists,
-                    search_entries,
+                    search_index,
                     offline_ids,
                     folders,
                     first_album,
@@ -86,7 +87,7 @@ impl TimbreApp {
                 app.state.favorite_tracks = favorites.tracks;
                 app.state.favorite_set = favorites.favorite_ids.into_iter().collect();
                 app.state.playlists = playlists;
-                app.state.search_index = SearchIndex::new(search_entries);
+                app.state.search_index = search_index;
                 app.state.offline_track_ids = offline_ids.into_iter().collect::<HashSet<_>>();
                 app.state.folder_roots = folders;
                 app.state.selected_album_id = first_album.as_ref().map(|d| d.album.id.clone());

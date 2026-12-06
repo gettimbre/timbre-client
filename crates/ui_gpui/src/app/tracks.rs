@@ -15,12 +15,14 @@ use timbre_client_kernel::{FavoriteKind, PlaybackState, Track};
 impl TimbreApp {
     pub(crate) fn render_tracks_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = self.theme_tokens(cx);
-        let tracks = self.state.tracks.clone();
-        let total = tracks.len();
-        let show_artist = tracks.iter().any(|t| !t.display_artist.trim().is_empty());
+        let total = self.state.tracks.len();
+        let show_artist = self
+            .state
+            .tracks
+            .iter()
+            .any(|t| !t.display_artist.trim().is_empty());
         let active_id = self.playback.active_track().map(|t| t.id.clone());
         let playing = self.state.playback_state == PlaybackState::Playing;
-        let fav_set = self.state.favorite_set.clone();
         let scroll = self.tracks_scroll.clone();
         let view = cx.entity().downgrade();
 
@@ -64,10 +66,14 @@ impl TimbreApp {
                             .w_full()
                             .overflow_hidden()
                             .child(
-                                uniform_list("all-tracks-list", total, move |range, _, _| {
+                                uniform_list("all-tracks-list", total, move |range, _, cx| {
+                                    let Some(app_entity) = view.upgrade() else {
+                                        return Vec::new();
+                                    };
+                                    let app_ref = app_entity.read(cx);
                                     let mut rows = Vec::with_capacity(range.len());
                                     for idx in range {
-                                        let Some(track) = tracks.get(idx) else {
+                                        let Some(track) = app_ref.state.tracks.get(idx) else {
                                             continue;
                                         };
                                         let lead = if active_id.as_ref() == Some(&track.id) {
@@ -79,7 +85,7 @@ impl TimbreApp {
                                         } else {
                                             TrackLead::Number
                                         };
-                                        let is_fav = fav_set.contains(&(
+                                        let is_fav = app_ref.state.favorite_set.contains(&(
                                             FavoriteKind::Track,
                                             track.id.as_str().to_owned(),
                                         ));
@@ -89,7 +95,7 @@ impl TimbreApp {
                                             is_fav,
                                         };
                                         rows.push(render_track_list_row(
-                                            idx, track, &tracks, cfg, &tokens, &view,
+                                            idx, track, cfg, &tokens, &view,
                                         ));
                                     }
                                     rows
@@ -144,7 +150,6 @@ struct TrackRowConfig {
 fn render_track_list_row(
     idx: usize,
     track: &Track,
-    all_tracks: &[Track],
     cfg: TrackRowConfig,
     tokens: &ThemeTokens,
     view: &WeakEntity<TimbreApp>,
@@ -155,7 +160,6 @@ fn render_track_list_row(
         is_fav,
     } = cfg;
     let is_active = !matches!(lead, TrackLead::Number);
-    let all_ref = all_tracks.to_vec();
     let v_play = view.clone();
     let group_name = SharedString::from(format!("trk-grp-{idx}"));
     let actions = render_track_list_actions(idx, track, is_fav, group_name.clone(), tokens, view);
@@ -193,9 +197,7 @@ fn render_track_list_row(
         .gap(px(12.0))
         .cursor_pointer()
         .on_click(move |_, _, cx| {
-            let _ = v_play.update(cx, |app, cx| {
-                app.action_play_tracks(all_ref.clone(), idx, false, cx);
-            });
+            let _ = v_play.update(cx, |app, cx| play_tracks_window(app, idx, cx));
         })
         .child(
             div()
@@ -248,6 +250,19 @@ fn render_track_list_row(
                 .child(format_duration_ms(track.duration_ms)),
         )
         .into_any_element()
+}
+
+fn play_tracks_window(app: &mut TimbreApp, idx: usize, cx: &mut Context<TimbreApp>) {
+    let len = app.state.tracks.len();
+    let start = idx.saturating_sub(50);
+    let end = start.saturating_add(500).min(len);
+    let window = app
+        .state
+        .tracks
+        .get(start..end)
+        .map_or_default(<[Track]>::to_vec);
+    let rel_idx = idx.saturating_sub(start);
+    app.action_play_tracks(window, rel_idx, false, cx);
 }
 
 fn render_track_list_actions(

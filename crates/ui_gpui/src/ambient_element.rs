@@ -187,7 +187,10 @@ impl Element for AmbientGradientElement {
                 } else {
                     0.033
                 };
-                let alpha = if theme == ThemeMode::Light { 238 } else { 202 };
+                // GPUI's DX11 swapchain uses additive alpha (SrcBlendAlpha = ONE,
+                // DestBlendAlpha = ONE), so keep base ambient alpha below 0.72
+                // so layered glass panes stay visibly translucent over Acrylic.
+                let alpha = if theme == ThemeMode::Light { 176 } else { 148 };
                 let bgra = state.field.render_bgra_with_alpha(
                     theme,
                     song_palette,

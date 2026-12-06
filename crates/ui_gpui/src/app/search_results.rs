@@ -11,25 +11,36 @@ use crate::app::widgets::primary_icon_button;
 use crate::icons::Icon;
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px};
-use std::collections::HashMap;
+use std::collections::HashSet;
 use timbre_client_core::fold_text;
-use timbre_client_kernel::{Album, SearchEntry, Track, TrackId};
+use timbre_client_kernel::{Album, SearchEntry, TrackId};
 
 pub(crate) fn collect_search_matches(
     state: &AppViewState,
     trimmed: &str,
 ) -> (Vec<SearchEntry>, Vec<Album>) {
     let filter = &state.search_filter;
-    let track_map: HashMap<TrackId, &Track> =
-        state.tracks.iter().map(|t| (t.id.clone(), t)).collect();
     let folded_q = fold_text(trimmed);
 
     let mut hits: Vec<SearchEntry> = if trimmed.is_empty() {
-        state
-            .tracks
-            .iter()
-            .map(|t| SearchEntry::new(t.id.clone(), &t.title, &t.display_artist, &t.album))
-            .collect()
+        match filter {
+            SearchFilter::Genre(genre) => state
+                .tracks
+                .iter()
+                .filter(|t| t.genres.iter().any(|g| g.eq_ignore_ascii_case(genre)))
+                .take(30)
+                .map(|t| SearchEntry::new(t.id.clone(), &t.title, &t.display_artist, &t.album))
+                .collect(),
+            SearchFilter::Albums => Vec::new(),
+            _ => state
+                .tracks
+                .iter()
+                .take(30)
+                .map(|t| SearchEntry::new(t.id.clone(), &t.title, &t.display_artist, &t.album))
+                .collect(),
+        }
+    } else if *filter == SearchFilter::Albums {
+        Vec::new()
     } else {
         state
             .search_index
@@ -39,14 +50,19 @@ pub(crate) fn collect_search_matches(
             .collect()
     };
 
-    if let SearchFilter::Genre(genre) = filter {
-        hits.retain(|h| {
-            track_map
-                .get(&h.id)
-                .is_some_and(|t| t.genres.iter().any(|g| g.eq_ignore_ascii_case(genre)))
-        });
-    } else if *filter == SearchFilter::Albums {
-        hits.clear();
+    if !trimmed.is_empty()
+        && let SearchFilter::Genre(genre) = filter
+    {
+        let hit_ids: HashSet<&TrackId> = hits.iter().map(|h| &h.id).collect();
+        let matching_ids: HashSet<&TrackId> = state
+            .tracks
+            .iter()
+            .filter(|t| {
+                hit_ids.contains(&t.id) && t.genres.iter().any(|g| g.eq_ignore_ascii_case(genre))
+            })
+            .map(|t| &t.id)
+            .collect();
+        hits.retain(|h| matching_ids.contains(&h.id));
     }
 
     let mut matching_albums: Vec<Album> = state
@@ -146,23 +162,22 @@ impl TimbreApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.state.theme;
-        let track_lookup: HashMap<TrackId, &Track> = self
-            .state
-            .tracks
-            .iter()
-            .map(|t| (t.id.clone(), t))
-            .collect();
         let entries: Vec<_> = hits
             .iter()
             .take(5)
             .map(|hit| {
-                let meta = track_lookup.get(&hit.id).map(|tr| {
-                    (
-                        tr.album_id.as_str().to_owned(),
-                        tr.cover_art_id.clone(),
-                        tr.duration_ms,
-                    )
-                });
+                let meta = self
+                    .state
+                    .tracks
+                    .iter()
+                    .find(|tr| tr.id == hit.id)
+                    .map(|tr| {
+                        (
+                            tr.album_id.as_str().to_owned(),
+                            tr.cover_art_id.clone(),
+                            tr.duration_ms,
+                        )
+                    });
                 (hit.clone(), meta)
             })
             .collect();
