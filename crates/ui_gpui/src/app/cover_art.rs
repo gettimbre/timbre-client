@@ -12,8 +12,10 @@ use timbre_client_kernel::ThemeMode;
 
 const MUTED_HUES: [f32; 8] = [0.60, 0.48, 0.78, 0.54, 0.06, 0.70, 0.38, 0.92];
 const MUTED_SATS: [f32; 8] = [0.13, 0.12, 0.12, 0.14, 0.11, 0.15, 0.11, 0.12];
-const DARK_LIGHTS: [f32; 8] = [0.22, 0.21, 0.23, 0.22, 0.24, 0.22, 0.23, 0.21];
+const DARK_SATS: [f32; 8] = [0.06, 0.05, 0.07, 0.06, 0.07, 0.08, 0.05, 0.06];
+const DARK_LIGHTS: [f32; 8] = [0.18, 0.19, 0.18, 0.19, 0.20, 0.18, 0.19, 0.18];
 const LIGHT_LIGHTS: [f32; 8] = [0.91, 0.90, 0.91, 0.90, 0.92, 0.91, 0.90, 0.91];
+const LIGHT_SMALL_LIGHTS: [f32; 8] = [0.85, 0.84, 0.85, 0.84, 0.86, 0.85, 0.84, 0.85];
 
 /// Deterministic coverless tile identity hash.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,9 +128,16 @@ pub(crate) fn render_cover_box_with_shadow(
     }
 
     let spec = SleeveSpec::from_identity(album_id, title);
-    let (top_left, bottom_right, glyph_ink) = placeholder_colors(spec.variant, theme);
-    let glyph_px = (size_px * 0.24).clamp(10.0, 72.0);
     let show_glyph = size_px >= 56.0;
+    let (top_left, bottom_right, glyph_ink, tile_stroke) =
+        placeholder_colors(spec.variant, show_glyph, theme, tokens);
+    let glyph_px = (size_px * 0.24).clamp(10.0, 72.0);
+    let tile_stroke_overlay = div()
+        .absolute()
+        .inset_0()
+        .rounded(px(radius_px))
+        .border_1()
+        .border_color(tile_stroke);
 
     frame
         .overflow_hidden()
@@ -143,7 +152,7 @@ pub(crate) fn render_cover_box_with_shadow(
         .when(show_glyph, |slot| {
             slot.child(icon(Icon::Albums, glyph_px, glyph_ink))
         })
-        .child(stroke_overlay)
+        .child(tile_stroke_overlay)
 }
 
 fn cover_shadow(kind: CoverShadow, theme: ThemeMode) -> Option<BoxShadow> {
@@ -165,22 +174,36 @@ fn cover_shadow(kind: CoverShadow, theme: ThemeMode) -> Option<BoxShadow> {
     }
 }
 
-fn placeholder_colors(variant: u8, theme: ThemeMode) -> (Hsla, Hsla, Hsla) {
+fn placeholder_colors(
+    variant: u8,
+    large_tile: bool,
+    theme: ThemeMode,
+    tokens: &ThemeTokens,
+) -> (Hsla, Hsla, Hsla, Hsla) {
     let idx = usize::from(variant % 8);
     let hue = MUTED_HUES.get(idx).copied().unwrap_or(0.60);
-    let sat = MUTED_SATS.get(idx).copied().unwrap_or(0.12);
     if theme == ThemeMode::Light {
-        let base_l = LIGHT_LIGHTS.get(idx).copied().unwrap_or(0.91);
-        let top_left = hsla(hue, sat, (base_l + 0.03).min(0.95), 1.0);
-        let bottom_right = hsla(hue, sat, base_l, 1.0);
-        let glyph = hsla(0.0, 0.0, 0.08, 0.24);
-        (top_left, bottom_right, glyph)
+        if large_tile {
+            let sat = MUTED_SATS.get(idx).copied().unwrap_or(0.12);
+            let base_l = LIGHT_LIGHTS.get(idx).copied().unwrap_or(0.91);
+            let top_left = hsla(hue, sat, (base_l + 0.03).min(0.95), 1.0);
+            let bottom_right = hsla(hue, sat, base_l, 1.0);
+            let glyph = hsla(0.0, 0.0, 0.08, 0.24);
+            (top_left, bottom_right, glyph, tokens.surface_line)
+        } else {
+            let base_l = LIGHT_SMALL_LIGHTS.get(idx).copied().unwrap_or(0.85);
+            let top_left = hsla(hue, 0.08, (base_l + 0.02).min(0.88), 1.0);
+            let bottom_right = hsla(hue, 0.08, base_l, 1.0);
+            let glyph = hsla(0.0, 0.0, 0.08, 0.24);
+            (top_left, bottom_right, glyph, hsla(0.0, 0.0, 0.0, 0.08))
+        }
     } else {
-        let base_l = DARK_LIGHTS.get(idx).copied().unwrap_or(0.22);
-        let top_left = hsla(hue, sat, (base_l + 0.03).min(0.28), 1.0);
+        let sat = DARK_SATS.get(idx).copied().unwrap_or(0.06);
+        let base_l = DARK_LIGHTS.get(idx).copied().unwrap_or(0.18);
+        let top_left = hsla(hue, sat, (base_l + 0.02).min(0.22), 1.0);
         let bottom_right = hsla(hue, sat, base_l, 1.0);
-        let glyph = hsla(0.0, 0.0, 1.0, 0.20);
-        (top_left, bottom_right, glyph)
+        let glyph = hsla(0.0, 0.0, 1.0, 0.12);
+        (top_left, bottom_right, glyph, hsla(0.0, 0.0, 1.0, 0.05))
     }
 }
 

@@ -12,10 +12,30 @@ use crate::icons::{Icon, icon};
 use crate::theme::{ThemeTokens, palette_wash_top};
 use crate::views::cached_fill;
 use gpui::{
-    AnyElement, AnyView, Context, FontWeight, Rgba, Window, div, linear_color_stop,
-    linear_gradient, prelude::*, px,
+    AnyElement, AnyView, Background, Context, FontWeight, Hsla, Rgba, Window, div,
+    linear_color_stop, linear_gradient, prelude::*, px,
 };
-use timbre_client_kernel::{ThemeMode, Track};
+use timbre_client_kernel::{SmokedPalette, ThemeMode, Track};
+
+/// Full-viewport Expand Aura gradient shared across the overlay and transport
+/// bar so no horizontal seam appears above the bottom transport.
+pub(crate) fn expand_backdrop(pal: Option<SmokedPalette>) -> Background {
+    let base_end: Hsla = Rgba {
+        r: 10.0 / 255.0,
+        g: 11.0 / 255.0,
+        b: 14.0 / 255.0,
+        a: 0.30,
+    }
+    .into();
+    match pal {
+        Some(p) => linear_gradient(
+            160.0,
+            linear_color_stop(palette_wash_top(p.velvet(), false, 0.30), 0.0),
+            linear_color_stop(base_end, 1.0),
+        ),
+        None => base_end.into(),
+    }
+}
 
 impl TimbreApp {
     pub(crate) fn render_expand_overlay(
@@ -23,7 +43,7 @@ impl TimbreApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let (expand_theme, expand_pal) = self.expand_theme_and_palette(cx);
+        let (expand_theme, _) = self.expand_theme_and_palette(cx);
         let tokens = self.expand_tokens(cx);
         let vp_h = f32::from(window.viewport_size().height);
         let cover_side = (vp_h * 0.46).clamp(240.0, 520.0);
@@ -31,33 +51,13 @@ impl TimbreApp {
         let top_left = render_expand_close_btn(&tokens, cx);
         let stage = self.render_expand_stage(cover_side, expand_theme, &tokens, cx);
 
-        let mut root = div()
+        div()
             .id("expand-overlay")
             .occlude()
             .size_full()
             .flex()
-            .flex_col();
-
-        let base_end: gpui::Hsla = Rgba {
-            r: 10.0 / 255.0,
-            g: 11.0 / 255.0,
-            b: 14.0 / 255.0,
-            a: 0.38,
-        }
-        .into();
-
-        if let Some(pal) = expand_pal {
-            let glow = palette_wash_top(pal, false, 0.38);
-            root = root.bg(linear_gradient(
-                160.0,
-                linear_color_stop(glow, 0.0),
-                linear_color_stop(base_end, 1.0),
-            ));
-        } else {
-            root = root.bg(base_end);
-        }
-
-        root.child(render_frameless_topbar(Some(top_left), &tokens))
+            .flex_col()
+            .child(render_frameless_topbar(Some(top_left), &tokens))
             .child(
                 div()
                     .flex_1()

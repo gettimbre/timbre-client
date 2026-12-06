@@ -108,7 +108,6 @@ impl TimbreApp {
             .overflow_y_scroll()
             .px(px(24.0))
             .pt(px(4.0))
-            .pb(px(28.0))
             .child(
                 div()
                     .w_full()
@@ -123,7 +122,8 @@ impl TimbreApp {
                     })
                     .when(!tracks.is_empty(), |col| {
                         col.child(artist_section("Tracks", tracks_col, 8.0, tokens))
-                    }),
+                    })
+                    .child(div().h(px(24.0)).flex_shrink_0()),
             )
             .into_any_element()
     }

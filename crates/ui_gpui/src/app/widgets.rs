@@ -331,17 +331,29 @@ pub(crate) fn text_tab(
 
 /// Elevation shadow for floating popovers, dialogs, and recovery toasts.
 pub(crate) fn popover_shadow(theme: ThemeMode) -> Vec<BoxShadow> {
-    let alpha = if theme == ThemeMode::Light {
-        0.16
+    if theme == ThemeMode::Light {
+        vec![BoxShadow {
+            color: hsla(0.0, 0.0, 0.0, 0.16),
+            offset: point(px(0.0), px(12.0)),
+            blur_radius: px(32.0),
+            spread_radius: px(0.0),
+        }]
     } else {
-        0.52
-    };
-    vec![BoxShadow {
-        color: hsla(0.0, 0.0, 0.0, alpha),
-        offset: point(px(0.0), px(12.0)),
-        blur_radius: px(32.0),
-        spread_radius: px(0.0),
-    }]
+        vec![
+            BoxShadow {
+                color: hsla(0.0, 0.0, 0.0, 0.55),
+                offset: point(px(0.0), px(16.0)),
+                blur_radius: px(40.0),
+                spread_radius: px(0.0),
+            },
+            BoxShadow {
+                color: hsla(0.0, 0.0, 0.0, 0.35),
+                offset: point(px(0.0), px(2.0)),
+                blur_radius: px(6.0),
+                spread_radius: px(0.0),
+            },
+        ]
+    }
 }
 
 /// Centered empty-selection label for split-view detail panes.

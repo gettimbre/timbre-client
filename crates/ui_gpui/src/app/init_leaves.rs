@@ -19,7 +19,6 @@ pub(crate) struct LeafViews {
     pub(crate) recovery_tls_sphere: Entity<SphereView>,
     pub(crate) recovery_toast_sphere: Entity<SphereView>,
     pub(crate) recovery_banner_sphere: Entity<SphereView>,
-    pub(crate) search_bar_sphere: Entity<SphereView>,
     pub(crate) search_empty_sphere: Entity<SphereView>,
     pub(crate) drawer_lyrics: Entity<LyricsView>,
     pub(crate) expand_lyrics: Entity<LyricsView>,
@@ -86,11 +85,10 @@ pub(crate) fn create_leaf_views(
             theme,
             cx,
         ),
-        search_bar_sphere: new_sphere("search-bar-sphere", SphereMode::Exploring, 22.0, theme, cx),
         search_empty_sphere: new_sphere(
             "search-empty-sphere",
             SphereMode::Drifting,
-            44.0,
+            40.0,
             theme,
             cx,
         ),
@@ -283,11 +281,6 @@ impl TimbreApp {
             .folder_banner
             .as_ref()
             .map_or(SphereMode::Locked, |b| b.sphere_mode);
-        let search_mode = if self.state.search_query.trim().is_empty() {
-            SphereMode::Exploring
-        } else {
-            SphereMode::Searching
-        };
 
         self.ambient.update(cx, |v, cx| {
             v.set_state(ambient_theme, ambient_pal, true, cx);
@@ -299,7 +292,6 @@ impl TimbreApp {
             (&self.recovery_tls_sphere, tls_mode),
             (&self.recovery_toast_sphere, toast_mode),
             (&self.recovery_banner_sphere, banner_mode),
-            (&self.search_bar_sphere, search_mode),
             (&self.search_empty_sphere, SphereMode::Drifting),
         ] {
             entity.update(cx, |v, cx| {

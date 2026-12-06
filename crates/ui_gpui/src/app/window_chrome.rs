@@ -3,6 +3,7 @@
 //! single raised `content_surface` card composition.
 
 use crate::app::TimbreApp;
+use crate::app::expand::expand_backdrop;
 use crate::app::state::NavSection;
 use crate::app::surface::content_surface;
 use crate::icons::{Icon, icon};
@@ -114,6 +115,7 @@ impl TimbreApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let (_, expand_pal) = self.expand_theme_and_palette(cx);
         let transport_tokens = self.expand_tokens(cx);
         let overlay = self.render_expand_overlay(window, cx).into_any_element();
         let transport_bar = self
@@ -123,6 +125,7 @@ impl TimbreApp {
             .relative()
             .size_full()
             .overflow_hidden()
+            .bg(expand_backdrop(expand_pal))
             .flex()
             .flex_col()
             .child(

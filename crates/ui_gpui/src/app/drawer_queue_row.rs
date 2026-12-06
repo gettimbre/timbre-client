@@ -109,17 +109,6 @@ pub(crate) fn render_now_playing_card(
         })
         .child(cover)
         .child(queue_text_col(&row.title, &row.subtitle, true, tokens))
-        .child(
-            with_tnum(
-                div()
-                    .flex_shrink_0()
-                    .w(px(38.0))
-                    .text_right()
-                    .text_size(px(11.5))
-                    .text_color(tokens.ink_faint),
-            )
-            .child(format_duration_ms(row.dur_ms)),
-        )
         .into_any_element()
 }
 

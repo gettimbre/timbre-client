@@ -80,7 +80,6 @@ pub struct TimbreApp {
     pub(crate) recovery_tls_sphere: Entity<SphereView>,
     pub(crate) recovery_toast_sphere: Entity<SphereView>,
     pub(crate) recovery_banner_sphere: Entity<SphereView>,
-    pub(crate) search_bar_sphere: Entity<SphereView>,
     pub(crate) search_empty_sphere: Entity<SphereView>,
     pub(crate) drawer_lyrics: Entity<LyricsView>,
     pub(crate) expand_lyrics: Entity<LyricsView>,

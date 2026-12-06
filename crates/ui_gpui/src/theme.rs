@@ -52,7 +52,7 @@ pub(crate) fn palette_detail_wash_top(
     is_light: bool,
     surface_alpha: f32,
 ) -> Hsla {
-    palette_wash_impl(pal, is_light, surface_alpha, 0.45, 0.55, 0.24)
+    palette_wash_impl(pal, is_light, surface_alpha, 0.40, 0.55, 0.21)
 }
 
 /// Return visual tokens for `theme` without an active song palette.
@@ -74,7 +74,7 @@ pub fn tokens_for_with_palette(
             surface_line: hsla(0.0, 0.0, 0.0, 0.07),
             control_fill: hsla(0.0, 0.0, 0.0, 0.05),
             hover_fill: hsla(0.0, 0.0, 0.0, 0.05),
-            active_fill: hsla(0.0, 0.0, 0.0, 0.07),
+            active_fill: hsla(0.0, 0.0, 0.0, 0.06),
             pane_popover: rgba_u8(250, 251, 253, 0.98),
             scrubber_track: hsla(0.0, 0.0, 0.0, 0.12),
             ink_primary: rgba_u8(21, 23, 28, 1.0),
@@ -89,12 +89,12 @@ pub fn tokens_for_with_palette(
         }
     } else {
         ThemeTokens {
-            surface: rgba_u8(34, 38, 48, 0.36),
-            surface_line: hsla(0.0, 0.0, 1.0, 0.06),
+            surface: rgba_u8(36, 39, 47, 0.92),
+            surface_line: hsla(0.0, 0.0, 1.0, 0.07),
             control_fill: hsla(0.0, 0.0, 1.0, 0.06),
             hover_fill: hsla(0.0, 0.0, 1.0, 0.05),
-            active_fill: hsla(0.0, 0.0, 1.0, 0.09),
-            pane_popover: rgba_u8(20, 23, 30, 0.97),
+            active_fill: hsla(0.0, 0.0, 1.0, 0.07),
+            pane_popover: rgba_u8(42, 45, 54, 1.0),
             scrubber_track: hsla(0.0, 0.0, 1.0, 0.14),
             ink_primary: rgba_u8(242, 244, 248, 1.0),
             ink_secondary: rgba_u8(160, 165, 175, 1.0),
@@ -153,9 +153,10 @@ mod tests {
         assert!(light.on_accent.l > 0.99);
         assert!(pure.ink_primary.l > 0.9);
         assert!(light.ink_primary.l < 0.15);
-        assert!(pure.surface.a < 0.40);
+        assert!(pure.surface.a >= 0.90);
         assert!(light.surface.a >= 0.90);
-        assert!(pure.pane_popover.a >= 0.95);
+        assert!(pure.pane_popover.a >= 0.99);
+        assert!(pure.pane_popover.l > pure.surface.l);
         assert!(light.pane_popover.a >= 0.95);
 
         let dim = lyric_word_color(ThemeMode::Mono, 0.0, 1.0, 1.0);

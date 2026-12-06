@@ -6,14 +6,15 @@ use crate::app::search_results::collect_search_matches;
 use crate::app::state::SearchFilter;
 use crate::app::surface::card_page_header;
 use crate::app::widgets::{borderless_icon_button, secondary_button, text_tab};
-use crate::icons::Icon;
+use crate::icons::{Icon, icon};
 use crate::theme::ThemeTokens;
 use crate::views::cached_fixed;
 use gpui::{
-    AnyElement, AnyView, Context, FontWeight, MouseButton, SharedString, Window, div, prelude::*,
-    px,
+    AnyElement, AnyView, Context, FontWeight, MouseButton, SharedString, Window, div, hsla,
+    prelude::*, px,
 };
 use std::collections::BTreeSet;
+use timbre_client_kernel::ThemeMode;
 
 impl TimbreApp {
     pub(crate) fn render_search_view(
@@ -77,31 +78,31 @@ impl TimbreApp {
     ) -> AnyElement {
         let focused = self.search_input.read(cx).is_focused(window);
         let focus_handle = self.search_input.read(cx).focus_handle().clone();
+        let is_light = self.state.theme == ThemeMode::Light;
+        let fill_bg = if focused {
+            if is_light {
+                hsla(0.0, 0.0, 0.0, 0.06)
+            } else {
+                hsla(0.0, 0.0, 1.0, 0.08)
+            }
+        } else {
+            tokens.control_fill
+        };
 
         let mut box_el = div()
             .id("search-input-box")
             .w_full()
             .h(px(44.0))
             .px(px(14.0))
-            .rounded(px(8.0))
-            .bg(tokens.control_fill)
+            .rounded(px(10.0))
+            .bg(fill_bg)
             .flex()
             .items_center()
             .gap(px(12.0))
             .on_mouse_down(MouseButton::Left, move |_, window, _| {
                 focus_handle.focus(window);
             })
-            .child(
-                div()
-                    .w(px(22.0))
-                    .h(px(22.0))
-                    .flex_shrink_0()
-                    .overflow_hidden()
-                    .child(
-                        AnyView::from(self.search_bar_sphere.clone())
-                            .cached(cached_fixed(22.0, 22.0)),
-                    ),
-            )
+            .child(icon(Icon::Search, 16.0, tokens.ink_faint))
             .child(
                 div()
                     .flex_1()
@@ -131,7 +132,12 @@ impl TimbreApp {
             });
 
         if focused {
-            box_el = box_el.border_1().border_color(tokens.accent.opacity(0.55));
+            let focus_ring = if is_light {
+                hsla(0.0, 0.0, 0.0, 0.14)
+            } else {
+                hsla(0.0, 0.0, 1.0, 0.16)
+            };
+            box_el = box_el.border_1().border_color(focus_ring);
         }
 
         box_el.into_any_element()
@@ -139,34 +145,34 @@ impl TimbreApp {
 
     fn render_search_idle_card(&self, tokens: &ThemeTokens) -> AnyElement {
         div()
-            .p(px(36.0))
-            .rounded(px(12.0))
-            .bg(tokens.control_fill)
+            .w_full()
+            .pt(px(136.0))
+            .pb(px(40.0))
             .flex()
             .flex_col()
             .items_center()
             .gap(px(10.0))
             .child(
                 div()
-                    .w(px(44.0))
-                    .h(px(44.0))
+                    .w(px(40.0))
+                    .h(px(40.0))
                     .flex_shrink_0()
                     .overflow_hidden()
                     .child(
                         AnyView::from(self.search_empty_sphere.clone())
-                            .cached(cached_fixed(44.0, 44.0)),
+                            .cached(cached_fixed(40.0, 40.0)),
                     ),
             )
             .child(
                 div()
-                    .text_sm()
+                    .text_size(px(15.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(tokens.ink_primary)
                     .child("Search your library instantly"),
             )
             .child(
                 div()
-                    .text_xs()
+                    .text_size(px(13.0))
                     .text_color(tokens.ink_secondary)
                     .child("Match albums, artists, songs, or select a filter above"),
             )
@@ -221,27 +227,27 @@ impl TimbreApp {
 
     fn render_search_no_match(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
         div()
-            .p(px(32.0))
-            .rounded(px(12.0))
-            .bg(tokens.control_fill)
+            .w_full()
+            .pt(px(124.0))
+            .pb(px(40.0))
             .flex()
             .flex_col()
             .items_center()
             .gap(px(12.0))
             .child(
                 div()
-                    .w(px(44.0))
-                    .h(px(44.0))
+                    .w(px(40.0))
+                    .h(px(40.0))
                     .flex_shrink_0()
                     .overflow_hidden()
                     .child(
                         AnyView::from(self.search_empty_sphere.clone())
-                            .cached(cached_fixed(44.0, 44.0)),
+                            .cached(cached_fixed(40.0, 40.0)),
                     ),
             )
             .child(
                 div()
-                    .text_sm()
+                    .text_size(px(15.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(tokens.ink_primary)
                     .child("Nothing matched your search"),

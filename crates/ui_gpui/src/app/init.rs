@@ -87,7 +87,6 @@ impl TimbreApp {
             recovery_tls_sphere: leaves.recovery_tls_sphere,
             recovery_toast_sphere: leaves.recovery_toast_sphere,
             recovery_banner_sphere: leaves.recovery_banner_sphere,
-            search_bar_sphere: leaves.search_bar_sphere,
             search_empty_sphere: leaves.search_empty_sphere,
             drawer_lyrics: leaves.drawer_lyrics,
             expand_lyrics: leaves.expand_lyrics,

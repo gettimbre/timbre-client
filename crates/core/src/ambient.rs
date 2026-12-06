@@ -2,7 +2,7 @@
 //! smooth C2 radial falloff, sub-LSB ordered dithering, and zero per-frame
 //! allocations.
 
-use timbre_client_kernel::{Rgb, SmokedPalette, ThemeMode};
+use timbre_client_kernel::{Rgb, SmokedPalette, ThemeMode, hsl_to_rgb, rgb_to_hsl};
 
 /// Fixed horizontal resolution of the atmospheric field texture.
 pub const AMBIENT_WIDTH: usize = 160;
@@ -105,7 +105,7 @@ impl AmbientField {
         let is_light = theme == ThemeMode::Light;
         let target = match theme {
             ThemeMode::Light => SmokedPalette::MONO_LIGHT,
-            ThemeMode::Song => song_palette.unwrap_or(SmokedPalette::MONO_DARK),
+            ThemeMode::Song => song_palette.map_or(SmokedPalette::MONO_DARK, SmokedPalette::velvet),
             ThemeMode::Mono => SmokedPalette::MONO_DARK,
         };
         let target_f = palette_to_f32(target);
@@ -126,41 +126,54 @@ impl AmbientField {
         } else {
             0.0
         };
-        let blobs = build_blobs(t, self.current_stops, is_light);
-        paint_field(&mut self.pixels, &blobs, is_light, bgra, alpha);
+        let blobs = build_blobs(t, self.current_stops, theme);
+        let base_stops = resolve_base_stops(theme, self.current_stops[0]);
+        paint_field(&mut self.pixels, &blobs, base_stops, is_light, bgra, alpha);
         &self.pixels
     }
 }
 
-fn build_blobs(t: f32, stops: [[f32; 3]; 3], is_light: bool) -> [Blob; 3] {
+fn build_blobs(t: f32, stops: [[f32; 3]; 3], theme: ThemeMode) -> [Blob; 3] {
     let w = f32::from(u16::try_from(AMBIENT_WIDTH).unwrap_or(160));
     let h = f32::from(u16::try_from(AMBIENT_HEIGHT).unwrap_or(100));
+    let (a0, a1, a2) = match theme {
+        ThemeMode::Light => (0.26, 0.22, 0.18),
+        ThemeMode::Mono => (0.30, 0.26, 0.16),
+        ThemeMode::Song => (0.18, 0.20, 0.14),
+    };
     [
         Blob {
             cx: w * (0.28 + 0.14 * (t * 0.11).sin()),
             cy: h * (0.18 + 0.10 * (t * 0.09).cos()),
             inv_radius: 1.0 / (w * 0.72),
             rgb: stops[0],
-            alpha: if is_light { 0.26 } else { 0.44 },
+            alpha: a0,
         },
         Blob {
             cx: w * (0.78 + 0.12 * (t * 0.08 + 1.2).cos()),
             cy: h * (0.76 + 0.12 * (t * 0.10 + 0.6).sin()),
             inv_radius: 1.0 / (w * 0.66),
             rgb: stops[1],
-            alpha: if is_light { 0.22 } else { 0.38 },
+            alpha: a1,
         },
         Blob {
             cx: w * (0.52 + 0.15 * (t * 0.07 + 2.4).sin()),
             cy: h * (0.44 + 0.13 * (t * 0.08 + 1.8).cos()),
             inv_radius: 1.0 / (w * 0.56),
             rgb: stops[2],
-            alpha: if is_light { 0.18 } else { 0.24 },
+            alpha: a2,
         },
     ]
 }
 
-fn paint_field(pixels: &mut [u8], blobs: &[Blob; 3], is_light: bool, bgra: bool, out_alpha: u8) {
+fn paint_field(
+    pixels: &mut [u8],
+    blobs: &[Blob; 3],
+    base_stops: [[f32; 3]; 3],
+    is_light: bool,
+    bgra: bool,
+    out_alpha: u8,
+) {
     let inv_diag =
         1.0 / f32::from(u16::try_from(AMBIENT_WIDTH + AMBIENT_HEIGHT - 2).unwrap_or(258));
     for (idx, chunk) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
@@ -170,7 +183,7 @@ fn paint_field(pixels: &mut [u8], blobs: &[Blob; 3], is_light: bool, bgra: bool,
         let px_y = f32::from(u16::try_from(row).unwrap_or(0));
         let diag = ((px_x + px_y) * inv_diag).clamp(0.0, 1.0);
 
-        let mut rgb = base_gradient(diag, is_light);
+        let mut rgb = sample_base_gradient(diag, base_stops);
         for blob in blobs {
             let dx = (px_x - blob.cx) * blob.inv_radius;
             let dy = (px_y - blob.cy) * blob.inv_radius;
@@ -209,20 +222,50 @@ fn paint_field(pixels: &mut [u8], blobs: &[Blob; 3], is_light: bool, bgra: bool,
     }
 }
 
-fn base_gradient(t: f32, is_light: bool) -> [f32; 3] {
-    let (c0, c1, c2) = if is_light {
-        (
+fn resolve_base_stops(theme: ThemeMode, primary_stop: [f32; 3]) -> [[f32; 3]; 3] {
+    if theme == ThemeMode::Light {
+        return [
             [251.0, 252.0, 254.0],
             [247.0, 248.0, 251.0],
             [243.0, 245.0, 249.0],
-        )
-    } else {
-        ([12.0, 14.0, 19.0], [9.0, 11.0, 15.0], [14.0, 16.0, 22.0])
-    };
+        ];
+    }
+    let pure = [[17.0, 19.0, 24.0], [14.0, 16.0, 21.0], [19.0, 21.0, 27.0]];
+    if theme != ThemeMode::Song {
+        return pure;
+    }
+    let rgb = Rgb::new(
+        f32_to_u8(primary_stop[0]),
+        f32_to_u8(primary_stop[1]),
+        f32_to_u8(primary_stop[2]),
+    );
+    let (hue, sat, _) = rgb_to_hsl(rgb);
+    if sat < 0.08 {
+        return pure;
+    }
+    let weight = ((sat - 0.08) / 0.20).clamp(0.0, 1.0);
+    let tinted = [
+        hsl_rgb_255(hue, 0.22, 0.060),
+        hsl_rgb_255(hue, 0.22, 0.050),
+        hsl_rgb_255(hue, 0.22, 0.070),
+    ];
+    [
+        lerp_rgb(pure[0], tinted[0], weight),
+        lerp_rgb(pure[1], tinted[1], weight),
+        lerp_rgb(pure[2], tinted[2], weight),
+    ]
+}
+
+fn hsl_rgb_255(hue: f32, sat: f32, light: f32) -> [f32; 3] {
+    let (r, g, b) = hsl_to_rgb(hue, sat, light);
+    [r * 255.0, g * 255.0, b * 255.0]
+}
+
+fn sample_base_gradient(t: f32, stops: [[f32; 3]; 3]) -> [f32; 3] {
     if t <= 0.5 {
-        lerp_rgb(c0, c1, t * 2.0)
+        lerp_rgb(stops[0], stops[1], t * 2.0)
     } else {
-        lerp_rgb(c1, c2, (t - 0.5) * 2.0)
+        lerp_rgb(stops[1], stops[2], (t - 0.5) * 2.0)
     }
 }
 
@@ -330,8 +373,9 @@ mod tests {
             song_field.render_rgba(ThemeMode::Song, Some(song_pal), t, 0.05);
         }
         let stops = song_field.current_stops();
-        assert!((stops[0][0] - 112.0).abs() < 2.0);
-        assert!((stops[2][0] - 148.0).abs() < 2.0);
+        let expected = song_pal.velvet();
+        assert!((stops[0][0] - f32::from(expected.stops[0].r)).abs() < 2.0);
+        assert!((stops[2][0] - f32::from(expected.stops[2].r)).abs() < 2.0);
 
         let mut translucent = AmbientField::new();
         let bgra_dark = translucent

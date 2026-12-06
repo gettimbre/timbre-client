@@ -27,6 +27,11 @@ impl TimbreApp {
         let rg_row = self.render_replay_gain_row(&tokens, cx);
         let dev_list = self.render_output_device_list(&tokens, cx);
 
+        let border_col = if self.state.theme == ThemeMode::Light {
+            tokens.surface_line
+        } else {
+            hsla(0.0, 0.0, 1.0, 0.08)
+        };
         let card = div()
             .id("settings-popover")
             .occlude()
@@ -37,7 +42,7 @@ impl TimbreApp {
             .p(px(18.0))
             .rounded(px(12.0))
             .border_1()
-            .border_color(tokens.surface_line)
+            .border_color(border_col)
             .bg(tokens.pane_popover)
             .shadow(popover_shadow(self.state.theme))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

@@ -42,13 +42,28 @@ pub(crate) fn content_surface(
                 spread_radius: px(0.0),
             },
         ]);
+    } else {
+        card = card.shadow(vec![
+            BoxShadow {
+                color: hsla(0.0, 0.0, 0.0, 0.25),
+                offset: point(px(0.0), px(1.0)),
+                blur_radius: px(2.0),
+                spread_radius: px(0.0),
+            },
+            BoxShadow {
+                color: hsla(0.0, 0.0, 0.0, 0.30),
+                offset: point(px(0.0), px(10.0)),
+                blur_radius: px(30.0),
+                spread_radius: px(0.0),
+            },
+        ]);
     }
 
     let filled = match wash_top {
         Some(top) => card.bg(linear_gradient(
             180.0,
             linear_color_stop(top, 0.0),
-            linear_color_stop(tokens.surface, 0.55),
+            linear_color_stop(tokens.surface, 0.60),
         )),
         None => card.bg(tokens.surface),
     };

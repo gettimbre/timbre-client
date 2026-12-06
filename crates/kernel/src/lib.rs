@@ -54,4 +54,4 @@ pub use search::{SearchEntry, fold_text};
 pub use secret::{REDACTED, Secret};
 pub use sort::catalog_sort_key;
 pub use sync::SyncCursor;
-pub use visual::{Rgb, SmokedPalette, SphereMode, ThemeMode};
+pub use visual::{Rgb, SmokedPalette, SphereMode, ThemeMode, hsl_to_rgb, rgb_to_hsl, steer_hue};

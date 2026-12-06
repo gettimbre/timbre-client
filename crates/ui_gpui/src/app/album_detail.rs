@@ -50,7 +50,7 @@ impl TimbreApp {
             .child(
                 div()
                     .w_full()
-                    .max_w(px(960.0))
+                    .max_w(px(880.0))
                     .min_w(px(0.0))
                     .flex()
                     .flex_col()

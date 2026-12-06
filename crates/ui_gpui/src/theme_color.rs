@@ -2,7 +2,7 @@
 //! derivation, and gradient wash helpers for `crate::theme`.
 
 use gpui::{Hsla, Rgba, hsla};
-use timbre_client_kernel::{Rgb, SmokedPalette, ThemeMode};
+use timbre_client_kernel::{SmokedPalette, ThemeMode, hsl_to_rgb, rgb_to_hsl, steer_hue};
 
 #[derive(Clone, Copy)]
 pub(crate) struct AccentSpec {
@@ -22,59 +22,6 @@ pub(crate) fn rgba_u8(r: u8, g: u8, b: u8, a: f32) -> Hsla {
     .into()
 }
 
-fn rgb_to_hsl(rgb: Rgb) -> (f32, f32, f32) {
-    let r = f32::from(rgb.r) / 255.0;
-    let g = f32::from(rgb.g) / 255.0;
-    let b = f32::from(rgb.b) / 255.0;
-    let max = r.max(g).max(b);
-    let min = r.min(g).min(b);
-    let light = f32::midpoint(max, min);
-    let delta = max - min;
-    if delta <= 1e-6 {
-        return (0.0, 0.0, light);
-    }
-    let sat = delta / (1.0 - (2.0 * light - 1.0).abs()).max(1e-6);
-    let hue_deg = if (max - r).abs() <= 1e-6 {
-        60.0 * (((g - b) / delta).rem_euclid(6.0))
-    } else if (max - g).abs() <= 1e-6 {
-        60.0 * (((b - r) / delta) + 2.0)
-    } else {
-        60.0 * (((r - g) / delta) + 4.0)
-    };
-    (
-        (hue_deg / 360.0).rem_euclid(1.0),
-        sat.clamp(0.0, 1.0),
-        light.clamp(0.0, 1.0),
-    )
-}
-
-fn hsl_to_rgb(hue_norm: f32, sat: f32, light: f32) -> (f32, f32, f32) {
-    let hue = (hue_norm * 360.0).rem_euclid(360.0);
-    let sat_clamped = sat.clamp(0.0, 1.0);
-    let light_clamped = light.clamp(0.0, 1.0);
-    let chroma = (1.0 - (2.0 * light_clamped - 1.0).abs()) * sat_clamped;
-    let mid_component = chroma * (1.0 - ((hue / 60.0).rem_euclid(2.0) - 1.0).abs());
-    let offset = light_clamped - chroma * 0.5;
-    let (r1, g1, b1) = if hue < 60.0 {
-        (chroma, mid_component, 0.0)
-    } else if hue < 120.0 {
-        (mid_component, chroma, 0.0)
-    } else if hue < 180.0 {
-        (0.0, chroma, mid_component)
-    } else if hue < 240.0 {
-        (0.0, mid_component, chroma)
-    } else if hue < 300.0 {
-        (mid_component, 0.0, chroma)
-    } else {
-        (chroma, 0.0, mid_component)
-    };
-    (
-        (r1 + offset).clamp(0.0, 1.0),
-        (g1 + offset).clamp(0.0, 1.0),
-        (b1 + offset).clamp(0.0, 1.0),
-    )
-}
-
 fn srgb_to_linear(c: f32) -> f32 {
     if c <= 0.04045 {
         c / 12.92
@@ -90,14 +37,6 @@ fn relative_luminance_rgb(r: f32, g: f32, b: f32) -> f32 {
 fn relative_luminance_hsl(hue: f32, sat: f32, light: f32) -> f32 {
     let (r, g, b) = hsl_to_rgb(hue, sat, light);
     relative_luminance_rgb(r, g, b)
-}
-
-fn steer_hue(raw_hue: f32) -> f32 {
-    if (0.13..=0.32).contains(&raw_hue) {
-        if raw_hue < 0.21 { 0.08 } else { 0.42 }
-    } else {
-        raw_hue
-    }
 }
 
 fn pure_accent(is_light: bool) -> AccentSpec {
@@ -179,6 +118,7 @@ pub(crate) fn palette_wash_impl(
     sat_max: f32,
     dark_light: f32,
 ) -> Hsla {
+    let pal = if is_light { pal } else { pal.velvet() };
     let (h_hi, s_hi, _) = rgb_to_hsl(pal.stops[2]);
     let (h_pri, s_pri, _) = rgb_to_hsl(pal.stops[0]);
     let (raw_hue, raw_sat) = if s_hi >= 0.08 {

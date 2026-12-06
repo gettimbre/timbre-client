@@ -194,11 +194,11 @@ impl Element for AmbientGradientElement {
                 } else {
                     0.033
                 };
-                // GPUI's DX11 swapchain uses additive alpha (SrcBlendAlpha = ONE,
-                // DestBlendAlpha = ONE). Keep Dark/Aura ambient at 158 (0.62) so
-                // ambient + card stays 0.98 over Acrylic; Light rises to 240 (0.94)
-                // so the shell stays luminous #E8E9EC even over dark wallpapers.
-                let alpha = if theme == ThemeMode::Light { 240 } else { 158 };
+                // GPUI's DX11 swapchain is premultiplied with additive alpha
+                // (SrcBlendAlpha = ONE, DestBlendAlpha = ONE). Dark uses 246
+                // (0.965) and Light uses 240 (0.941) so bright windows behind
+                // the app cannot invert shell elevation or cut dark glyph halos.
+                let alpha = if theme == ThemeMode::Light { 240 } else { 246 };
                 let bgra = state.field.render_bgra_with_alpha(
                     theme,
                     song_palette,
@@ -255,7 +255,7 @@ fn overscan_bounds(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
 fn target_palette(theme: ThemeMode, song_palette: Option<SmokedPalette>) -> SmokedPalette {
     match theme {
         ThemeMode::Light => SmokedPalette::MONO_LIGHT,
-        ThemeMode::Song => song_palette.unwrap_or(SmokedPalette::MONO_DARK),
+        ThemeMode::Song => song_palette.map_or(SmokedPalette::MONO_DARK, SmokedPalette::velvet),
         ThemeMode::Mono => SmokedPalette::MONO_DARK,
     }
 }

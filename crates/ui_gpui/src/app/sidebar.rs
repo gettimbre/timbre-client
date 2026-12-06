@@ -10,9 +10,11 @@ use crate::icons::{Icon, icon};
 use crate::theme::ThemeTokens;
 use crate::views::cached_fixed;
 use gpui::{
-    AnyElement, AnyView, Context, FontWeight, SharedString, WindowControlArea, div, prelude::*, px,
+    AnyElement, AnyView, Context, FontWeight, SharedString, WindowControlArea, div, hsla,
+    prelude::*, px,
 };
 use std::sync::Arc;
+use timbre_client_kernel::ThemeMode;
 
 const SIDEBAR_NAV: [NavSection; 6] = [
     NavSection::Albums,
@@ -123,6 +125,18 @@ impl TimbreApp {
             query.to_owned()
         };
 
+        let is_light = self.state.theme == ThemeMode::Light;
+        let rest_bg = if is_light {
+            tokens.control_fill
+        } else {
+            hsla(0.0, 0.0, 0.0, 0.24)
+        };
+        let hover_bg = if is_light {
+            tokens.active_fill
+        } else {
+            hsla(0.0, 0.0, 0.0, 0.34)
+        };
+
         div()
             .px(px(14.0))
             .pb(px(12.0))
@@ -134,12 +148,8 @@ impl TimbreApp {
                     .h(px(32.0))
                     .px(px(10.0))
                     .rounded(px(8.0))
-                    .bg(if active {
-                        tokens.active_fill
-                    } else {
-                        tokens.control_fill
-                    })
-                    .hover(|s| s.bg(tokens.active_fill))
+                    .bg(if active { tokens.active_fill } else { rest_bg })
+                    .hover(move |s| s.bg(if active { tokens.active_fill } else { hover_bg }))
                     .flex()
                     .items_center()
                     .justify_between()
@@ -209,6 +219,7 @@ impl TimbreApp {
             nav_list = nav_list.child(
                 div()
                     .id(SharedString::from(format!("nav-{}", section.label())))
+                    .relative()
                     .w_full()
                     .h(px(34.0))
                     .px(px(10.0))
@@ -221,7 +232,14 @@ impl TimbreApp {
                     .font_weight(weight)
                     .text_color(fg)
                     .cursor_pointer()
-                    .hover(|s| s.bg(tokens.hover_fill).text_color(tokens.ink_primary))
+                    .hover(move |s| {
+                        s.bg(if active {
+                            tokens.active_fill
+                        } else {
+                            tokens.hover_fill
+                        })
+                        .text_color(tokens.ink_primary)
+                    })
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.state.nav = section;
                         this.state.full_page_recovery = None;
@@ -231,6 +249,18 @@ impl TimbreApp {
                         this.sync_leaf_views(cx);
                         cx.notify();
                     }))
+                    .when(active, |pill| {
+                        pill.child(
+                            div()
+                                .absolute()
+                                .left(px(4.0))
+                                .top(px(9.0))
+                                .w(px(3.0))
+                                .h(px(16.0))
+                                .rounded(px(2.0))
+                                .bg(tokens.accent),
+                        )
+                    })
                     .child(icon(section.icon(), 16.0, icon_fg))
                     .child(section.label()),
             );
