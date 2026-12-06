@@ -3,15 +3,15 @@
 
 use crate::app::TimbreApp;
 use crate::app::ellipsis::EllipsisExt;
-use crate::app::widgets::secondary_button;
+use crate::app::widgets::segment_button;
 use crate::icons::{Icon, icon};
-use crate::theme::{ThemeTokens, tokens_for};
+use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px};
 use timbre_client_kernel::{Folder, FolderEntry, FolderId, TrackId};
 
 impl TimbreApp {
     pub(crate) fn render_folders_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let tokens = tokens_for(self.state.theme);
+        let tokens = self.theme_tokens(cx);
         let roots_bar = self.render_folder_roots_bar(&tokens, cx);
         let banner = self
             .state
@@ -27,29 +27,43 @@ impl TimbreApp {
             .overflow_hidden()
             .flex()
             .flex_col()
-            .child(roots_bar)
+            .when_some(roots_bar, gpui::ParentElement::child)
             .child(body)
     }
 
-    fn render_folder_roots_bar(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
+    fn render_folder_roots_bar(
+        &self,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.state.folder_roots.is_empty() {
+            return None;
+        }
         let active_root_id = self
             .state
             .current_folder
             .as_ref()
             .map(|f| f.root_id.clone());
 
-        let mut root_pills = div().flex().items_center().gap(px(6.0));
+        let mut root_pills = div()
+            .p(px(3.0))
+            .rounded(px(9.0))
+            .border_1()
+            .border_color(tokens.line)
+            .bg(tokens.pane_card)
+            .flex()
+            .items_center()
+            .gap(px(2.0));
         for (idx, root) in self.state.folder_roots.iter().enumerate() {
             let selected = active_root_id.as_deref() == Some(root.id.as_str());
             let fid = root.folder_id.clone();
             root_pills = root_pills.child(
-                secondary_button(
+                segment_button(
                     SharedString::from(format!("fld-root-{idx}")),
                     root.name.clone(),
                     selected,
                     tokens,
                 )
-                .h(px(28.0))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.state.folder_history.clear();
                     this.action_open_folder(fid.clone(), false, cx);
@@ -57,25 +71,27 @@ impl TimbreApp {
             );
         }
 
-        div()
-            .px(px(28.0))
-            .pt(px(16.0))
-            .pb(px(12.0))
-            .border_b_1()
-            .border_color(tokens.line)
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(12.0))
-            .child(
-                div()
-                    .text_size(px(18.0))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(tokens.ink_primary)
-                    .child("Folders"),
-            )
-            .child(root_pills)
-            .into_any_element()
+        Some(
+            div()
+                .px(px(28.0))
+                .pt(px(4.0))
+                .pb(px(14.0))
+                .border_b_1()
+                .border_color(tokens.line)
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.0))
+                .child(
+                    div()
+                        .text_size(px(10.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(tokens.ink_faint)
+                        .child("LIBRARY ROOTS"),
+                )
+                .child(root_pills)
+                .into_any_element(),
+        )
     }
 
     fn render_folders_body(
@@ -139,7 +155,7 @@ fn render_folder_entries(
     tokens: &ThemeTokens,
     cx: &mut Context<TimbreApp>,
 ) -> AnyElement {
-    let mut rows = div().w_full().flex().flex_col().gap(px(2.0));
+    let mut rows = div().w_full().flex().flex_col().gap(px(3.0));
     if let Some(parent_id) = folder.parent_id.clone() {
         rows = rows.child(render_folder_up_row(parent_id, tokens, cx));
     }
@@ -172,9 +188,9 @@ fn render_folder_up_row(
     div()
         .id("fld-up")
         .w_full()
-        .h(px(38.0))
-        .px(px(10.0))
-        .rounded(px(2.0))
+        .h(px(42.0))
+        .px(px(12.0))
+        .rounded(px(8.0))
         .hover(|s| s.bg(tokens.hover_fill))
         .flex()
         .items_center()
@@ -201,9 +217,9 @@ fn render_folder_dir_row(
     div()
         .id(SharedString::from(format!("fld-dir-{idx}")))
         .w_full()
-        .h(px(38.0))
-        .px(px(10.0))
-        .rounded(px(2.0))
+        .h(px(42.0))
+        .px(px(12.0))
+        .rounded(px(8.0))
         .hover(|s| s.bg(tokens.hover_fill))
         .flex()
         .items_center()
@@ -223,6 +239,8 @@ fn render_folder_dir_row(
                 .child(icon(Icon::Folders, 15.0, tokens.ink_secondary))
                 .child(
                     div()
+                        .flex_1()
+                        .min_w(px(0.0))
                         .text_size(px(13.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(tokens.ink_primary)
@@ -243,9 +261,9 @@ fn render_folder_audio_row(
     div()
         .id(SharedString::from(format!("fld-aud-{idx}")))
         .w_full()
-        .h(px(38.0))
-        .px(px(10.0))
-        .rounded(px(2.0))
+        .h(px(42.0))
+        .px(px(12.0))
+        .rounded(px(8.0))
         .hover(|s| s.bg(tokens.hover_fill))
         .flex()
         .items_center()
@@ -265,6 +283,8 @@ fn render_folder_audio_row(
                 .child(icon(Icon::Tracks, 14.0, tokens.ink_faint))
                 .child(
                     div()
+                        .flex_1()
+                        .min_w(px(0.0))
                         .text_size(px(13.0))
                         .text_color(tokens.ink_secondary)
                         .child_ellipsis(name.to_owned()),

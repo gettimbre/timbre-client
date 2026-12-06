@@ -1,12 +1,12 @@
-//! Dedicated instant local Search view (`Ctrl+K`, `max-w: 1060px`) powered by
-//! `core::SearchIndex` with embedded `search_sphere` input and filter chips.
+//! Dedicated instant local Search view (`Ctrl+K`, `max-w: 1080px`) powered by
+//! `core::SearchIndex` with embedded `search_sphere` input and frosted filter chips.
 
 use crate::app::TimbreApp;
 use crate::app::search_results::collect_search_matches;
 use crate::app::state::SearchFilter;
 use crate::app::widgets::{borderless_icon_button, secondary_button};
 use crate::icons::Icon;
-use crate::theme::{ThemeTokens, tokens_for};
+use crate::theme::ThemeTokens;
 use crate::views::cached_fixed;
 use gpui::{
     AnyElement, AnyView, Context, FontWeight, MouseButton, SharedString, Window, div, prelude::*,
@@ -20,7 +20,7 @@ impl TimbreApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let tokens = tokens_for(self.state.theme);
+        let tokens = self.theme_tokens(cx);
         let query = self.state.search_query.clone();
         let trimmed = query.trim();
         let has_filter = self.state.search_filter != SearchFilter::All;
@@ -40,11 +40,12 @@ impl TimbreApp {
             .min_w(px(0.0))
             .overflow_y_scroll()
             .px(px(28.0))
-            .py(px(24.0))
+            .pt(px(6.0))
+            .pb(px(28.0))
             .child(
                 div()
                     .w_full()
-                    .max_w(px(1060.0))
+                    .max_w(px(1080.0))
                     .min_w(px(0.0))
                     .flex()
                     .flex_col()
@@ -69,8 +70,8 @@ impl TimbreApp {
             .id("search-input-box")
             .w_full()
             .h(px(48.0))
-            .px(px(15.0))
-            .rounded(px(8.0))
+            .px(px(16.0))
+            .rounded(px(10.0))
             .border_1()
             .border_color(if focused {
                 tokens.accent
@@ -128,7 +129,7 @@ impl TimbreApp {
     fn render_search_idle_card(&self, tokens: &ThemeTokens) -> AnyElement {
         div()
             .p(px(36.0))
-            .rounded(px(8.0))
+            .rounded(px(12.0))
             .border_1()
             .border_color(tokens.line)
             .bg(tokens.pane_card)
@@ -193,42 +194,47 @@ impl TimbreApp {
             .gap(px(6.0));
         for (idx, (label, target)) in filters.into_iter().enumerate() {
             let active = self.state.search_filter == target;
-            row = row.child(
+            row = row.child(if active {
                 div()
                     .id(SharedString::from(format!("srch-pill-{idx}")))
-                    .h(px(28.0))
-                    .px(px(12.0))
-                    .rounded(px(6.0))
-                    .border_1()
-                    .border_color(if active { tokens.accent } else { tokens.line })
-                    .bg(if active {
-                        tokens.accent
-                    } else {
-                        tokens.pane_sidebar
-                    })
-                    .hover(|s| {
-                        if active {
-                            s.opacity(0.92)
-                        } else {
-                            s.border_color(tokens.line_hi)
-                        }
-                    })
+                    .h(px(30.0))
+                    .px(px(14.0))
+                    .rounded(px(9.0))
+                    .bg(tokens.cta_background())
+                    .hover(|s| s.opacity(0.92))
                     .flex()
                     .items_center()
                     .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(if active {
-                        tokens.on_accent
-                    } else {
-                        tokens.ink_secondary
-                    })
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(tokens.on_accent)
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.state.search_filter = target.clone();
                         cx.notify();
                     }))
-                    .child(label),
-            );
+                    .child(label)
+            } else {
+                div()
+                    .id(SharedString::from(format!("srch-pill-{idx}")))
+                    .h(px(30.0))
+                    .px(px(14.0))
+                    .rounded(px(9.0))
+                    .border_1()
+                    .border_color(tokens.line)
+                    .bg(tokens.pane_card)
+                    .hover(|s| s.bg(tokens.hover_fill).border_color(tokens.line_hi))
+                    .flex()
+                    .items_center()
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(tokens.ink_secondary)
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.state.search_filter = target.clone();
+                        cx.notify();
+                    }))
+                    .child(label)
+            });
         }
         row.into_any_element()
     }
@@ -236,7 +242,7 @@ impl TimbreApp {
     fn render_search_no_match(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
         div()
             .p(px(32.0))
-            .rounded(px(8.0))
+            .rounded(px(12.0))
             .border_1()
             .border_color(tokens.line)
             .bg(tokens.pane_card)
@@ -351,8 +357,8 @@ impl TimbreApp {
 
 fn section_kicker(label: &'static str, tokens: &ThemeTokens) -> gpui::Div {
     div()
-        .text_size(px(11.0))
+        .text_size(px(10.5))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(tokens.ink_secondary)
+        .text_color(tokens.ink_faint)
         .child(label)
 }

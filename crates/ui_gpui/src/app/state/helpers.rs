@@ -59,6 +59,32 @@ pub enum AlbumLayoutMode {
     Grid,
 }
 
+/// Filter applied to the Lumina Stage Albums gallery.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum AlbumFilter {
+    /// Show every mirrored album.
+    #[default]
+    All,
+    /// Show albums with fetched cover artwork.
+    Artwork,
+    /// Show coverless albums rendered with satin sleeves.
+    Coverless,
+}
+
+impl AlbumFilter {
+    /// All filter pills in display order.
+    pub const ALL: [Self; 3] = [Self::All, Self::Artwork, Self::Coverless];
+
+    /// Short display label.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Artwork => "Artwork",
+            Self::Coverless => "Coverless",
+        }
+    }
+}
+
 /// Search scope or genre filter pill selection.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum SearchFilter {

@@ -124,7 +124,6 @@ impl TimbreApp {
             self.state.elapsed_secs = resume_ms / 1_000;
             self.sync_clock_labels(self.state.elapsed_secs, dur_ms, cx);
             self.scrubber.update(cx, |_, cx| cx.notify());
-            self.expand_scrubber.update(cx, |_, cx| cx.notify());
             self.sync_leaf_views(cx);
         }
     }

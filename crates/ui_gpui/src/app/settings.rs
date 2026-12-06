@@ -1,18 +1,17 @@
 //! Elevated opaque Audio Output & Loudness popover with click-outside
-//! dismissal and explicit empty-hardware reporting.
+//! dismissal, bounded scrollable device list, and explicit empty-hardware reporting.
 
 use crate::app::TimbreApp;
-use crate::app::widgets::{
-    borderless_icon_button, popover_shadow, secondary_button, secondary_icon_button,
-};
-use crate::icons::Icon;
-use crate::theme::{ThemeTokens, tokens_for};
+use crate::app::ellipsis::EllipsisExt;
+use crate::app::widgets::{borderless_icon_button, popover_shadow, secondary_button};
+use crate::icons::{Icon, icon};
+use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, FontWeight, MouseButton, SharedString, div, prelude::*, px};
 use timbre_client_kernel::ReplayGainMode;
 
 impl TimbreApp {
     pub(crate) fn render_settings_popover(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let tokens = tokens_for(self.state.theme);
+        let tokens = self.theme_tokens(cx);
         let rg_row = self.render_replay_gain_row(&tokens, cx);
         let dev_list = self.render_output_device_list(&tokens, cx);
 
@@ -20,11 +19,11 @@ impl TimbreApp {
             .id("settings-popover")
             .occlude()
             .absolute()
-            .bottom(px(84.0))
+            .bottom(px(82.0))
             .left(px(16.0))
-            .w(px(348.0))
-            .p(px(16.0))
-            .rounded(px(4.0))
+            .w(px(356.0))
+            .p(px(18.0))
+            .rounded(px(12.0))
             .border_1()
             .border_color(tokens.line_hi)
             .bg(tokens.pane_popover)
@@ -105,7 +104,7 @@ impl TimbreApp {
                     tokens,
                 )
                 .flex_1()
-                .h(px(28.0))
+                .h(px(30.0))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.action_set_replay_gain(mode, cx);
                 })),
@@ -124,7 +123,7 @@ impl TimbreApp {
                 .w_full()
                 .px(px(12.0))
                 .py(px(10.0))
-                .rounded(px(4.0))
+                .rounded(px(9.0))
                 .border_1()
                 .border_color(tokens.line)
                 .bg(tokens.pane_card)
@@ -135,17 +134,25 @@ impl TimbreApp {
         }
 
         let selected_dev = self.state.selected_output_device_id.clone();
-        let mut dev_list = div().flex().flex_col().gap(px(4.0)).child(
-            device_row_button(
-                "set-dev-default",
-                "OS Default Output",
-                selected_dev.is_none(),
-                tokens,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.action_switch_output_device(None, cx);
-            })),
-        );
+        let mut dev_list = div()
+            .id("set-dev-scroll")
+            .w_full()
+            .max_h(px(220.0))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(
+                device_row_button(
+                    "set-dev-default",
+                    "OS Default Output",
+                    selected_dev.is_none(),
+                    tokens,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.action_switch_output_device(None, cx);
+                })),
+            );
 
         for (idx, dev) in self.state.output_devices.iter().enumerate() {
             let is_sel = selected_dev.as_deref() == Some(dev.id.as_str());
@@ -169,9 +176,9 @@ impl TimbreApp {
 
 fn section_label(title: &'static str, tokens: &ThemeTokens) -> gpui::Div {
     div()
-        .text_size(px(11.0))
+        .text_size(px(10.5))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(tokens.ink_secondary)
+        .text_color(tokens.ink_faint)
         .child(title)
 }
 
@@ -181,15 +188,47 @@ fn device_row_button(
     selected: bool,
     tokens: &ThemeTokens,
 ) -> gpui::Stateful<gpui::Div> {
-    if selected {
-        secondary_icon_button(id, Icon::Check, label, true, tokens)
-            .w_full()
-            .h(px(30.0))
-            .justify_start()
+    let fg = if selected {
+        tokens.ink_primary
     } else {
-        secondary_button(id, label, false, tokens)
-            .w_full()
-            .h(px(30.0))
-            .justify_start()
-    }
+        tokens.ink_secondary
+    };
+    let leading = div()
+        .w(px(14.0))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(selected, |slot| {
+            slot.child(icon(Icon::Check, 13.0, tokens.accent))
+        });
+
+    div()
+        .id(id.into())
+        .w_full()
+        .h(px(32.0))
+        .px(px(10.0))
+        .rounded(px(9.0))
+        .overflow_hidden()
+        .border_1()
+        .border_color(if selected {
+            tokens.line_hi
+        } else {
+            tokens.line
+        })
+        .bg(if selected {
+            tokens.active_fill
+        } else {
+            tokens.pane_card
+        })
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(fg)
+        .cursor_pointer()
+        .hover(|s| s.bg(tokens.hover_fill).text_color(tokens.ink_primary))
+        .child(leading)
+        .child(div().flex_1().min_w(px(0.0)).child_ellipsis(label.into()))
 }

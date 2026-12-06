@@ -1,13 +1,14 @@
-//! Virtualized Artists list paired with transparent Artist Detail (albums + tracks).
+//! Virtualized Artists rail paired with transparent Artist Detail
+//! (albums + tracks) following the Lumina Stage glass palette.
 
 use crate::app::TimbreApp;
 use crate::app::album_tracks::render_secondary_track_row;
 use crate::app::cover_art::render_cover_box;
 use crate::app::ellipsis::EllipsisExt;
 use crate::app::state::{NavSection, format_album_runtime, format_track_count};
-use crate::app::widgets::{active_row_tick, empty_stage, primary_icon_button};
+use crate::app::widgets::{empty_stage, primary_icon_button};
 use crate::icons::Icon;
-use crate::theme::{ThemeTokens, tokens_for};
+use crate::theme::ThemeTokens;
 use gpui::{
     AnyElement, Context, FontWeight, SharedString, WeakEntity, div, prelude::*, px, uniform_list,
 };
@@ -15,7 +16,7 @@ use timbre_client_kernel::{Album, Artist, ArtistDetail, ArtistId, Track};
 
 impl TimbreApp {
     pub(crate) fn render_artists_view(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let tokens = tokens_for(self.state.theme);
+        let tokens = self.theme_tokens(cx);
         let left_list = self.render_artists_list(&tokens, cx);
         let detail_stage = match self.state.selected_artist.clone() {
             Some((detail, tracks)) => self.render_artist_detail(&detail, &tracks, &tokens, cx),
@@ -40,63 +41,74 @@ impl TimbreApp {
         let view = cx.entity().downgrade();
 
         div()
-            .w(px(300.0))
-            .flex_shrink_0()
             .h_full()
-            .border_r_1()
-            .border_color(tokens.line)
-            .bg(tokens.pane_subtle)
-            .flex()
-            .flex_col()
-            .overflow_hidden()
+            .py(px(8.0))
+            .pl(px(18.0))
+            .flex_shrink_0()
             .child(
                 div()
-                    .px(px(16.0))
-                    .pt(px(16.0))
-                    .pb(px(10.0))
+                    .w(px(274.0))
+                    .h_full()
+                    .rounded(px(12.0))
+                    .border_1()
+                    .border_color(tokens.line)
+                    .bg(tokens.pane_subtle)
                     .flex()
-                    .items_baseline()
-                    .justify_between()
+                    .flex_col()
+                    .overflow_hidden()
                     .child(
                         div()
-                            .text_size(px(18.0))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(tokens.ink_primary)
-                            .child("Artists"),
+                            .px(px(16.0))
+                            .pt(px(12.0))
+                            .pb(px(8.0))
+                            .flex()
+                            .items_baseline()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(tokens.ink_faint)
+                                    .child("ALL ARTISTS"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(tokens.ink_faint)
+                                    .child(format!("{total}")),
+                            ),
                     )
                     .child(
                         div()
-                            .text_xs()
-                            .text_color(tokens.ink_faint)
-                            .child(format!("{total}")),
-                    ),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .w_full()
-                    .px(px(8.0))
-                    .pb(px(8.0))
-                    .overflow_hidden()
-                    .child(
-                        uniform_list("artists-uniform-list", total, move |range, _window, _cx| {
-                            range
-                                .filter_map(|idx| {
-                                    artists.get(idx).map(|artist| {
-                                        render_artist_row(
-                                            idx,
-                                            artist,
-                                            selected_id.as_ref(),
-                                            &tok,
-                                            &view,
-                                        )
-                                    })
-                                })
-                                .collect()
-                        })
-                        .size_full()
-                        .track_scroll(scroll),
+                            .flex_1()
+                            .min_h(px(0.0))
+                            .w_full()
+                            .px(px(8.0))
+                            .pb(px(8.0))
+                            .overflow_hidden()
+                            .child(
+                                uniform_list(
+                                    "artists-uniform-list",
+                                    total,
+                                    move |range, _window, _cx| {
+                                        range
+                                            .filter_map(|idx| {
+                                                artists.get(idx).map(|artist| {
+                                                    render_artist_row(
+                                                        idx,
+                                                        artist,
+                                                        selected_id.as_ref(),
+                                                        &tok,
+                                                        &view,
+                                                    )
+                                                })
+                                            })
+                                            .collect()
+                                    },
+                                )
+                                .size_full()
+                                .track_scroll(scroll),
+                            ),
                     ),
             )
             .into_any_element()
@@ -120,11 +132,11 @@ impl TimbreApp {
             .h_full()
             .overflow_y_scroll()
             .px(px(28.0))
-            .py(px(24.0))
+            .py(px(16.0))
             .child(
                 div()
                     .w_full()
-                    .max_w(px(1160.0))
+                    .max_w(px(1080.0))
                     .min_w(px(0.0))
                     .flex()
                     .flex_col()
@@ -155,16 +167,17 @@ impl TimbreApp {
             albums_row = albums_row.child(
                 div()
                     .id(SharedString::from(format!("ar-al-{idx}")))
-                    .w(px(152.0))
-                    .p(px(6.0))
-                    .rounded(px(4.0))
+                    .w(px(164.0))
+                    .p(px(8.0))
+                    .rounded(px(10.0))
                     .hover(|s| s.bg(tokens.hover_fill))
                     .flex()
                     .flex_col()
-                    .gap(px(6.0))
+                    .gap(px(7.0))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.state.nav = NavSection::Albums;
+                        this.state.album_detail_open = true;
                         this.state.grid_showing_detail = true;
                         this.action_select_album(aid.clone(), cx);
                         cx.notify();
@@ -173,8 +186,8 @@ impl TimbreApp {
                         art,
                         al.id.as_str(),
                         &al.name,
-                        140.0,
-                        3.0,
+                        148.0,
+                        10.0,
                         false,
                         theme,
                         tokens,
@@ -231,7 +244,7 @@ fn render_artist_row(
     let ar_id = artist.id.clone();
     let v_click = view.clone();
     let bg = if active {
-        tokens.active_fill
+        tokens.accent_soft_fill
     } else {
         gpui::transparent_black()
     };
@@ -239,13 +252,18 @@ fn render_artist_row(
 
     div()
         .id(SharedString::from(format!("ar-row-{idx}")))
-        .relative()
         .w_full()
-        .h(px(42.0))
-        .px(px(10.0))
-        .rounded(px(2.0))
+        .h(px(40.0))
+        .px(px(12.0))
+        .rounded(px(8.0))
         .bg(bg)
-        .hover(|s| s.bg(tokens.hover_fill))
+        .hover(|s| {
+            s.bg(if active {
+                tokens.accent_soft_fill
+            } else {
+                tokens.hover_fill
+            })
+        })
         .flex()
         .items_center()
         .justify_between()
@@ -256,7 +274,6 @@ fn render_artist_row(
                 app.action_select_artist(ar_id.clone(), cx);
             });
         })
-        .child(active_row_tick(42.0, active, tokens))
         .child(
             div()
                 .flex_1()

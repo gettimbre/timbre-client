@@ -89,7 +89,7 @@ impl Default for ClientPrefsRecord {
             output_device_id: None,
             replay_gain_mode: ReplayGainMode::Track.as_str().to_owned(),
             sidebar_open: true,
-            right_drawer_open: true,
+            right_drawer_open: false,
             right_tab: "queue".to_owned(),
             queue: Vec::new(),
             current_index: None,

@@ -151,17 +151,23 @@ pub fn extract_smoked_palette(image_bytes: &[u8]) -> Option<SmokedPalette> {
 
 /// Deterministic dark-smoked fallback palette keyed uniquely to `album_id`.
 pub fn fallback_palette_for_album(album_id: &str) -> SmokedPalette {
+    const HUE_ANCHORS: [f32; 6] = [14.0, 168.0, 198.0, 222.0, 266.0, 336.0];
     let hash = fnv1a_64(album_id.as_bytes());
-    let hue = f32::from(u16::try_from(hash % 360).unwrap_or(0));
+    let anchor = HUE_ANCHORS
+        .get(usize::try_from(hash % 6).unwrap_or(0))
+        .copied()
+        .unwrap_or(222.0);
+    let jitter = i16::try_from((hash >> 8) % 17).unwrap_or(8) - 8;
+    let hue = (anchor + f32::from(jitter)).rem_euclid(360.0);
     let sat_step = f32::from(u8::try_from((hash >> 16) % 100).unwrap_or(40)) / 100.0;
-    let base_sat = 0.14 + sat_step * 0.16;
+    let base_sat = 0.16 + sat_step * 0.14;
     let base = clamp_max_luminance(smoke_stop(hue, base_sat, 0.23, 0.32), MAX_BASE_LUMINANCE);
     let mid = clamp_max_luminance(
-        smoke_stop((hue + 34.0).rem_euclid(360.0), base_sat * 0.85, 0.16, 0.28),
+        smoke_stop((hue + 10.0).rem_euclid(360.0), base_sat * 0.85, 0.16, 0.28),
         0.09,
     );
     let highlight = clamp_max_luminance(
-        smoke_stop((hue - 22.0).rem_euclid(360.0), base_sat * 1.1, 0.33, 0.36),
+        smoke_stop((hue - 10.0).rem_euclid(360.0), base_sat * 1.1, 0.33, 0.36),
         0.19,
     );
     SmokedPalette::new(base, mid, highlight)

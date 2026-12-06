@@ -1,16 +1,16 @@
 //! Zero-rebuild interactive click-and-drag timeline scrubber reading
 //! `Arc<PlaybackClock>`.
 
-use crate::theme::tokens_for;
+use crate::theme::tokens_for_with_palette;
 use gpui::{
-    App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior,
-    InspectorElementId, IntoElement, LayoutId, Length, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Style, Window, fill, point, px, size,
+    App, Bounds, Corners, DispatchPhase, Element, ElementId, GlobalElementId, Hitbox,
+    HitboxBehavior, InspectorElementId, IntoElement, LayoutId, Length, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Style, Window, fill, point, px, size,
 };
 use std::panic::Location;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use timbre_client_kernel::{PlaybackClock, PlaybackState, ThemeMode};
+use timbre_client_kernel::{PlaybackClock, PlaybackState, SmokedPalette, ThemeMode};
 
 const NO_PREVIEW_MS: u64 = u64::MAX;
 
@@ -37,6 +37,7 @@ pub struct ScrubberElement {
     id: ElementId,
     clock: Arc<PlaybackClock>,
     theme: ThemeMode,
+    song_palette: Option<SmokedPalette>,
     on_seek: Option<SeekCallback>,
 }
 
@@ -47,8 +48,16 @@ impl ScrubberElement {
             id: id.into(),
             clock,
             theme,
+            song_palette: None,
             on_seek: None,
         }
+    }
+
+    /// Tint progress fill from the active album palette.
+    #[must_use]
+    pub fn palette(mut self, song_palette: Option<SmokedPalette>) -> Self {
+        self.song_palette = song_palette;
+        self
     }
 
     /// Attach a host seek callback triggered when the user clicks or scrubs.
@@ -148,7 +157,7 @@ impl Element for ScrubberElement {
                 0.0
             }
         };
-        let tokens = tokens_for(self.theme);
+        let tokens = tokens_for_with_palette(self.theme, self.song_palette);
 
         let origin_x = f32::from(bounds.origin.x);
         let origin_y = f32::from(bounds.origin.y);
@@ -160,13 +169,15 @@ impl Element for ScrubberElement {
             0.0
         };
 
-        let track_h = 3.0_f32;
+        let track_h = 4.0_f32;
         let track_y = origin_y + (height_px - track_h) * 0.5;
         let track_bounds = Bounds {
             origin: point(bounds.origin.x, px(track_y)),
             size: size(bounds.size.width, px(track_h)),
         };
-        window.paint_quad(fill(track_bounds, tokens.line_hi));
+        window.paint_quad(
+            fill(track_bounds, tokens.scrubber_track).corner_radii(Corners::all(px(2.0))),
+        );
 
         let fill_w = (safe_w * progress).clamp(0.0, safe_w);
         if fill_w > 0.5 {
@@ -174,17 +185,21 @@ impl Element for ScrubberElement {
                 origin: point(bounds.origin.x, px(track_y)),
                 size: size(px(fill_w), px(track_h)),
             };
-            window.paint_quad(fill(fill_bounds, tokens.accent));
+            window.paint_quad(fill(fill_bounds, tokens.accent).corner_radii(Corners::all(px(2.0))));
         }
 
         if snap.duration_ms > 0 && safe_w > 0.5 {
-            let max_thumb_x = (origin_x + safe_w - 4.0).max(origin_x);
-            let thumb_x = (origin_x + fill_w - 2.0).clamp(origin_x, max_thumb_x);
+            let thumb_d = 10.0_f32;
+            let max_thumb_x = (origin_x + safe_w - thumb_d).max(origin_x);
+            let thumb_x = (origin_x + fill_w - thumb_d * 0.5).clamp(origin_x, max_thumb_x);
             let thumb_bounds = Bounds {
-                origin: point(px(thumb_x), px(track_y - 3.5)),
-                size: size(px(4.0), px(10.0)),
+                origin: point(px(thumb_x), px(track_y - (thumb_d - track_h) * 0.5)),
+                size: size(px(thumb_d), px(thumb_d)),
             };
-            window.paint_quad(fill(thumb_bounds, tokens.accent));
+            window.paint_quad(
+                fill(thumb_bounds, tokens.ink_primary)
+                    .corner_radii(Corners::all(px(thumb_d * 0.5))),
+            );
         }
 
         if snap.state == PlaybackState::Playing || is_dragging {

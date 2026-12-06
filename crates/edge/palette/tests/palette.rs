@@ -114,3 +114,37 @@ fn rejects_oversized_png_decompression_bomb_headers_without_allocating() {
     let bomb_strip = png_with_ihdr_dimensions(16_777_216, 1);
     assert!(extract_smoked_palette(&bomb_strip).is_none());
 }
+
+fn hue_degrees(rgb: timbre_client_kernel::Rgb) -> f32 {
+    let r = f32::from(rgb.r) / 255.0;
+    let g = f32::from(rgb.g) / 255.0;
+    let b = f32::from(rgb.b) / 255.0;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let delta = max - min;
+    if delta <= 1e-6 {
+        return 220.0;
+    }
+    let hue = if (max - r).abs() <= 1e-6 {
+        60.0 * (((g - b) / delta).rem_euclid(6.0))
+    } else if (max - g).abs() <= 1e-6 {
+        60.0 * (((b - r) / delta) + 2.0)
+    } else {
+        60.0 * (((r - g) / delta) + 4.0)
+    };
+    hue.rem_euclid(360.0)
+}
+
+#[test]
+fn fallback_palettes_avoid_muddy_olive_band() {
+    for idx in 0..120_u32 {
+        let pal = fallback_palette_for_album(&format!("album-{idx}"));
+        for stop in pal.stops {
+            let h = hue_degrees(stop);
+            assert!(
+                !(45.0..=135.0).contains(&h),
+                "album-{idx} produced muddy hue {h:.1} deg in {stop:?}"
+            );
+        }
+    }
+}

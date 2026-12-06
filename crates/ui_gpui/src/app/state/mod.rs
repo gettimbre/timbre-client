@@ -3,7 +3,7 @@
 mod helpers;
 
 pub use helpers::{
-    ALBUM_GRID_CARD_MIN_W, AlbumLayoutMode, NavSection, SearchFilter, ShortcutAction,
+    ALBUM_GRID_CARD_MIN_W, AlbumFilter, AlbumLayoutMode, NavSection, SearchFilter, ShortcutAction,
     album_sort_short_label, format_album_runtime, format_audio_tag, format_duration_ms,
     format_fingerprint_hex, format_track_count, grid_column_count, grid_row_count, grid_row_slice,
     join_meta_parts, next_album_sort, resolve_shortcut,
@@ -94,6 +94,10 @@ pub struct AppViewState {
     pub albums: Vec<Album>,
     /// Currently selected album detail.
     pub selected_album: Option<AlbumDetail>,
+    /// Whether the single-stage Albums workspace is drilled into Album Detail.
+    pub album_detail_open: bool,
+    /// Active filter pill in the Albums gallery (`All`, `Artwork`, `Coverless`).
+    pub album_filter: AlbumFilter,
     /// Whether Grid view is currently drilled into an album detail.
     pub grid_showing_detail: bool,
     /// Loaded artists.
@@ -186,7 +190,7 @@ impl Default for AppViewState {
             album_layout: AlbumLayoutMode::Split,
             album_sort: AlbumSort::Name,
             sidebar_open: true,
-            right_drawer_open: true,
+            right_drawer_open: false,
             right_tab: RightTab::Queue,
             expand_open: false,
             settings_open: false,
@@ -204,6 +208,8 @@ impl Default for AppViewState {
             scan_status: None,
             albums: Vec::new(),
             selected_album: None,
+            album_detail_open: false,
+            album_filter: AlbumFilter::All,
             grid_showing_detail: false,
             artists: Vec::new(),
             selected_artist: None,

@@ -113,7 +113,7 @@ impl Default for SessionState {
             volume: 0.85,
             theme: ThemeMode::Mono,
             sidebar_open: true,
-            right_drawer_open: true,
+            right_drawer_open: false,
             right_tab: RightTab::Queue,
             output_device_id: None,
             replay_gain_mode: ReplayGainMode::Track,

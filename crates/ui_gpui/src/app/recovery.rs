@@ -1,4 +1,4 @@
-//! Crafted Round 5 custom recovery surfaces:
+//! Crafted Lumina Stage recovery surfaces:
 //! full-page (`ServerUnreachable`, `AuthRevoked`, `NothingHere`),
 //! focused TLS TOFU trust dialog, non-blocking `StreamFallbackToast`, and inline
 //! `LibraryPermissionBanner`.
@@ -10,7 +10,7 @@ use crate::app::widgets::{
     secondary_icon_button,
 };
 use crate::icons::Icon;
-use crate::theme::{ThemeTokens, tokens_for};
+use crate::theme::ThemeTokens;
 use crate::views::cached_fixed;
 use gpui::{AnyView, Context, FontWeight, SharedString, div, prelude::*, px};
 use timbre_client_core::{BannerRecovery, FullPageRecovery, RecoveryAction, ToastRecovery};
@@ -75,7 +75,7 @@ impl TimbreApp {
         full: &FullPageRecovery,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let tokens = tokens_for(self.state.theme);
+        let tokens = self.theme_tokens(cx);
         let mut actions = div()
             .flex()
             .flex_wrap()
@@ -101,7 +101,7 @@ impl TimbreApp {
                 div()
                     .w(px(440.0))
                     .p(px(28.0))
-                    .rounded(px(4.0))
+                    .rounded(px(12.0))
                     .border_1()
                     .border_color(tokens.line)
                     .bg(tokens.pane_card)
@@ -136,7 +136,7 @@ impl TimbreApp {
         toast: &ToastRecovery,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let tokens = tokens_for(self.state.theme);
+        let tokens = self.theme_tokens(cx);
         let mut actions = div().flex().items_center().gap(px(6.0));
         for (idx, action) in toast.actions.iter().enumerate() {
             let act = action.clone();
@@ -150,7 +150,7 @@ impl TimbreApp {
                     ),
                 );
             } else {
-                let btn = recovery_action_button(id, action, idx == 0, &tokens).h(px(28.0));
+                let btn = recovery_action_button(id, action, idx == 0, &tokens).h(px(30.0));
                 actions = actions.child(btn.on_click(cx.listener(move |this, _, window, cx| {
                     this.action_handle_recovery(&act, window, cx);
                 })));
@@ -161,12 +161,12 @@ impl TimbreApp {
             .id("recovery-toast")
             .occlude()
             .absolute()
-            .bottom(px(86.0))
+            .bottom(px(84.0))
             .right(px(20.0))
             .max_w(px(520.0))
             .px(px(14.0))
             .py(px(10.0))
-            .rounded(px(4.0))
+            .rounded(px(10.0))
             .border_1()
             .border_color(tokens.line_hi)
             .bg(tokens.pane_popover)
@@ -205,7 +205,7 @@ impl TimbreApp {
         banner: &BannerRecovery,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let tokens = tokens_for(self.state.theme);
+        let tokens = self.theme_tokens(cx);
         let mut actions = div().flex().items_center().gap(px(6.0));
         for (idx, action) in banner.actions.iter().enumerate() {
             let act = action.clone();
@@ -213,7 +213,7 @@ impl TimbreApp {
             let id = SharedString::from(format!("rec-banner-{idx}"));
             actions = actions.child(
                 secondary_button(id, label, false, &tokens)
-                    .h(px(28.0))
+                    .h(px(30.0))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.action_handle_recovery(&act, window, cx);
                     })),
@@ -224,7 +224,7 @@ impl TimbreApp {
             .w_full()
             .px(px(14.0))
             .py(px(10.0))
-            .rounded(px(4.0))
+            .rounded(px(10.0))
             .border_1()
             .border_color(tokens.line_hi)
             .bg(tokens.pane_card)
@@ -249,7 +249,7 @@ impl TimbreApp {
         prompt: &PendingTlsPrompt,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let tokens = tokens_for(self.state.theme);
+        let tokens = self.theme_tokens(cx);
         let fp = format_fingerprint_hex(&prompt.mismatch.observed_sha256);
         let prev_fp = prompt
             .mismatch
@@ -271,7 +271,7 @@ impl TimbreApp {
                 div()
                     .w(px(500.0))
                     .p(px(24.0))
-                    .rounded(px(4.0))
+                    .rounded(px(12.0))
                     .border_1()
                     .border_color(tokens.line_hi)
                     .bg(tokens.pane_popover)
@@ -359,8 +359,8 @@ fn fingerprint_box(
     tokens: &ThemeTokens,
 ) -> impl IntoElement {
     div()
-        .p(px(10.0))
-        .rounded(px(4.0))
+        .p(px(12.0))
+        .rounded(px(9.0))
         .border_1()
         .border_color(tokens.line)
         .bg(tokens.pane_card)

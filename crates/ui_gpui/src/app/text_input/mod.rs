@@ -4,13 +4,13 @@ mod buffer;
 
 pub use buffer::{TextInputAction, TextInputState};
 
-use crate::theme::tokens_for;
+use crate::theme::tokens_for_with_palette;
 use gpui::{
     Context, FocusHandle, KeyDownEvent, MouseDownEvent, Render, SharedString, Subscription, Window,
     div, prelude::*, px,
 };
 use std::sync::Arc;
-use timbre_client_kernel::ThemeMode;
+use timbre_client_kernel::{SmokedPalette, ThemeMode};
 
 /// Callback invoked whenever the input value changes or is submitted.
 pub type TextCallback = Arc<dyn Fn(&str, &mut Window, &mut gpui::App) + Send + Sync>;
@@ -23,6 +23,7 @@ pub struct TextInput {
     focus: FocusHandle,
     state: TextInputState,
     theme: ThemeMode,
+    song_palette: Option<SmokedPalette>,
     radius_px: f32,
     embedded: bool,
     on_change: Option<TextCallback>,
@@ -55,6 +56,7 @@ impl TextInput {
             focus,
             state: TextInputState::with_value(placeholder, initial, masked),
             theme,
+            song_palette: None,
             radius_px,
             embedded: false,
             on_change: None,
@@ -107,10 +109,21 @@ impl TextInput {
 
     /// Update theme and repaint only if changed.
     pub fn set_theme(&mut self, theme: ThemeMode, cx: &mut Context<Self>) {
-        if self.theme == theme {
+        self.set_theme_and_palette(theme, self.song_palette, cx);
+    }
+
+    /// Update theme and song palette, repainting only if changed.
+    pub fn set_theme_and_palette(
+        &mut self,
+        theme: ThemeMode,
+        song_palette: Option<SmokedPalette>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.theme == theme && self.song_palette == song_palette {
             return;
         }
         self.theme = theme;
+        self.song_palette = song_palette;
         cx.notify();
     }
 
@@ -175,7 +188,7 @@ impl TextInput {
 
 impl Render for TextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tokens = tokens_for(self.theme);
+        let tokens = tokens_for_with_palette(self.theme, self.song_palette);
         let focused = self.focus.is_focused(window);
         let empty = self.state.value().is_empty();
         let (before, after) = self.state.display_segments();
@@ -219,22 +232,37 @@ impl Render for TextInput {
             div()
                 .flex()
                 .items_center()
+                .whitespace_nowrap()
                 .text_sm()
                 .text_color(tokens.ink_faint)
                 .when(focused, |row| {
-                    row.child(div().w(px(1.5)).h(px(15.0)).mr(px(2.0)).bg(tokens.accent))
+                    row.child(
+                        div()
+                            .w(px(1.5))
+                            .h(px(15.0))
+                            .mr(px(2.0))
+                            .flex_shrink_0()
+                            .bg(tokens.accent),
+                    )
                 })
                 .child(placeholder)
         } else {
             div()
                 .flex()
                 .items_center()
+                .whitespace_nowrap()
                 .text_sm()
                 .text_color(tokens.ink_primary)
                 .when(all_selected, |row| row.bg(tokens.active_fill))
                 .child(before)
                 .when(focused, |row| {
-                    row.child(div().w(px(1.5)).h(px(15.0)).bg(tokens.accent))
+                    row.child(
+                        div()
+                            .w(px(1.5))
+                            .h(px(15.0))
+                            .flex_shrink_0()
+                            .bg(tokens.accent),
+                    )
                 })
                 .child(after)
         })

@@ -187,9 +187,14 @@ impl Element for AmbientGradientElement {
                 } else {
                     0.033
                 };
-                let bgra = state
-                    .field
-                    .render_bgra(theme, song_palette, time_secs, dt_secs);
+                let alpha = if theme == ThemeMode::Light { 238 } else { 202 };
+                let bgra = state.field.render_bgra_with_alpha(
+                    theme,
+                    song_palette,
+                    time_secs,
+                    dt_secs,
+                    alpha,
+                );
                 if let Some(next_image) = build_render_image(bgra) {
                     evicted = state.image.replace(next_image);
                     state.last_upload = Some(now);

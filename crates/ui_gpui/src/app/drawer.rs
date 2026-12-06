@@ -1,5 +1,5 @@
 //! Fixed `316px` right translucent drawer hosting segmented `Queue | Lyrics`
-//! switcher, contextual header controls (`Clear` ONLY on Queue, `Expand` ONLY on
+//! switcher, contextual header controls (`Clear` on Queue, `Expand` on
 //! Lyrics), and `side-now-strip` Lyrics view.
 
 use crate::app::TimbreApp;
@@ -9,7 +9,7 @@ use crate::app::widgets::{
     borderless_icon_button, render_equalizer_bars, secondary_icon_button, segment_button,
 };
 use crate::icons::Icon;
-use crate::theme::{ThemeTokens, tokens_for};
+use crate::theme::ThemeTokens;
 use crate::views::cached_fill;
 use gpui::{AnyElement, AnyView, Context, FontWeight, div, prelude::*, px};
 use timbre_client_core::RightTab;
@@ -17,7 +17,7 @@ use timbre_client_kernel::PlaybackState;
 
 impl TimbreApp {
     pub(crate) fn render_right_drawer(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let tokens = tokens_for(self.state.theme);
+        let tokens = self.theme_tokens(cx);
         let active_tab = self.state.right_tab;
         let header = self.render_drawer_header(active_tab, &tokens, cx);
         let body = match active_tab {
@@ -26,23 +26,30 @@ impl TimbreApp {
         };
 
         div()
-            .w(px(316.0))
-            .flex_shrink_0()
             .h_full()
-            .bg(tokens.pane_sidebar)
-            .border_l_1()
-            .border_color(tokens.line)
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-            .child(header)
+            .py(px(8.0))
+            .pr(px(10.0))
+            .flex_shrink_0()
             .child(
                 div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .w_full()
+                    .w(px(306.0))
+                    .h_full()
+                    .rounded(px(12.0))
+                    .bg(tokens.pane_sidebar)
+                    .border_1()
+                    .border_color(tokens.line)
+                    .flex()
+                    .flex_col()
                     .overflow_hidden()
-                    .child(body),
+                    .child(header)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h(px(0.0))
+                            .w_full()
+                            .overflow_hidden()
+                            .child(body),
+                    ),
             )
     }
 
@@ -57,9 +64,9 @@ impl TimbreApp {
             RightTab::Queue if has_queue => Some(
                 div()
                     .id("drawer-clear-queue")
-                    .px(px(8.0))
+                    .px(px(9.0))
                     .py(px(4.0))
-                    .rounded(px(2.0))
+                    .rounded(px(7.0))
                     .text_xs()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(tokens.ink_faint)
@@ -91,7 +98,7 @@ impl TimbreApp {
         };
 
         div()
-            .h(px(48.0))
+            .h(px(46.0))
             .px(px(14.0))
             .border_b_1()
             .border_color(tokens.line)
@@ -126,7 +133,7 @@ impl TimbreApp {
     }
 
     fn render_lyrics_panel(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let tokens = tokens_for(self.state.theme);
+        let tokens = self.theme_tokens(cx);
         let now_strip = self.render_side_now_strip(&tokens, cx);
 
         let lyrics_body = if self.state.has_lyrics {
@@ -219,7 +226,7 @@ impl TimbreApp {
                     track.album_id.as_str(),
                     &track.album,
                     34.0,
-                    2.0,
+                    6.0,
                     false,
                     theme,
                     tokens,
@@ -256,10 +263,11 @@ fn render_drawer_tabs(
     cx: &mut Context<TimbreApp>,
 ) -> AnyElement {
     div()
-        .p(px(2.0))
-        .rounded(px(2.0))
+        .p(px(3.0))
+        .rounded(px(9.0))
         .border_1()
         .border_color(tokens.line)
+        .bg(tokens.pane_card)
         .flex()
         .items_center()
         .gap(px(2.0))

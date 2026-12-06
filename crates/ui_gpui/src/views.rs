@@ -20,7 +20,6 @@ pub struct AmbientView {
     animate: bool,
     renders: Arc<AtomicU64>,
 }
-
 impl AmbientView {
     /// Create an ambient background leaf view.
     pub fn new(theme: ThemeMode, song_palette: Option<SmokedPalette>, animate: bool) -> Self {
@@ -31,12 +30,10 @@ impl AmbientView {
             renders: Arc::new(AtomicU64::new(0)),
         }
     }
-
     #[cfg(test)]
     pub(crate) fn render_counter(&self) -> Arc<AtomicU64> {
         Arc::clone(&self.renders)
     }
-
     /// Update theme, palette, or animation flag and notify only this leaf view.
     pub fn set_state(
         &mut self,
@@ -54,7 +51,6 @@ impl AmbientView {
         cx.notify();
     }
 }
-
 impl Render for AmbientView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         self.renders.fetch_add(1, Ordering::Relaxed);
@@ -69,6 +65,7 @@ pub struct SphereView {
     mode: SphereMode,
     size_px: f32,
     theme: ThemeMode,
+    song_palette: Option<SmokedPalette>,
     animate: bool,
     renders: Arc<AtomicU64>,
 }
@@ -87,6 +84,7 @@ impl SphereView {
             mode,
             size_px,
             theme,
+            song_palette: None,
             animate,
             renders: Arc::new(AtomicU64::new(0)),
         }
@@ -105,11 +103,28 @@ impl SphereView {
         animate: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.mode == mode && self.theme == theme && self.animate == animate {
+        self.set_state_with_palette(mode, theme, self.song_palette, animate, cx);
+    }
+
+    /// Update mode, theme, song palette, or animation state for this leaf view.
+    pub fn set_state_with_palette(
+        &mut self,
+        mode: SphereMode,
+        theme: ThemeMode,
+        song_palette: Option<SmokedPalette>,
+        animate: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.mode == mode
+            && self.theme == theme
+            && self.song_palette == song_palette
+            && self.animate == animate
+        {
             return;
         }
         self.mode = mode;
         self.theme = theme;
+        self.song_palette = song_palette;
         self.animate = animate;
         cx.notify();
     }
@@ -119,6 +134,7 @@ impl Render for SphereView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         self.renders.fetch_add(1, Ordering::Relaxed);
         MatrixSphereElement::new(self.id.clone(), self.mode, self.size_px, self.theme)
+            .palette(self.song_palette)
             .animate(self.animate)
     }
 }
@@ -235,6 +251,7 @@ pub struct ScrubberView {
     id: SharedString,
     clock: Arc<PlaybackClock>,
     theme: ThemeMode,
+    song_palette: Option<SmokedPalette>,
     on_seek: Option<SeekCallback>,
     renders: Arc<AtomicU64>,
 }
@@ -246,6 +263,7 @@ impl ScrubberView {
             id: SharedString::new_static("scrubber"),
             clock,
             theme,
+            song_palette: None,
             on_seek: None,
             renders: Arc::new(AtomicU64::new(0)),
         }
@@ -262,6 +280,7 @@ impl ScrubberView {
             id: id.into(),
             clock,
             theme,
+            song_palette: None,
             on_seek: Some(on_seek),
             renders: Arc::new(AtomicU64::new(0)),
         }
@@ -274,10 +293,21 @@ impl ScrubberView {
 
     /// Update theme and notify only this leaf view.
     pub fn set_theme(&mut self, theme: ThemeMode, cx: &mut Context<Self>) {
-        if self.theme == theme {
+        self.set_theme_and_palette(theme, self.song_palette, cx);
+    }
+
+    /// Update theme and song palette, notifying only this leaf view when changed.
+    pub fn set_theme_and_palette(
+        &mut self,
+        theme: ThemeMode,
+        song_palette: Option<SmokedPalette>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.theme == theme && self.song_palette == song_palette {
             return;
         }
         self.theme = theme;
+        self.song_palette = song_palette;
         cx.notify();
     }
 }
@@ -285,7 +315,8 @@ impl ScrubberView {
 impl Render for ScrubberView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         self.renders.fetch_add(1, Ordering::Relaxed);
-        let mut el = ScrubberElement::new(self.id.clone(), Arc::clone(&self.clock), self.theme);
+        let mut el = ScrubberElement::new(self.id.clone(), Arc::clone(&self.clock), self.theme)
+            .palette(self.song_palette);
         if let Some(cb) = &self.on_seek {
             el = el.on_seek(Arc::clone(cb));
         }

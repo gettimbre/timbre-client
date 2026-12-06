@@ -64,7 +64,7 @@ impl AmbientField {
         time_secs: f32,
         dt_secs: f32,
     ) -> &[u8] {
-        self.render_inner(theme, song_palette, time_secs, dt_secs, false)
+        self.render_inner(theme, song_palette, time_secs, dt_secs, false, 255)
     }
 
     /// Advance color crossfade by `dt_secs` and render the field at `time_secs`
@@ -76,7 +76,21 @@ impl AmbientField {
         time_secs: f32,
         dt_secs: f32,
     ) -> &[u8] {
-        self.render_inner(theme, song_palette, time_secs, dt_secs, true)
+        self.render_inner(theme, song_palette, time_secs, dt_secs, true, 255)
+    }
+
+    /// Advance color crossfade by `dt_secs` and render the field at `time_secs`
+    /// in straight-alpha BGRA8 byte order with uniform `alpha` for native
+    /// blurred-window compositing.
+    pub fn render_bgra_with_alpha(
+        &mut self,
+        theme: ThemeMode,
+        song_palette: Option<SmokedPalette>,
+        time_secs: f32,
+        dt_secs: f32,
+        alpha: u8,
+    ) -> &[u8] {
+        self.render_inner(theme, song_palette, time_secs, dt_secs, true, alpha)
     }
 
     fn render_inner(
@@ -86,6 +100,7 @@ impl AmbientField {
         time_secs: f32,
         dt_secs: f32,
         bgra: bool,
+        alpha: u8,
     ) -> &[u8] {
         let is_light = theme == ThemeMode::Light;
         let target = match theme {
@@ -112,7 +127,7 @@ impl AmbientField {
             0.0
         };
         let blobs = build_blobs(t, self.current_stops, is_light);
-        paint_field(&mut self.pixels, &blobs, is_light, bgra);
+        paint_field(&mut self.pixels, &blobs, is_light, bgra, alpha);
         &self.pixels
     }
 }
@@ -126,26 +141,26 @@ fn build_blobs(t: f32, stops: [[f32; 3]; 3], is_light: bool) -> [Blob; 3] {
             cy: h * (0.18 + 0.10 * (t * 0.09).cos()),
             inv_radius: 1.0 / (w * 0.72),
             rgb: stops[0],
-            alpha: if is_light { 0.48 } else { 0.44 },
+            alpha: if is_light { 0.26 } else { 0.44 },
         },
         Blob {
             cx: w * (0.78 + 0.12 * (t * 0.08 + 1.2).cos()),
             cy: h * (0.76 + 0.12 * (t * 0.10 + 0.6).sin()),
             inv_radius: 1.0 / (w * 0.66),
             rgb: stops[1],
-            alpha: if is_light { 0.42 } else { 0.38 },
+            alpha: if is_light { 0.22 } else { 0.38 },
         },
         Blob {
             cx: w * (0.52 + 0.15 * (t * 0.07 + 2.4).sin()),
             cy: h * (0.44 + 0.13 * (t * 0.08 + 1.8).cos()),
             inv_radius: 1.0 / (w * 0.56),
             rgb: stops[2],
-            alpha: if is_light { 0.36 } else { 0.24 },
+            alpha: if is_light { 0.18 } else { 0.24 },
         },
     ]
 }
 
-fn paint_field(pixels: &mut [u8], blobs: &[Blob; 3], is_light: bool, bgra: bool) {
+fn paint_field(pixels: &mut [u8], blobs: &[Blob; 3], is_light: bool, bgra: bool, out_alpha: u8) {
     let inv_diag =
         1.0 / f32::from(u16::try_from(AMBIENT_WIDTH + AMBIENT_HEIGHT - 2).unwrap_or(258));
     for (idx, chunk) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
@@ -187,9 +202,9 @@ fn paint_field(pixels: &mut [u8], blobs: &[Blob; 3], is_light: bool, bgra: bool)
         let green = f32_to_u8(rgb[1] + dither);
         let blue = f32_to_u8(rgb[2] + dither);
         if bgra {
-            *chunk = [blue, green, red, 255];
+            *chunk = [blue, green, red, out_alpha];
         } else {
-            *chunk = [red, green, blue, 255];
+            *chunk = [red, green, blue, out_alpha];
         }
     }
 }
@@ -197,12 +212,12 @@ fn paint_field(pixels: &mut [u8], blobs: &[Blob; 3], is_light: bool, bgra: bool)
 fn base_gradient(t: f32, is_light: bool) -> [f32; 3] {
     let (c0, c1, c2) = if is_light {
         (
-            [244.0, 245.0, 248.0],
-            [236.0, 238.0, 243.0],
-            [228.0, 231.0, 239.0],
+            [246.0, 248.0, 251.0],
+            [239.0, 242.0, 248.0],
+            [234.0, 238.0, 246.0],
         )
     } else {
-        ([14.0, 15.0, 19.0], [9.0, 10.0, 13.0], [16.0, 18.0, 23.0])
+        ([20.0, 23.0, 33.0], [15.0, 18.0, 26.0], [22.0, 26.0, 37.0])
     };
     if t <= 0.5 {
         lerp_rgb(c0, c1, t * 2.0)
@@ -317,5 +332,16 @@ mod tests {
         let stops = song_field.current_stops();
         assert!((stops[0][0] - 112.0).abs() < 2.0);
         assert!((stops[2][0] - 148.0).abs() < 2.0);
+
+        let mut translucent = AmbientField::new();
+        let bgra_dark = translucent
+            .render_bgra_with_alpha(ThemeMode::Mono, None, 1.5, 0.033, 202)
+            .to_vec();
+        assert_eq!(bgra_dark.len(), AMBIENT_BYTE_LEN);
+        assert!(bgra_dark.as_chunks::<4>().0.iter().all(|px| px[3] == 202));
+        let bgra_light = translucent
+            .render_bgra_with_alpha(ThemeMode::Light, None, 1.5, 0.033, 238)
+            .to_vec();
+        assert!(bgra_light.as_chunks::<4>().0.iter().all(|px| px[3] == 238));
     }
 }

@@ -1,12 +1,12 @@
 //! Virtualized `uniform_list` All-Tracks browser with fixed `#`/equalizer
-//! column, aligned table header, full-width rows, and `2x18` active tick.
+//! column, soft `8px` tinted active row, hover queue action, and coral hearts.
 
 use crate::app::TimbreApp;
 use crate::app::ellipsis::EllipsisExt;
-use crate::app::state::{format_duration_ms, format_track_count};
-use crate::app::widgets::{active_row_tick, borderless_icon_button, render_equalizer_bars};
+use crate::app::state::format_duration_ms;
+use crate::app::widgets::{borderless_icon_button, favorite_icon_button, render_equalizer_bars};
 use crate::icons::Icon;
-use crate::theme::{ThemeTokens, tokens_for};
+use crate::theme::ThemeTokens;
 use gpui::{
     AnyElement, Context, FontWeight, SharedString, WeakEntity, div, prelude::*, px, uniform_list,
 };
@@ -14,9 +14,10 @@ use timbre_client_kernel::{FavoriteKind, PlaybackState, Track};
 
 impl TimbreApp {
     pub(crate) fn render_tracks_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let tokens = tokens_for(self.state.theme);
+        let tokens = self.theme_tokens(cx);
         let tracks = self.state.tracks.clone();
         let total = tracks.len();
+        let show_artist = tracks.iter().any(|t| !t.display_artist.trim().is_empty());
         let active_id = self.playback.active_track().map(|t| t.id.clone());
         let playing = self.state.playback_state == PlaybackState::Playing;
         let fav_set = self.state.favorite_set.clone();
@@ -30,30 +31,6 @@ impl TimbreApp {
             .overflow_hidden()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .px(px(28.0))
-                    .pt(px(18.0))
-                    .pb(px(12.0))
-                    .border_b_1()
-                    .border_color(tokens.line)
-                    .flex()
-                    .items_baseline()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_size(px(18.0))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(tokens.ink_primary)
-                            .child("Tracks"),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(tokens.ink_faint)
-                            .child(format_track_count(total)),
-                    ),
-            )
             .child(if total == 0 {
                 div()
                     .flex_1()
@@ -72,13 +49,13 @@ impl TimbreApp {
                     .flex_1()
                     .min_h(px(0.0))
                     .w_full()
-                    .px(px(20.0))
-                    .pt(px(8.0))
-                    .pb(px(10.0))
+                    .px(px(28.0))
+                    .pt(px(6.0))
+                    .pb(px(14.0))
                     .overflow_hidden()
                     .flex()
                     .flex_col()
-                    .child(render_tracks_table_header(&tokens))
+                    .child(render_tracks_table_header(show_artist, &tokens))
                     .child(div().h(px(4.0)))
                     .child(
                         div()
@@ -93,14 +70,26 @@ impl TimbreApp {
                                         let Some(track) = tracks.get(idx) else {
                                             continue;
                                         };
-                                        let is_active = active_id.as_ref() == Some(&track.id);
+                                        let lead = if active_id.as_ref() == Some(&track.id) {
+                                            if playing {
+                                                TrackLead::ActivePlaying
+                                            } else {
+                                                TrackLead::ActivePaused
+                                            }
+                                        } else {
+                                            TrackLead::Number
+                                        };
                                         let is_fav = fav_set.contains(&(
                                             FavoriteKind::Track,
                                             track.id.as_str().to_owned(),
                                         ));
+                                        let cfg = TrackRowConfig {
+                                            lead,
+                                            show_artist,
+                                            is_fav,
+                                        };
                                         rows.push(render_track_list_row(
-                                            idx, track, &tracks, is_active, playing, is_fav,
-                                            &tokens, &view,
+                                            idx, track, &tracks, cfg, &tokens, &view,
                                         ));
                                     }
                                     rows
@@ -114,7 +103,7 @@ impl TimbreApp {
     }
 }
 
-fn render_tracks_table_header(tokens: &ThemeTokens) -> AnyElement {
+fn render_tracks_table_header(show_artist: bool, tokens: &ThemeTokens) -> AnyElement {
     div()
         .w_full()
         .h(px(30.0))
@@ -129,53 +118,76 @@ fn render_tracks_table_header(tokens: &ThemeTokens) -> AnyElement {
         .text_color(tokens.ink_faint)
         .child(div().w(px(28.0)).flex_shrink_0().text_center().child("#"))
         .child(div().flex_1().min_w(px(0.0)).child("TITLE"))
-        .child(div().w(px(160.0)).child("ARTIST"))
-        .child(div().w(px(180.0)).child("ALBUM"))
-        .child(div().w(px(52.0)).flex_shrink_0())
-        .child(div().w(px(48.0)).flex_shrink_0().text_right().child("TIME"))
+        .when(show_artist, |row| {
+            row.child(div().w(px(160.0)).flex_shrink_0().child("ARTIST"))
+        })
+        .child(div().w(px(180.0)).flex_shrink_0().child("ALBUM"))
+        .child(div().w(px(64.0)).flex_shrink_0())
+        .child(div().w(px(56.0)).flex_shrink_0().text_right().child("TIME"))
         .into_any_element()
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "renders one virtualized track row with active equalizer, queue, favorite toggle, and play click"
-)]
+#[derive(Clone, Copy)]
+enum TrackLead {
+    Number,
+    ActivePlaying,
+    ActivePaused,
+}
+
+#[derive(Clone, Copy)]
+struct TrackRowConfig {
+    lead: TrackLead,
+    show_artist: bool,
+    is_fav: bool,
+}
+
 fn render_track_list_row(
     idx: usize,
     track: &Track,
     all_tracks: &[Track],
-    is_active: bool,
-    playing: bool,
-    is_fav: bool,
+    cfg: TrackRowConfig,
     tokens: &ThemeTokens,
     view: &WeakEntity<TimbreApp>,
 ) -> AnyElement {
+    let TrackRowConfig {
+        lead,
+        show_artist,
+        is_fav,
+    } = cfg;
+    let is_active = !matches!(lead, TrackLead::Number);
     let all_ref = all_tracks.to_vec();
     let v_play = view.clone();
-    let actions = render_track_list_actions(idx, track, is_fav, tokens, view);
-    let leading = if is_active {
-        render_equalizer_bars(playing, tokens).into_any_element()
-    } else {
-        div()
+    let group_name = SharedString::from(format!("trk-grp-{idx}"));
+    let actions = render_track_list_actions(idx, track, is_fav, group_name.clone(), tokens, view);
+    let leading = match lead {
+        TrackLead::ActivePlaying => render_equalizer_bars(true, tokens).into_any_element(),
+        TrackLead::ActivePaused => render_equalizer_bars(false, tokens).into_any_element(),
+        TrackLead::Number => div()
             .text_xs()
             .text_color(tokens.ink_faint)
-            .child(format!("{}", idx + 1))
-            .into_any_element()
+            .child(format!("{:02}", idx + 1))
+            .into_any_element(),
     };
 
     div()
         .id(SharedString::from(format!("trk-row-{idx}")))
-        .relative()
+        .group(group_name)
         .w_full()
-        .h(px(40.0))
+        .h(px(44.0))
         .px(px(12.0))
-        .rounded(px(2.0))
+        .rounded(px(8.0))
         .bg(if is_active {
-            tokens.active_fill
+            tokens.accent_soft_fill
         } else {
             gpui::transparent_black()
         })
-        .hover(|s| s.bg(tokens.hover_fill))
+        .hover(|s| {
+            s.bg(if is_active {
+                tokens.accent_soft_fill
+            } else {
+                tokens.hover_fill
+            })
+        })
         .flex()
         .items_center()
         .gap(px(12.0))
@@ -185,7 +197,6 @@ fn render_track_list_row(
                 app.action_play_tracks(all_ref.clone(), idx, false, cx);
             });
         })
-        .child(active_row_tick(40.0, is_active, tokens))
         .child(
             div()
                 .w(px(28.0))
@@ -199,7 +210,7 @@ fn render_track_list_row(
             div()
                 .flex_1()
                 .min_w(px(0.0))
-                .text_size(px(13.0))
+                .text_size(px(13.5))
                 .font_weight(if is_active {
                     FontWeight::SEMIBOLD
                 } else {
@@ -208,16 +219,20 @@ fn render_track_list_row(
                 .text_color(tokens.ink_primary)
                 .child_ellipsis(track.title.clone()),
         )
-        .child(
-            div()
-                .w(px(160.0))
-                .text_xs()
-                .text_color(tokens.ink_secondary)
-                .child_ellipsis(track.display_artist.clone()),
-        )
+        .when(show_artist, |row| {
+            row.child(
+                div()
+                    .w(px(160.0))
+                    .flex_shrink_0()
+                    .text_xs()
+                    .text_color(tokens.ink_secondary)
+                    .child_ellipsis(track.display_artist.clone()),
+            )
+        })
         .child(
             div()
                 .w(px(180.0))
+                .flex_shrink_0()
                 .text_xs()
                 .text_color(tokens.ink_faint)
                 .child_ellipsis(track.album.clone()),
@@ -225,7 +240,7 @@ fn render_track_list_row(
         .child(actions)
         .child(
             div()
-                .w(px(48.0))
+                .w(px(56.0))
                 .flex_shrink_0()
                 .text_right()
                 .text_xs()
@@ -239,6 +254,7 @@ fn render_track_list_actions(
     idx: usize,
     track: &Track,
     is_fav: bool,
+    group_name: SharedString,
     tokens: &ThemeTokens,
     view: &WeakEntity<TimbreApp>,
 ) -> AnyElement {
@@ -248,21 +264,23 @@ fn render_track_list_actions(
     let tid = track.id.as_str().to_owned();
 
     div()
-        .w(px(52.0))
+        .w(px(64.0))
         .flex_shrink_0()
         .flex()
         .items_center()
         .justify_end()
-        .gap(px(4.0))
+        .gap(px(6.0))
         .child(
             borderless_icon_button(
                 SharedString::from(format!("trk-q-{idx}")),
                 Icon::Plus,
                 13.0,
-                24.0,
+                26.0,
                 false,
                 tokens,
             )
+            .opacity(0.0)
+            .group_hover(group_name, |s| s.opacity(1.0))
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 let _ = v_add.update(cx, |app, cx| {
@@ -271,12 +289,11 @@ fn render_track_list_actions(
             }),
         )
         .child(
-            borderless_icon_button(
+            favorite_icon_button(
                 SharedString::from(format!("trk-fav-{idx}")),
-                if is_fav { Icon::HeartFill } else { Icon::Heart },
-                14.0,
-                24.0,
                 is_fav,
+                14.0,
+                26.0,
                 tokens,
             )
             .on_click(move |_, _, cx| {

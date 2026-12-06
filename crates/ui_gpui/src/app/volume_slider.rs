@@ -3,9 +3,9 @@
 
 use crate::theme::tokens_for;
 use gpui::{
-    App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior,
-    InspectorElementId, IntoElement, LayoutId, Length, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Style, Window, fill, point, px, size,
+    App, Bounds, Corners, DispatchPhase, Element, ElementId, GlobalElementId, Hitbox,
+    HitboxBehavior, InspectorElementId, IntoElement, LayoutId, Length, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Style, Window, fill, point, px, size,
 };
 use std::panic::Location;
 use std::sync::Arc;
@@ -142,37 +142,47 @@ impl Element for VolumeSliderElement {
         } else {
             0.0
         };
-        let track_h = 3.0_f32;
+        let track_h = 4.0_f32;
         let track_y = oy + (height_px - track_h) * 0.5;
 
-        window.paint_quad(fill(
-            Bounds {
-                origin: point(bounds.origin.x, px(track_y)),
-                size: size(bounds.size.width, px(track_h)),
-            },
-            tokens.line_hi,
-        ));
+        window.paint_quad(
+            fill(
+                Bounds {
+                    origin: point(bounds.origin.x, px(track_y)),
+                    size: size(bounds.size.width, px(track_h)),
+                },
+                tokens.scrubber_track,
+            )
+            .corner_radii(Corners::all(px(2.0))),
+        );
 
         let fill_w = (safe_w * display_vol).clamp(0.0, safe_w);
         if fill_w > 0.5 {
-            window.paint_quad(fill(
-                Bounds {
-                    origin: point(bounds.origin.x, px(track_y)),
-                    size: size(px(fill_w), px(track_h)),
-                },
-                tokens.accent,
-            ));
+            window.paint_quad(
+                fill(
+                    Bounds {
+                        origin: point(bounds.origin.x, px(track_y)),
+                        size: size(px(fill_w), px(track_h)),
+                    },
+                    tokens.ink_secondary,
+                )
+                .corner_radii(Corners::all(px(2.0))),
+            );
         }
 
         if safe_w > 0.5 {
+            let thumb_d = 8.0_f32;
             let thumb_x = volume_thumb_x(ox, safe_w, display_vol);
-            window.paint_quad(fill(
-                Bounds {
-                    origin: point(px(thumb_x), px(track_y - 2.5)),
-                    size: size(px(3.0), px(8.0)),
-                },
-                tokens.accent,
-            ));
+            window.paint_quad(
+                fill(
+                    Bounds {
+                        origin: point(px(thumb_x), px(track_y - (thumb_d - track_h) * 0.5)),
+                        size: size(px(thumb_d), px(thumb_d)),
+                    },
+                    tokens.ink_primary,
+                )
+                .corner_radii(Corners::all(px(thumb_d * 0.5))),
+            );
         }
 
         if drag_state.dragging.load(Ordering::Acquire) {
@@ -278,8 +288,8 @@ pub(crate) fn volume_thumb_x(origin_x: f32, width_px: f32, volume: f32) -> f32 {
         0.0
     };
     let fill_w = (safe_w * sanitize_volume(volume)).clamp(0.0, safe_w);
-    let max_x = (safe_ox + safe_w - 3.0).max(safe_ox);
-    (safe_ox + fill_w - 1.5).clamp(safe_ox, max_x)
+    let max_x = (safe_ox + safe_w - 8.0).max(safe_ox);
+    (safe_ox + fill_w - 4.0).clamp(safe_ox, max_x)
 }
 
 /// Convert a horizontal pointer coordinate on `[left_x, left_x + width]` into `[0.0, 1.0]`.

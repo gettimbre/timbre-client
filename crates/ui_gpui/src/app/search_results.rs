@@ -1,4 +1,4 @@
-//! Search result filtering and Round 5 `TOP RESULT + TRACKS + ALBUMS` cards.
+//! Search result filtering and `TOP RESULT + TRACKS + ALBUMS` Lumina Stage cards.
 
 use crate::app::TimbreApp;
 use crate::app::cover_art::render_cover_box;
@@ -91,7 +91,7 @@ impl TimbreApp {
         div()
             .id("srch-top-album")
             .p(px(18.0))
-            .rounded(px(8.0))
+            .rounded(px(12.0))
             .border_1()
             .border_color(tokens.line)
             .bg(tokens.pane_card)
@@ -102,6 +102,7 @@ impl TimbreApp {
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.state.nav = NavSection::Albums;
+                this.state.album_detail_open = true;
                 this.state.grid_showing_detail = true;
                 this.action_select_album(aid.clone(), cx);
                 cx.notify();
@@ -110,8 +111,8 @@ impl TimbreApp {
                 art,
                 album.id.as_str(),
                 &album.name,
-                84.0,
-                6.0,
+                88.0,
+                9.0,
                 false,
                 theme,
                 tokens,
@@ -179,7 +180,7 @@ impl TimbreApp {
                     .w_full()
                     .h(px(48.0))
                     .px(px(10.0))
-                    .rounded(px(6.0))
+                    .rounded(px(8.0))
                     .hover(|s| s.bg(tokens.hover_fill))
                     .flex()
                     .items_center()
@@ -189,7 +190,7 @@ impl TimbreApp {
                         this.action_play_track_id(tid.clone(), cx);
                     }))
                     .child(render_cover_box(
-                        art, &alb_id, &hit.album, 36.0, 4.0, false, theme, tokens,
+                        art, &alb_id, &hit.album, 36.0, 6.0, false, theme, tokens,
                     ))
                     .child(
                         div()
@@ -247,9 +248,9 @@ impl TimbreApp {
             album_cards = album_cards.child(
                 div()
                     .id(SharedString::from(format!("srch-al-{idx}")))
-                    .w(px(152.0))
-                    .p(px(7.0))
-                    .rounded(px(8.0))
+                    .w(px(164.0))
+                    .p(px(8.0))
+                    .rounded(px(10.0))
                     .hover(|s| s.bg(tokens.hover_fill))
                     .flex()
                     .flex_col()
@@ -257,6 +258,7 @@ impl TimbreApp {
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.state.nav = NavSection::Albums;
+                        this.state.album_detail_open = true;
                         this.state.grid_showing_detail = true;
                         this.action_select_album(aid.clone(), cx);
                         cx.notify();
@@ -265,8 +267,8 @@ impl TimbreApp {
                         art,
                         al.id.as_str(),
                         &al.name,
-                        138.0,
-                        6.0,
+                        148.0,
+                        10.0,
                         false,
                         theme,
                         tokens,
@@ -318,7 +320,7 @@ impl TimbreApp {
 
         div()
             .p(px(18.0))
-            .rounded(px(8.0))
+            .rounded(px(12.0))
             .border_1()
             .border_color(tokens.line)
             .bg(tokens.pane_card)
@@ -326,7 +328,7 @@ impl TimbreApp {
             .flex_col()
             .gap(px(12.0))
             .child(render_cover_box(
-                art, &alb_id, &top.album, 72.0, 6.0, false, theme, tokens,
+                art, &alb_id, &top.album, 78.0, 9.0, false, theme, tokens,
             ))
             .child(
                 div()

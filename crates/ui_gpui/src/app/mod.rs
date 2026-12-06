@@ -19,8 +19,6 @@ mod albums_grid;
 pub mod art_cache;
 mod artists;
 pub mod cover_art;
-mod cover_motifs;
-mod cover_motifs_b;
 mod drawer;
 mod drawer_queue;
 mod ellipsis;
@@ -36,18 +34,20 @@ mod search;
 mod search_results;
 mod settings;
 mod sidebar;
+mod sidebar_pinned;
 pub mod state;
 pub mod text_input;
 mod tracks;
 mod transport;
 mod volume_slider;
 pub mod widgets;
+mod window_chrome;
 
 use crate::app::art_cache::ArtGpuCache;
 use crate::app::state::{AppViewState, NavSection, ShortcutAction, resolve_shortcut};
 use crate::app::text_input::TextInput;
 use crate::host::AppHost;
-use crate::theme::tokens_for;
+use crate::theme::{ThemeTokens, tokens_for_with_palette};
 use crate::views::{
     AmbientView, ClockLabelView, LyricsView, ScrubberView, SphereView, cached_fill,
 };
@@ -78,20 +78,15 @@ pub struct TimbreApp {
     pub(crate) recovery_banner_sphere: Entity<SphereView>,
     pub(crate) search_bar_sphere: Entity<SphereView>,
     pub(crate) search_empty_sphere: Entity<SphereView>,
-    pub(crate) expand_sphere: Entity<SphereView>,
     pub(crate) drawer_lyrics: Entity<LyricsView>,
     pub(crate) expand_lyrics: Entity<LyricsView>,
     pub(crate) scrubber: Entity<ScrubberView>,
-    pub(crate) expand_scrubber: Entity<ScrubberView>,
     pub(crate) bar_elapsed_label: Entity<ClockLabelView>,
     pub(crate) bar_duration_label: Entity<ClockLabelView>,
-    pub(crate) expand_elapsed_label: Entity<ClockLabelView>,
-    pub(crate) expand_duration_label: Entity<ClockLabelView>,
     pub(crate) server_url_input: Entity<TextInput>,
     pub(crate) credential_input: Entity<TextInput>,
     pub(crate) search_input: Entity<TextInput>,
     pub(crate) new_playlist_input: Entity<TextInput>,
-    pub(crate) album_list_scroll: UniformListScrollHandle,
     pub(crate) album_grid_scroll: UniformListScrollHandle,
     pub(crate) artists_scroll: UniformListScrollHandle,
     pub(crate) tracks_scroll: UniformListScrollHandle,
@@ -128,20 +123,38 @@ impl TimbreApp {
         if self.state.theme != ThemeMode::Song {
             return None;
         }
-        let track = self.playback.active_track()?;
-        if let Some(art_id) = &track.cover_art_id
-            && let Some(pal) = self.art_cache.read(cx).palette(art_id)
-        {
-            return Some(pal);
+        self.playing_track_palette(cx)
+    }
+
+    pub(crate) fn effective_track_palette(&self, cx: &Context<Self>) -> Option<SmokedPalette> {
+        if self.state.theme == ThemeMode::Mono {
+            return None;
         }
-        Some(fallback_palette_for_album(track.album_id.as_str()))
+        self.playing_track_palette(cx)
+    }
+
+    fn playing_track_palette(&self, cx: &Context<Self>) -> Option<SmokedPalette> {
+        let track = self.playback.active_track()?;
+        match &track.cover_art_id {
+            Some(art_id) => Some(
+                self.art_cache
+                    .read(cx)
+                    .palette(art_id)
+                    .unwrap_or_else(|| fallback_palette_for_album(track.album_id.as_str())),
+            ),
+            None => Some(crate::app::cover_art::satin_sleeve_palette(
+                track.album_id.as_str(),
+                &track.album,
+            )),
+        }
+    }
+
+    pub(crate) fn theme_tokens(&self, cx: &Context<Self>) -> ThemeTokens {
+        tokens_for_with_palette(self.state.theme, self.effective_track_palette(cx))
     }
 
     pub(crate) fn sync_ambient_palette(&self, cx: &mut Context<Self>) {
-        let theme = self.state.theme;
-        let pal = self.active_song_palette(cx);
-        self.ambient
-            .update(cx, |view, cx| view.set_state(theme, pal, true, cx));
+        self.sync_leaf_views(cx);
     }
 
     pub(crate) fn sync_clock_labels(
@@ -154,10 +167,6 @@ impl TimbreApp {
         self.bar_elapsed_label
             .update(cx, |v, cx| v.set_secs(elapsed_secs, cx));
         self.bar_duration_label
-            .update(cx, |v, cx| v.set_secs(dur_secs, cx));
-        self.expand_elapsed_label
-            .update(cx, |v, cx| v.set_secs(elapsed_secs, cx));
-        self.expand_duration_label
             .update(cx, |v, cx| v.set_secs(dur_secs, cx));
     }
 
@@ -223,7 +232,7 @@ impl TimbreApp {
         }
     }
 
-    fn render_main_stage(
+    pub(crate) fn render_main_stage(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -249,15 +258,40 @@ impl Render for TimbreApp {
             self.state.needs_root_focus = false;
             self.focus.focus(window);
         }
-        let tokens = tokens_for(self.state.theme);
+        let tokens = self.theme_tokens(cx);
         let connected = self.state.connected_server.is_some();
+
+        // Keep the root div transparent so `AmbientGradientElement`'s straight-alpha
+        // pixels let Windows Acrylic blur shine through smoothly.
+        let body = if connected && self.state.expand_open {
+            self.render_expand_shell(cx)
+        } else if connected {
+            self.render_connected_shell(window, &tokens, cx)
+        } else if let Some(full) = self.state.full_page_recovery.clone() {
+            div()
+                .relative()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(crate::app::window_chrome::render_frameless_topbar(
+                    None, &tokens,
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .child(self.render_full_page_recovery(&full, cx)),
+                )
+                .into_any_element()
+        } else {
+            self.render_onboarding(window, cx).into_any_element()
+        };
 
         let mut root = div()
             .track_focus(&self.focus)
             .size_full()
             .overflow_hidden()
             .relative()
-            .bg(tokens.backdrop)
             .text_color(tokens.ink_primary)
             .on_key_down(cx.listener(Self::handle_key_down))
             .child(
@@ -266,51 +300,8 @@ impl Render for TimbreApp {
                     .inset_0()
                     .overflow_hidden()
                     .child(AnyView::from(self.ambient.clone()).cached(cached_fill())),
-            );
-
-        if connected && self.state.expand_open {
-            // Skip workspace behind Expand so translucent layers never bleed through.
-            root = root.child(self.render_expand_overlay(cx));
-        } else if connected {
-            let sidebar = self.state.sidebar_open.then(|| self.render_sidebar(cx));
-            let main_stage = self.render_main_stage(window, cx);
-            let right_drawer = self
-                .state
-                .right_drawer_open
-                .then(|| self.render_right_drawer(cx).into_any_element());
-            let transport_bar = self.render_transport_bar(cx).into_any_element();
-            root = root.child(
-                div()
-                    .relative()
-                    .size_full()
-                    .overflow_hidden()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h(px(0.0))
-                            .w_full()
-                            .overflow_hidden()
-                            .flex()
-                            .when_some(sidebar, gpui::ParentElement::child)
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .h_full()
-                                    .overflow_hidden()
-                                    .child(main_stage),
-                            )
-                            .when_some(right_drawer, gpui::ParentElement::child),
-                    )
-                    .child(transport_bar),
-            );
-        } else if let Some(full) = self.state.full_page_recovery.clone() {
-            root = root.child(self.render_full_page_recovery(&full, cx));
-        } else {
-            root = root.child(self.render_onboarding(cx));
-        }
+            )
+            .child(body);
 
         if self.state.settings_open && connected {
             root = root.child(self.render_settings_popover(cx));

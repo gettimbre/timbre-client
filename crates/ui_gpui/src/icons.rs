@@ -52,6 +52,9 @@ pub(crate) enum Icon {
     ChevronDown,
     ChevronLeft,
     Check,
+    Minimize,
+    Maximize,
+    ArrowRight,
 }
 
 impl Icon {
@@ -94,6 +97,9 @@ impl Icon {
             Self::ChevronDown => "icons/chevron-down.svg",
             Self::ChevronLeft => "icons/chevron-left.svg",
             Self::Check => "icons/check.svg",
+            Self::Minimize => "icons/minimize.svg",
+            Self::Maximize => "icons/maximize.svg",
+            Self::ArrowRight => "icons/arrow-right.svg",
         }
     }
 
@@ -231,6 +237,15 @@ impl Icon {
             Self::ChevronLeft => {
                 r##"<path d="M12 5.5L7.5 10 12 14.5" fill="none" stroke="#ffffff" stroke-width="1.5"/>"##
             }
+            Self::Minimize => {
+                r##"<path d="M5 10h10" fill="none" stroke="#ffffff" stroke-width="1.45" stroke-linecap="round"/>"##
+            }
+            Self::Maximize => {
+                r##"<rect x="5" y="5" width="10" height="10" rx="1.5" fill="none" stroke="#ffffff" stroke-width="1.4"/>"##
+            }
+            Self::ArrowRight => {
+                r##"<path d="M4.5 10h10.5M11.5 6l4 4-4 4" fill="none" stroke="#ffffff" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>"##
+            }
             _ => {
                 r##"<path d="M4.5 10.5l3.5 3.5 7.5-8" fill="none" stroke="#ffffff" stroke-width="1.5"/>"##
             }
@@ -245,7 +260,7 @@ impl Icon {
         Cow::Owned(s.into_bytes())
     }
 
-    const ALL: [Self; 37] = [
+    const ALL: [Self; 40] = [
         Self::Search,
         Self::Albums,
         Self::Artists,
@@ -283,6 +298,9 @@ impl Icon {
         Self::ChevronDown,
         Self::ChevronLeft,
         Self::Check,
+        Self::Minimize,
+        Self::Maximize,
+        Self::ArrowRight,
     ];
 }
 

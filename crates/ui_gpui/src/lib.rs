@@ -27,7 +27,7 @@ pub use lyrics_paint::{ACTIVE_WORD_LIFT_PX, line_word_tokens};
 pub use scrubber_element::{ScrubberElement, SeekCallback};
 pub use sphere_element::MatrixSphereElement;
 pub use spike_data::{PALETTE_PRESETS, PalettePreset, sample_enhanced_lyrics};
-pub use theme::{ThemeTokens, lyric_word_color, tokens_for};
+pub use theme::{ThemeTokens, lyric_word_color, tokens_for, tokens_for_with_palette};
 pub use views::{AmbientView, ClockLabelView, LyricsView, ScrubberView, SphereView};
 
 use crate::failures::WINDOW_OPEN_FAILED;
@@ -35,8 +35,8 @@ use crate::log_events::{APP_WINDOW_OPENED, SPIKE_WINDOW_OPENED};
 use crate::spike::SpikeView;
 use crate::spike_data::StderrLogger;
 use gpui::{
-    App, Application, Bounds, SharedString, TitlebarOptions, WindowBounds, WindowOptions,
-    prelude::*, px, size,
+    App, Application, Bounds, SharedString, TitlebarOptions, WindowBackgroundAppearance,
+    WindowBounds, WindowOptions, prelude::*, px, size,
 };
 use std::sync::Arc;
 use timbre_client_kernel::{ClientFailure, Level, Logger, RecoveryKind, Value};
@@ -58,8 +58,10 @@ pub fn run_app(host: Arc<dyn AppHost>) {
             let opened = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    window_background: WindowBackgroundAppearance::Blurred,
                     titlebar: Some(TitlebarOptions {
                         title: Some(SharedString::new_static("Timbre")),
+                        appears_transparent: true,
                         ..TitlebarOptions::default()
                     }),
                     ..WindowOptions::default()

@@ -1,18 +1,27 @@
-//! Fixed `210px` left translucent navigation sidebar with live cached
-//! `MatrixSphereElement`, SVG nav icons, `2px` vertical left accent ticks,
-//! Pinned/Quick Access albums, and compact borderless bottom utility icons.
+//! Flush `228px` left translucent navigation sidebar with live cached
+//! `MatrixSphereElement`, frosted `Search...` trigger box, borderless `9px`
+//! nav items, `PINNED` albums, and compact bottom utility strip.
 
 use crate::app::TimbreApp;
-use crate::app::cover_art::render_cover_box;
 use crate::app::ellipsis::EllipsisExt;
-use crate::app::state::{NavSection, format_track_count};
-use crate::app::widgets::{active_row_tick, borderless_icon_button};
+use crate::app::state::NavSection;
+use crate::app::widgets::borderless_icon_button;
 use crate::icons::{Icon, icon};
-use crate::theme::{ThemeTokens, tokens_for};
+use crate::theme::ThemeTokens;
 use crate::views::cached_fixed;
-use gpui::{AnyElement, AnyView, Context, FontWeight, SharedString, div, prelude::*, px};
+use gpui::{
+    AnyElement, AnyView, Context, FontWeight, SharedString, WindowControlArea, div, prelude::*, px,
+};
 use std::sync::Arc;
-use timbre_client_kernel::Album;
+
+const SIDEBAR_NAV: [NavSection; 6] = [
+    NavSection::Albums,
+    NavSection::Tracks,
+    NavSection::Artists,
+    NavSection::Folders,
+    NavSection::Favorites,
+    NavSection::Playlists,
+];
 
 impl NavSection {
     fn icon(self) -> Icon {
@@ -30,14 +39,15 @@ impl NavSection {
 
 impl TimbreApp {
     pub(crate) fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let tokens = tokens_for(self.state.theme);
+        let tokens = self.theme_tokens(cx);
         let header = self.render_sidebar_header(&tokens);
+        let search_trigger = self.render_sidebar_search_trigger(&tokens, cx);
         let nav_list = self.render_sidebar_nav(&tokens, cx);
         let pinned = self.render_sidebar_pinned(&tokens, cx);
         let footer = self.render_sidebar_footer(&tokens, cx);
 
         div()
-            .w(px(210.0))
+            .w(px(228.0))
             .flex_shrink_0()
             .h_full()
             .bg(tokens.pane_sidebar)
@@ -47,6 +57,7 @@ impl TimbreApp {
             .flex_col()
             .overflow_hidden()
             .child(header)
+            .child(search_trigger)
             .child(nav_list)
             .child(pinned)
             .child(footer)
@@ -66,23 +77,24 @@ impl TimbreApp {
         };
 
         div()
+            .h(px(52.0))
             .px(px(16.0))
-            .pt(px(16.0))
-            .pb(px(12.0))
+            .flex_shrink_0()
             .flex()
             .items_center()
             .justify_between()
+            .window_control_area(WindowControlArea::Drag)
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(10.0))
                     .child(
-                        AnyView::from(self.brand_sphere.clone()).cached(cached_fixed(24.0, 24.0)),
+                        AnyView::from(self.brand_sphere.clone()).cached(cached_fixed(22.0, 22.0)),
                     )
                     .child(
                         div()
-                            .text_size(px(15.0))
+                            .text_size(px(16.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(tokens.ink_primary)
                             .child("Timbre"),
@@ -100,14 +112,100 @@ impl TimbreApp {
             .into_any_element()
     }
 
+    fn render_sidebar_search_trigger(
+        &self,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let active =
+            self.state.nav == NavSection::Search && self.state.full_page_recovery.is_none();
+        let query = self.state.search_query.trim();
+        let placeholder_text = if query.is_empty() {
+            "Search...".to_owned()
+        } else {
+            query.to_owned()
+        };
+
+        div()
+            .px(px(14.0))
+            .pb(px(12.0))
+            .flex_shrink_0()
+            .child(
+                div()
+                    .id("sidebar-search-trigger")
+                    .w_full()
+                    .h(px(34.0))
+                    .px(px(11.0))
+                    .rounded(px(9.0))
+                    .border_1()
+                    .border_color(if active { tokens.line_hi } else { tokens.line })
+                    .bg(if active {
+                        tokens.active_fill
+                    } else {
+                        tokens.pane_card
+                    })
+                    .hover(|s| s.bg(tokens.hover_fill).border_color(tokens.line_hi))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.state.nav = NavSection::Search;
+                        this.state.full_page_recovery = None;
+                        this.state.album_detail_open = false;
+                        this.state.grid_showing_detail = false;
+                        let handle = this.search_input.read(cx).focus_handle().clone();
+                        handle.focus(window);
+                        this.sync_leaf_views(cx);
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(icon(Icon::Search, 14.0, tokens.ink_secondary))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .text_size(px(13.0))
+                                    .text_color(if query.is_empty() {
+                                        tokens.ink_faint
+                                    } else {
+                                        tokens.ink_primary
+                                    })
+                                    .child_ellipsis(placeholder_text),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(10.0))
+                            .text_color(tokens.ink_faint)
+                            .child("Ctrl+K"),
+                    ),
+            )
+            .into_any_element()
+    }
+
     fn render_sidebar_nav(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
-        let mut nav_list = div().flex().flex_col().gap(px(2.0)).px(px(10.0));
-        for section in NavSection::ALL {
+        let mut nav_list = div().flex().flex_col().gap(px(3.0)).px(px(14.0));
+        for section in SIDEBAR_NAV {
             let active = self.state.nav == section && self.state.full_page_recovery.is_none();
-            let (fg, bg, weight) = if active {
-                (tokens.ink_primary, tokens.active_fill, FontWeight::SEMIBOLD)
+            let (fg, icon_fg, bg, weight) = if active {
+                (
+                    tokens.ink_primary,
+                    tokens.accent,
+                    tokens.active_fill,
+                    FontWeight::SEMIBOLD,
+                )
             } else {
                 (
+                    tokens.ink_secondary,
                     tokens.ink_secondary,
                     gpui::transparent_black(),
                     FontWeight::MEDIUM,
@@ -116,14 +214,13 @@ impl TimbreApp {
             nav_list = nav_list.child(
                 div()
                     .id(SharedString::from(format!("nav-{}", section.label())))
-                    .relative()
                     .w_full()
-                    .h(px(34.0))
-                    .px(px(10.0))
-                    .rounded(px(2.0))
+                    .h(px(36.0))
+                    .px(px(11.0))
+                    .rounded(px(9.0))
                     .flex()
                     .items_center()
-                    .justify_between()
+                    .gap(px(11.0))
                     .bg(bg)
                     .text_size(px(13.5))
                     .font_weight(weight)
@@ -133,159 +230,17 @@ impl TimbreApp {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.state.nav = section;
                         this.state.full_page_recovery = None;
+                        this.state.album_detail_open = false;
                         this.state.grid_showing_detail = false;
-                        if section == NavSection::Search {
-                            let handle = this.search_input.read(cx).focus_handle().clone();
-                            handle.focus(window);
-                        } else {
-                            this.focus.focus(window);
-                        }
+                        this.focus.focus(window);
                         this.sync_leaf_views(cx);
                         cx.notify();
                     }))
-                    .child(active_row_tick(34.0, active, tokens))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(10.0))
-                            .min_w(px(0.0))
-                            .child(icon(section.icon(), 16.0, fg))
-                            .child(section.label()),
-                    )
-                    .when(section == NavSection::Search, |row| {
-                        row.child(
-                            div()
-                                .text_size(px(10.5))
-                                .text_color(tokens.ink_faint)
-                                .child("Ctrl+K"),
-                        )
-                    }),
+                    .child(icon(section.icon(), 16.0, icon_fg))
+                    .child(section.label()),
             );
         }
         nav_list.into_any_element()
-    }
-
-    fn render_sidebar_pinned(
-        &mut self,
-        tokens: &ThemeTokens,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let (heading, albums): (&'static str, Vec<Album>) = if self.state.favorite_albums.is_empty()
-        {
-            (
-                "QUICK ACCESS",
-                self.state.albums.iter().take(4).cloned().collect(),
-            )
-        } else {
-            (
-                "PINNED",
-                self.state.favorite_albums.iter().take(4).cloned().collect(),
-            )
-        };
-
-        let mut section = div()
-            .flex_1()
-            .min_h(px(0.0))
-            .overflow_hidden()
-            .pt(px(16.0))
-            .px(px(10.0))
-            .flex()
-            .flex_col()
-            .gap(px(2.0));
-        if albums.is_empty() {
-            return section.into_any_element();
-        }
-        section = section.child(
-            div()
-                .px(px(10.0))
-                .pb(px(4.0))
-                .text_size(px(10.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(tokens.ink_faint)
-                .child(heading),
-        );
-        for (idx, album) in albums.into_iter().enumerate() {
-            section = section.child(self.render_pinned_album_row(idx, &album, tokens, cx));
-        }
-        section.into_any_element()
-    }
-
-    fn render_pinned_album_row(
-        &mut self,
-        idx: usize,
-        album: &Album,
-        tokens: &ThemeTokens,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let theme = self.state.theme;
-        let active = self.state.nav == NavSection::Albums
-            && self.state.selected_album_id.as_ref() == Some(&album.id);
-        let art = self.cover_image(album.cover_art_id.as_ref(), false, cx);
-        let aid = album.id.clone();
-        let sub = if album.display_artist.trim().is_empty() {
-            format_track_count(usize::try_from(album.song_count).unwrap_or(0))
-        } else {
-            album.display_artist.clone()
-        };
-
-        div()
-            .id(SharedString::from(format!("side-pin-{idx}")))
-            .relative()
-            .w_full()
-            .h(px(44.0))
-            .px(px(10.0))
-            .rounded(px(2.0))
-            .bg(if active {
-                tokens.active_fill
-            } else {
-                gpui::transparent_black()
-            })
-            .hover(|s| s.bg(tokens.hover_fill))
-            .flex()
-            .items_center()
-            .gap(px(9.0))
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.state.nav = NavSection::Albums;
-                this.state.full_page_recovery = None;
-                this.state.grid_showing_detail = true;
-                this.focus.focus(window);
-                this.action_select_album(aid.clone(), cx);
-                cx.notify();
-            }))
-            .child(active_row_tick(44.0, active, tokens))
-            .child(render_cover_box(
-                art,
-                album.id.as_str(),
-                &album.name,
-                32.0,
-                2.0,
-                false,
-                theme,
-                tokens,
-            ))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .text_size(px(12.5))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(tokens.ink_primary)
-                            .child_ellipsis(album.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(tokens.ink_secondary)
-                            .child_ellipsis(sub),
-                    ),
-            )
-            .into_any_element()
     }
 
     fn render_sidebar_footer(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
@@ -298,7 +253,7 @@ impl TimbreApp {
             .to_owned();
 
         div()
-            .px(px(12.0))
+            .px(px(14.0))
             .py(px(10.0))
             .border_t_1()
             .border_color(tokens.line)
@@ -310,7 +265,7 @@ impl TimbreApp {
                 div()
                     .flex_1()
                     .min_w(px(0.0))
-                    .text_size(px(11.0))
+                    .text_size(px(11.5))
                     .text_color(tokens.ink_faint)
                     .child_ellipsis(user_label),
             )

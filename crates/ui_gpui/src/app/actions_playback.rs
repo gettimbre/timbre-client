@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use timbre_client_core::StepPrevious;
 use timbre_client_kernel::{
-    ClockSnapshot, Fallible, Level, LogValue, PlaybackState, Track, TrackId,
+    AlbumId, ClockSnapshot, Fallible, Level, LogValue, PlaybackState, Track, TrackId,
 };
 
 impl TimbreApp {
@@ -168,7 +168,6 @@ impl TimbreApp {
         self.drawer_lyrics.update(cx, |_, cx| cx.notify());
         self.expand_lyrics.update(cx, |_, cx| cx.notify());
         self.scrubber.update(cx, |_, cx| cx.notify());
-        self.expand_scrubber.update(cx, |_, cx| cx.notify());
     }
 
     pub(crate) fn action_preview_volume(&mut self, volume: f32) {
@@ -298,6 +297,39 @@ impl TimbreApp {
         .detach();
 
         self.load_lyrics_for_track(track.id, track_key, cx);
+    }
+
+    pub(crate) fn action_play_album(&mut self, album_id: AlbumId, cx: &mut Context<Self>) {
+        if let Some(detail) = &self.state.selected_album
+            && detail.album.id == album_id
+            && !detail.tracks.items.is_empty()
+        {
+            let tracks = detail.tracks.items.clone();
+            self.action_play_tracks(tracks, 0, false, cx);
+            return;
+        }
+        let host = Arc::clone(&self.host);
+        let requested_id = album_id.clone();
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { host.album_detail(&album_id) })
+                .await;
+            let _ = this.update(cx, |app, cx| match res {
+                Ok(detail) => {
+                    let tracks = detail.tracks.items.clone();
+                    app.state.selected_album_id = Some(requested_id);
+                    app.state.selected_album = Some(detail);
+                    if tracks.is_empty() {
+                        cx.notify();
+                    } else {
+                        app.action_play_tracks(tracks, 0, false, cx);
+                    }
+                }
+                Err(err) => app.route_failure(&err, cx),
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn active_duration_ms(&self) -> u64 {

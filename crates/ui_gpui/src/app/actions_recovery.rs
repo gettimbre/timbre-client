@@ -131,6 +131,8 @@ impl TimbreApp {
             RecoveryAction::BackToAlbums => {
                 self.state.full_page_recovery = None;
                 self.state.nav = NavSection::Albums;
+                self.state.album_detail_open = false;
+                self.state.grid_showing_detail = false;
                 self.sync_leaf_views(cx);
                 cx.notify();
             }

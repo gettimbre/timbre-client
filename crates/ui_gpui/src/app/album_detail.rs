@@ -1,6 +1,6 @@
-//! Ultrawide-ergonomic (`max-w: 1160px`, left-aligned) Album Detail hero
-//! using a unified Round 5 asymmetric cover-on-left layout for both real
-//! artwork and generative Swiss sleeves.
+//! Wide cinematic `Album Detail` view (`max-w: 1080px`) with `196x196`
+//! `10px` cover/satin sleeve, smooth satin `Play/Pause` CTA, `Shuffle`,
+//! `Lyrics`, coral `Favorite`, and `Download` controls.
 
 use crate::app::TimbreApp;
 use crate::app::cover_art::render_cover_box;
@@ -8,15 +8,15 @@ use crate::app::ellipsis::EllipsisExt;
 use crate::app::state::{
     NavSection, format_album_runtime, format_audio_tag, format_track_count, join_meta_parts,
 };
-use crate::app::widgets::{format_tag_badge, primary_icon_button, square_icon_button};
+use crate::app::widgets::{primary_icon_button, secondary_icon_button, square_icon_button};
 use crate::icons::Icon;
-use crate::theme::{ThemeTokens, tokens_for};
+use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px};
-use timbre_client_kernel::{Album, FavoriteKind, Track};
+use timbre_client_kernel::{Album, FavoriteKind, PlaybackState, Track};
 
 impl TimbreApp {
     pub(crate) fn render_album_detail_stage(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let tokens = tokens_for(self.state.theme);
+        let tokens = self.theme_tokens(cx);
         let Some(detail) = self.state.selected_album.clone() else {
             return div()
                 .size_full()
@@ -42,15 +42,17 @@ impl TimbreApp {
             .size_full()
             .min_w(px(0.0))
             .overflow_y_scroll()
-            .px(px(28.0))
-            .py(px(24.0))
+            .px(px(32.0))
+            .pt(px(8.0))
+            .pb(px(28.0))
             .child(
                 div()
                     .w_full()
-                    .max_w(px(1160.0))
+                    .max_w(px(1080.0))
                     .min_w(px(0.0))
                     .flex()
                     .flex_col()
+                    .gap(px(22.0))
                     .child(hero)
                     .child(track_list),
             )
@@ -67,24 +69,22 @@ impl TimbreApp {
         let theme = self.state.theme;
         let hero_img = self.cover_image(album.cover_art_id.as_ref(), true, cx);
         let audio_tag = tracks.first().and_then(|t| format_audio_tag(t, false));
-        let actions = self.render_album_hero_actions(album, tracks, audio_tag, tokens, cx);
-        let meta_col = render_album_hero_meta(album, tracks, actions, tokens, cx);
+        let actions = self.render_album_hero_actions(album, tracks, tokens, cx);
+        let meta_col =
+            render_album_hero_meta(album, tracks, audio_tag.as_deref(), actions, tokens, cx);
 
         div()
             .w_full()
             .min_w(px(0.0))
             .flex()
             .items_end()
-            .gap(px(24.0))
-            .pb(px(22.0))
-            .border_b_1()
-            .border_color(tokens.line)
+            .gap(px(26.0))
             .child(render_cover_box(
                 hero_img,
                 album.id.as_str(),
                 &album.name,
-                156.0,
-                4.0,
+                196.0,
+                10.0,
                 true,
                 theme,
                 tokens,
@@ -97,11 +97,15 @@ impl TimbreApp {
         &self,
         album: &Album,
         tracks: &[Track],
-        audio_tag: Option<String>,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let album_fav = self.is_favorite(FavoriteKind::Album, album.id.as_str());
+        let is_active_album = self
+            .playback
+            .active_track()
+            .is_some_and(|t| t.album_id == album.id);
+        let playing_here = is_active_album && self.state.playback_state == PlaybackState::Playing;
         let all_offline = !tracks.is_empty()
             && tracks
                 .iter()
@@ -112,24 +116,43 @@ impl TimbreApp {
         let aid_dl = album.id.clone();
 
         div()
-            .pt(px(8.0))
+            .pt(px(12.0))
             .flex()
             .flex_wrap()
             .items_center()
-            .gap(px(8.0))
+            .gap(px(9.0))
             .child(
-                primary_icon_button("al-play-btn", Icon::Play, "Play", tokens).on_click(
-                    cx.listener(move |this, _, _, cx| {
+                primary_icon_button(
+                    "al-play-btn",
+                    if playing_here {
+                        Icon::Pause
+                    } else {
+                        Icon::Play
+                    },
+                    if playing_here { "Pause" } else { "Play" },
+                    tokens,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if is_active_album {
+                        this.action_toggle_play(cx);
+                    } else {
                         this.action_play_tracks(tracks_play.clone(), 0, false, cx);
-                    }),
-                ),
+                    }
+                })),
             )
             .child(
-                square_icon_button("al-shf-btn", Icon::Shuffle, false, tokens).on_click(
-                    cx.listener(move |this, _, _, cx| {
+                secondary_icon_button("al-shf-btn", Icon::Shuffle, "Shuffle", false, tokens)
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         this.action_play_tracks(tracks_shf.clone(), 0, true, cx);
-                    }),
-                ),
+                    })),
+            )
+            .child(
+                secondary_icon_button("al-lyrics-btn", Icon::Lyrics, "Lyrics", false, tokens)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.state.expand_open = true;
+                        this.focus.focus(window);
+                        cx.notify();
+                    })),
             )
             .child(
                 square_icon_button(
@@ -164,9 +187,6 @@ impl TimbreApp {
                     })),
                 )
             })
-            .when_some(audio_tag, |row, tag| {
-                row.child(format_tag_badge(&tag, tokens))
-            })
             .into_any_element()
     }
 }
@@ -174,6 +194,7 @@ impl TimbreApp {
 fn render_album_hero_meta(
     album: &Album,
     tracks: &[Track],
+    audio_tag: Option<&str>,
     actions: AnyElement,
     tokens: &ThemeTokens,
     cx: &mut Context<TimbreApp>,
@@ -181,16 +202,20 @@ fn render_album_hero_meta(
     let track_count_str = format_track_count(tracks.len());
     let runtime_str = format_album_runtime(album.duration_ms);
     let year_str = album.year.map_or_default(|y| y.to_string());
-    let genre_str = album
+    let eyebrow = album
         .genres
         .first()
-        .map_or("", String::as_str)
-        .to_ascii_uppercase();
-    let eyebrow = join_meta_parts(&["ALBUM", &genre_str]);
+        .filter(|g| !g.trim().is_empty())
+        .map_or_else(|| "ALBUM".to_owned(), |g| g.to_ascii_uppercase());
 
     let primary_artist_id = album.credits.first().map(|c| c.artist_id.clone());
     let artist_name = album.display_artist.trim().to_owned();
-    let sub_parts = join_meta_parts(&[&year_str, &track_count_str, &runtime_str]);
+    let sub_parts = join_meta_parts(&[
+        &year_str,
+        &track_count_str,
+        &runtime_str,
+        audio_tag.unwrap_or_default(),
+    ]);
     let suffix = if artist_name.is_empty() {
         sub_parts
     } else if sub_parts.is_empty() {
@@ -202,20 +227,21 @@ fn render_album_hero_meta(
     div()
         .flex_1()
         .min_w(px(0.0))
+        .pb(px(2.0))
         .flex()
         .flex_col()
-        .gap(px(6.0))
+        .gap(px(7.0))
         .child(
             div()
                 .text_size(px(11.0))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(tokens.ink_secondary)
+                .text_color(tokens.ink_faint)
                 .child_ellipsis(eyebrow),
         )
         .child(
             div()
-                .text_size(px(30.0))
-                .line_height(px(35.0))
+                .text_size(px(32.0))
+                .line_height(px(36.0))
                 .font_weight(FontWeight::BOLD)
                 .text_color(tokens.ink_primary)
                 .child(album.name.clone()),
@@ -230,14 +256,16 @@ fn render_album_hero_meta(
                     row.child(
                         div()
                             .id("al-detail-artist")
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(tokens.ink_secondary)
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(tokens.ink_primary)
                             .cursor_pointer()
-                            .hover(|s| s.text_color(tokens.ink_primary))
+                            .hover(|s| s.opacity(0.82))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(ar_id) = primary_artist_id.clone() {
                                     this.state.nav = NavSection::Artists;
+                                    this.state.album_detail_open = false;
+                                    this.state.grid_showing_detail = false;
                                     this.action_select_artist(ar_id, cx);
                                     cx.notify();
                                 }
@@ -248,8 +276,8 @@ fn render_album_hero_meta(
                 .when(!suffix.is_empty(), |row| {
                     row.child(
                         div()
-                            .text_size(px(12.5))
-                            .text_color(tokens.ink_faint)
+                            .text_size(px(13.5))
+                            .text_color(tokens.ink_secondary)
                             .child(suffix),
                     )
                 }),

@@ -1,13 +1,13 @@
-//! Right Drawer Queue panel with Round 5 `NOW PLAYING` + `UP NEXT` sections,
-//! aligned timestamps, active `2x18` tick, and hover-only reorder/remove tools.
+//! Right Drawer Queue panel with `NOW PLAYING` + `UP NEXT` sections,
+//! aligned timestamps, `8px` tinted active card, and hover-only reorder/remove tools.
 
 use crate::app::TimbreApp;
 use crate::app::cover_art::render_cover_box;
 use crate::app::ellipsis::EllipsisExt;
 use crate::app::state::format_duration_ms;
-use crate::app::widgets::{active_row_tick, borderless_icon_button, render_equalizer_bars};
+use crate::app::widgets::{borderless_icon_button, render_equalizer_bars};
 use crate::icons::Icon;
-use crate::theme::{ThemeTokens, tokens_for};
+use crate::theme::ThemeTokens;
 use gpui::{
     AnyElement, Context, FontWeight, RenderImage, SharedString, WeakEntity, div, prelude::*, px,
     uniform_list,
@@ -29,7 +29,7 @@ struct QueueRowData {
 
 impl TimbreApp {
     pub(crate) fn render_queue_panel(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let tokens = tokens_for(self.state.theme);
+        let tokens = self.theme_tokens(cx);
         let theme = self.state.theme;
         let visible_ids = self.playback.queue().visible_tracks();
         let current_idx = self.playback.queue().current_index();
@@ -71,7 +71,7 @@ impl TimbreApp {
 
         div()
             .size_full()
-            .p(px(8.0))
+            .p(px(10.0))
             .flex()
             .flex_col()
             .gap(px(6.0))
@@ -194,26 +194,24 @@ fn render_now_playing_card(
     let v_jump = view.clone();
     div()
         .id("q-now-playing")
-        .relative()
         .w_full()
-        .h(px(52.0))
+        .h(px(54.0))
         .px(px(10.0))
-        .rounded(px(3.0))
-        .bg(tokens.active_fill)
+        .rounded(px(8.0))
+        .bg(tokens.accent_soft_fill)
         .flex()
         .items_center()
-        .gap(px(9.0))
+        .gap(px(10.0))
         .cursor_pointer()
         .on_click(move |_, _, cx| {
             let _ = v_jump.update(cx, |app, cx| app.action_jump_queue(q_idx, cx));
         })
-        .child(active_row_tick(52.0, true, tokens))
         .child(render_cover_box(
             art,
             &row.album_id,
             &row.album_title,
             34.0,
-            2.0,
+            6.0,
             false,
             theme,
             tokens,
@@ -251,11 +249,11 @@ fn render_upcoming_row(
         .w_full()
         .h(px(50.0))
         .px(px(10.0))
-        .rounded(px(2.0))
+        .rounded(px(8.0))
         .hover(|s| s.bg(tokens.hover_fill))
         .flex()
         .items_center()
-        .gap(px(9.0))
+        .gap(px(10.0))
         .cursor_pointer()
         .on_click(move |_, _, cx| {
             let _ = v_jump.update(cx, |app, cx| app.action_jump_queue(q_idx, cx));
@@ -265,7 +263,7 @@ fn render_upcoming_row(
             &row.album_id,
             &row.album_title,
             34.0,
-            2.0,
+            6.0,
             false,
             theme,
             tokens,

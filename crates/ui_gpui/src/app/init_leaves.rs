@@ -21,15 +21,11 @@ pub(crate) struct LeafViews {
     pub(crate) recovery_banner_sphere: Entity<SphereView>,
     pub(crate) search_bar_sphere: Entity<SphereView>,
     pub(crate) search_empty_sphere: Entity<SphereView>,
-    pub(crate) expand_sphere: Entity<SphereView>,
     pub(crate) drawer_lyrics: Entity<LyricsView>,
     pub(crate) expand_lyrics: Entity<LyricsView>,
     pub(crate) scrubber: Entity<ScrubberView>,
-    pub(crate) expand_scrubber: Entity<ScrubberView>,
     pub(crate) bar_elapsed_label: Entity<ClockLabelView>,
     pub(crate) bar_duration_label: Entity<ClockLabelView>,
-    pub(crate) expand_elapsed_label: Entity<ClockLabelView>,
-    pub(crate) expand_duration_label: Entity<ClockLabelView>,
 }
 
 pub(crate) struct InputEntities {
@@ -63,16 +59,11 @@ pub(crate) fn create_leaf_views(
         v.set_secs(initial_elapsed_secs, cx);
         v
     });
-    let expand_elapsed_label = cx.new(|cx| {
-        let mut v = ClockLabelView::new(theme, false);
-        v.set_secs(initial_elapsed_secs, cx);
-        v
-    });
 
     LeafViews {
         ambient: cx.new(|_| AmbientView::new(theme, None, true)),
         brand_sphere: new_sphere("app-brand-sphere", sphere_mode, 24.0, theme, cx),
-        onboarding_sphere: new_sphere("onboarding-sphere", SphereMode::Exploring, 56.0, theme, cx),
+        onboarding_sphere: new_sphere("onboarding-sphere", SphereMode::Exploring, 76.0, theme, cx),
         recovery_full_sphere: new_sphere(
             "recovery-full-sphere",
             SphereMode::Offline,
@@ -103,7 +94,6 @@ pub(crate) fn create_leaf_views(
             theme,
             cx,
         ),
-        expand_sphere: new_sphere("expand-sphere", sphere_mode, 22.0, theme, cx),
         drawer_lyrics: cx.new(|_| {
             LyricsView::with_options(
                 "drawer-lyrics",
@@ -123,8 +113,8 @@ pub(crate) fn create_leaf_views(
                 empty_lyrics,
                 Arc::clone(&clock),
                 theme,
-                28.0,
-                52.0,
+                30.0,
+                56.0,
                 Some(Arc::clone(&seek_cb)),
             )
         }),
@@ -136,12 +126,8 @@ pub(crate) fn create_leaf_views(
                 Arc::clone(&seek_cb),
             )
         }),
-        expand_scrubber: cx
-            .new(|_| ScrubberView::with_on_seek("exp-scrubber", clock, theme, seek_cb)),
         bar_elapsed_label,
         bar_duration_label: cx.new(|_| ClockLabelView::new(theme, true)),
-        expand_elapsed_label,
-        expand_duration_label: cx.new(|_| ClockLabelView::new(theme, true)),
     }
 }
 
@@ -191,8 +177,8 @@ pub(crate) fn create_inputs(
                 placeholder: "https://127.0.0.1:4533",
                 initial: initial_url,
                 masked: false,
-                embedded: false,
-                radius_px: 4.0,
+                embedded: true,
+                radius_px: 10.0,
             },
             theme,
             window,
@@ -204,8 +190,8 @@ pub(crate) fn create_inputs(
                 placeholder: "Device key (tbk_...)",
                 initial: String::new(),
                 masked: true,
-                embedded: false,
-                radius_px: 4.0,
+                embedded: true,
+                radius_px: 10.0,
             },
             theme,
             window,
@@ -218,7 +204,7 @@ pub(crate) fn create_inputs(
                 initial: String::new(),
                 masked: false,
                 embedded: true,
-                radius_px: 8.0,
+                radius_px: 9.0,
             },
             theme,
             window,
@@ -231,7 +217,7 @@ pub(crate) fn create_inputs(
                 initial: String::new(),
                 masked: false,
                 embedded: false,
-                radius_px: 4.0,
+                radius_px: 9.0,
             },
             theme,
             window,
@@ -254,6 +240,7 @@ impl TimbreApp {
     pub(crate) fn sync_leaf_views(&self, cx: &mut Context<Self>) {
         let theme = self.state.theme;
         let pal = self.active_song_palette(cx);
+        let accent_pal = self.effective_track_palette(cx);
         let sphere_mode = self
             .state
             .active_sphere_mode(self.playback.is_fallback_active());
@@ -299,22 +286,17 @@ impl TimbreApp {
             (&self.recovery_banner_sphere, banner_mode),
             (&self.search_bar_sphere, search_mode),
             (&self.search_empty_sphere, SphereMode::Drifting),
-            (&self.expand_sphere, sphere_mode),
         ] {
-            entity.update(cx, |v, cx| v.set_state(mode, theme, true, cx));
+            entity.update(cx, |v, cx| {
+                v.set_state_with_palette(mode, theme, accent_pal, true, cx);
+            });
         }
         for v in [&self.drawer_lyrics, &self.expand_lyrics] {
             v.update(cx, |v, cx| v.set_theme(theme, cx));
         }
-        for v in [&self.scrubber, &self.expand_scrubber] {
-            v.update(cx, |v, cx| v.set_theme(theme, cx));
-        }
-        for v in [
-            &self.bar_elapsed_label,
-            &self.bar_duration_label,
-            &self.expand_elapsed_label,
-            &self.expand_duration_label,
-        ] {
+        self.scrubber
+            .update(cx, |v, cx| v.set_theme_and_palette(theme, accent_pal, cx));
+        for v in [&self.bar_elapsed_label, &self.bar_duration_label] {
             v.update(cx, |v, cx| v.set_theme(theme, cx));
         }
         for input in [
@@ -323,7 +305,9 @@ impl TimbreApp {
             &self.search_input,
             &self.new_playlist_input,
         ] {
-            input.update(cx, |input, cx| input.set_theme(theme, cx));
+            input.update(cx, |input, cx| {
+                input.set_theme_and_palette(theme, accent_pal, cx);
+            });
         }
     }
 }

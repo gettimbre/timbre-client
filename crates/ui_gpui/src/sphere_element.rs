@@ -4,15 +4,15 @@
 //! paints crisp foreshortened quads via `window.paint_quad` with zero bitmap
 //! upscaling and zero `Entity::notify()` rebuilds.
 
-use crate::theme::tokens_for;
+use crate::theme::tokens_for_with_palette;
 use gpui::{
-    App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement, LayoutId,
-    Length, Pixels, Style, Window, fill, point, px, size,
+    App, Bounds, Corners, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
+    LayoutId, Length, Pixels, Style, Window, fill, point, px, size,
 };
 use std::panic::Location;
 use std::time::Instant;
 use timbre_client_core::{SphereProjector, SphereQuad};
-use timbre_client_kernel::{SphereMode, ThemeMode};
+use timbre_client_kernel::{SmokedPalette, SphereMode, ThemeMode};
 
 struct SphereState {
     started_at: Instant,
@@ -34,6 +34,7 @@ pub struct MatrixSphereElement {
     mode: SphereMode,
     size_px: f32,
     theme: ThemeMode,
+    song_palette: Option<SmokedPalette>,
     animate: bool,
 }
 
@@ -45,8 +46,16 @@ impl MatrixSphereElement {
             mode,
             size_px: size_px.max(8.0),
             theme,
+            song_palette: None,
             animate: true,
         }
+    }
+
+    /// Tint active crests from the current album palette when `theme` is `Song` or `Light`.
+    #[must_use]
+    pub fn palette(mut self, song_palette: Option<SmokedPalette>) -> Self {
+        self.song_palette = song_palette;
+        self
     }
 
     /// Control whether animation frames continue to be requested.
@@ -115,7 +124,7 @@ impl Element for MatrixSphereElement {
             return;
         };
         let mode = self.mode;
-        let tokens = tokens_for(self.theme);
+        let tokens = tokens_for_with_palette(self.theme, self.song_palette);
         let animate = self.animate;
 
         window.with_element_state::<SphereState, ()>(global_id, |prev, window| {
@@ -132,7 +141,11 @@ impl Element for MatrixSphereElement {
                 } else {
                     tokens.sphere_ink
                 };
-                window.paint_quad(fill(quad_bounds, base_color.opacity(tile.alpha)));
+                let radius = (f32::from(quad_bounds.size.width) * 0.28).min(2.5);
+                window.paint_quad(
+                    fill(quad_bounds, base_color.opacity(tile.alpha))
+                        .corner_radii(Corners::all(px(radius))),
+                );
             }
 
             if animate {
