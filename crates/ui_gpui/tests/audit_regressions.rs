@@ -6,8 +6,8 @@ use timbre_client_kernel::{
 };
 use timbre_ui_gpui::app::art_cache::{THUMB_ART_SIZE_PX, decode_to_render_image};
 use timbre_ui_gpui::app::state::{
-    AppViewState, album_sort_short_label, format_album_runtime, format_track_count,
-    join_meta_parts, next_album_sort,
+    AppViewState, album_sort_short_label, format_album_count, format_album_runtime, format_count,
+    format_track_count, join_meta_parts, next_album_sort,
 };
 use timbre_ui_gpui::host::{SavedServer, derive_server_id};
 
@@ -134,16 +134,23 @@ fn apply_failure_uses_recovery_offline_count_and_reset_clears_server_state() {
 
 #[test]
 fn editorial_album_formatters_and_sort_cycle_handle_singular_runtime_and_empty_parts() {
-    assert_eq!(format_track_count(0), "0 tracks");
-    assert_eq!(format_track_count(1), "1 track");
-    assert_eq!(format_track_count(12), "12 tracks");
+    assert_eq!(format_count(0), "0");
+    assert_eq!(format_count(999), "999");
+    assert_eq!(format_count(36_221), "36,221");
+    assert_eq!(format_album_count(1), "1 album");
+    assert_eq!(format_album_count(4_381), "4,381 albums");
+    assert_eq!(format_track_count(0), "0 songs");
+    assert_eq!(format_track_count(1), "1 song");
+    assert_eq!(format_track_count(12), "12 songs");
+    assert_eq!(format_track_count(36_221), "36,221 songs");
     assert_eq!(format_album_runtime(25_000), "< 1 min");
     assert_eq!(format_album_runtime(1_680_000), "28 min");
     assert_eq!(format_album_runtime(7_364_000), "2h 02m");
     assert_eq!(
-        join_meta_parts(&["", "2013", " ", "1 track"]),
-        "2013  \u{00b7}  1 track"
+        join_meta_parts(&["", "2013", " ", "1 song"]),
+        "2013  \u{00b7}  1 song"
     );
+    assert_eq!(AppViewState::default().album_sort, AlbumSort::Newest);
     assert_eq!(album_sort_short_label(AlbumSort::Name), "A-Z");
     assert_eq!(next_album_sort(AlbumSort::Name), AlbumSort::Newest);
     assert_eq!(next_album_sort(AlbumSort::Year), AlbumSort::Name);

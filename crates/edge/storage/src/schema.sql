@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS tracks (
 );
 
 CREATE INDEX IF NOT EXISTS idx_tracks_album ON tracks(album_id);
+CREATE INDEX IF NOT EXISTS idx_tracks_browse ON tracks((artist_name = ''), artist_name COLLATE NOCASE, album_title COLLATE NOCASE, disc_number, track_number);
 
 CREATE TABLE IF NOT EXISTS playlists (
     id TEXT PRIMARY KEY,

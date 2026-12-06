@@ -164,15 +164,15 @@ impl SmokedPalette {
 
     /// Default obsidian graphite smoke palette (`Mono`).
     pub const MONO_DARK: Self = Self::new(
-        Rgb::new(54, 58, 68),
-        Rgb::new(36, 38, 46),
-        Rgb::new(78, 82, 94),
+        Rgb::new(36, 40, 50),
+        Rgb::new(18, 21, 28),
+        Rgb::new(50, 55, 66),
     );
 
     /// Default cool pearl-fog mist palette (`Light`).
     pub const MONO_LIGHT: Self = Self::new(
-        Rgb::new(214, 218, 228),
-        Rgb::new(228, 231, 238),
-        Rgb::new(196, 202, 216),
+        Rgb::new(241, 242, 245),
+        Rgb::new(247, 248, 250),
+        Rgb::new(236, 238, 244),
     );
 }

@@ -1,19 +1,21 @@
-//! Search result filtering and `TOP RESULT + TRACKS + ALBUMS` Lumina Stage cards.
+//! Search result filtering and `Top result + Tracks + Albums` cards.
 
 use crate::app::TimbreApp;
+use crate::app::albums_grid::{GalleryCardArgs, render_gallery_album_card};
+use crate::app::art_cache::ArtSize;
 use crate::app::cover_art::render_cover_box;
 use crate::app::ellipsis::EllipsisExt;
 use crate::app::state::{
     AppViewState, NavSection, SearchFilter, format_album_runtime, format_duration_ms,
     format_track_count, join_meta_parts,
 };
-use crate::app::widgets::primary_icon_button;
+use crate::app::widgets::{primary_icon_button, with_tnum};
 use crate::icons::Icon;
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px};
 use std::collections::HashSet;
 use timbre_client_core::fold_text;
-use timbre_client_kernel::{Album, SearchEntry, TrackId};
+use timbre_client_kernel::{Album, PlaybackState, SearchEntry, TrackId};
 
 pub(crate) fn collect_search_matches(
     state: &AppViewState,
@@ -97,7 +99,7 @@ impl TimbreApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.state.theme;
-        let art = self.cover_image(album.cover_art_id.as_ref(), false, cx);
+        let art = self.cover_image(album.cover_art_id.as_ref(), ArtSize::Thumb, cx);
         let aid = album.id.clone();
         let year_str = album.year.map_or_default(|y| y.to_string());
         let tr_str = format_track_count(usize::try_from(album.song_count).unwrap_or(0));
@@ -107,11 +109,9 @@ impl TimbreApp {
         div()
             .id("srch-top-album")
             .p(px(18.0))
-            .rounded(px(12.0))
-            .border_1()
-            .border_color(tokens.line)
-            .bg(tokens.pane_card)
-            .hover(|s| s.border_color(tokens.line_hi).bg(tokens.active_fill))
+            .rounded(px(10.0))
+            .bg(tokens.control_fill)
+            .hover(|s| s.bg(tokens.active_fill))
             .flex()
             .flex_col()
             .gap(px(12.0))
@@ -128,7 +128,7 @@ impl TimbreApp {
                 album.id.as_str(),
                 &album.name,
                 88.0,
-                9.0,
+                8.0,
                 false,
                 theme,
                 tokens,
@@ -182,11 +182,11 @@ impl TimbreApp {
             })
             .collect();
 
-        let mut track_rows = div().w_full().flex().flex_col().gap(px(3.0));
+        let mut track_rows = div().w_full().flex().flex_col().gap(px(2.0));
         for (idx, (hit, meta)) in entries.into_iter().enumerate() {
             let tid = hit.id.clone();
             let (alb_id, art_id, dur_ms) = meta.unwrap_or_else(|| (hit.album.clone(), None, 0));
-            let art = self.cover_image(art_id.as_ref(), false, cx);
+            let art = self.cover_image(art_id.as_ref(), ArtSize::Mini, cx);
             let sub = join_meta_parts(&[&hit.artist, &hit.album]);
 
             track_rows = track_rows.child(
@@ -205,7 +205,7 @@ impl TimbreApp {
                         this.action_play_track_id(tid.clone(), cx);
                     }))
                     .child(render_cover_box(
-                        art, &alb_id, &hit.album, 36.0, 6.0, false, theme, tokens,
+                        art, &alb_id, &hit.album, 36.0, 5.0, false, theme, tokens,
                     ))
                     .child(
                         div()
@@ -222,17 +222,14 @@ impl TimbreApp {
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.5))
+                                    .text_size(px(12.0))
                                     .text_color(tokens.ink_secondary)
                                     .child_ellipsis(sub),
                             ),
                     )
                     .when(dur_ms > 0, |r| {
                         r.child(
-                            div()
-                                .flex_shrink_0()
-                                .text_xs()
-                                .text_color(tokens.ink_faint)
+                            with_tnum(div().flex_shrink_0().text_xs().text_color(tokens.ink_faint))
                                 .child(format_duration_ms(dur_ms)),
                         )
                     }),
@@ -248,60 +245,28 @@ impl TimbreApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.state.theme;
-        let mut album_cards = div().flex().flex_wrap().gap(px(14.0));
+        let active_album_id = self.playback.active_track().map(|t| t.album_id.clone());
+        let is_playing = self.state.playback_state == PlaybackState::Playing;
+        let view = cx.entity().downgrade();
+
+        let mut album_cards = div().flex().flex_wrap().gap(px(24.0));
         for (idx, al) in albums.iter().enumerate() {
-            let art = self.cover_image(al.cover_art_id.as_ref(), false, cx);
-            let aid = al.id.clone();
-            let sub = if al.display_artist.trim().is_empty() {
-                join_meta_parts(&[
-                    &format_track_count(usize::try_from(al.song_count).unwrap_or(0)),
-                    &format_album_runtime(al.duration_ms),
-                ])
-            } else {
-                al.display_artist.clone()
-            };
-            album_cards = album_cards.child(
-                div()
-                    .id(SharedString::from(format!("srch-al-{idx}")))
-                    .w(px(164.0))
-                    .p(px(8.0))
-                    .rounded(px(10.0))
-                    .hover(|s| s.bg(tokens.hover_fill))
-                    .flex()
-                    .flex_col()
-                    .gap(px(7.0))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.state.nav = NavSection::Albums;
-                        this.state.album_detail_open = true;
-                        this.state.grid_showing_detail = true;
-                        this.action_select_album(aid.clone(), cx);
-                        cx.notify();
-                    }))
-                    .child(render_cover_box(
-                        art,
-                        al.id.as_str(),
-                        &al.name,
-                        148.0,
-                        10.0,
-                        false,
-                        theme,
-                        tokens,
-                    ))
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(tokens.ink_primary)
-                            .child_ellipsis(al.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(tokens.ink_secondary)
-                            .child_ellipsis(sub),
-                    ),
-            );
+            let art = self.cover_image(al.cover_art_id.as_ref(), ArtSize::Thumb, cx);
+            let is_active = active_album_id.as_ref() == Some(&al.id);
+            album_cards = album_cards.child(render_gallery_album_card(
+                "srch-al",
+                idx,
+                &GalleryCardArgs {
+                    album: al,
+                    art,
+                    cover_side: 176.0,
+                    is_active_album: is_active,
+                    is_playing,
+                    theme,
+                    tokens,
+                    view: &view,
+                },
+            ));
         }
         album_cards.into_any_element()
     }
@@ -325,7 +290,7 @@ impl TimbreApp {
                 )
             },
         );
-        let art = self.cover_image(art_id.as_ref(), false, cx);
+        let art = self.cover_image(art_id.as_ref(), ArtSize::Thumb, cx);
         let dur_str = if dur_ms > 0 {
             format_duration_ms(dur_ms)
         } else {
@@ -335,15 +300,13 @@ impl TimbreApp {
 
         div()
             .p(px(18.0))
-            .rounded(px(12.0))
-            .border_1()
-            .border_color(tokens.line)
-            .bg(tokens.pane_card)
+            .rounded(px(10.0))
+            .bg(tokens.control_fill)
             .flex()
             .flex_col()
             .gap(px(12.0))
             .child(render_cover_box(
-                art, &alb_id, &top.album, 78.0, 9.0, false, theme, tokens,
+                art, &alb_id, &top.album, 78.0, 8.0, false, theme, tokens,
             ))
             .child(
                 div()

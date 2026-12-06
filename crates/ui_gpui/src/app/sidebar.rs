@@ -1,6 +1,6 @@
-//! Flush `228px` left translucent navigation sidebar with live cached
-//! `MatrixSphereElement`, frosted `Search...` trigger box, borderless `9px`
-//! nav items, `PINNED` albums, and compact bottom utility strip.
+//! Borderless `232px` left sidebar sitting directly on the ambient Acrylic
+//! shell with `MatrixSphereElement`, `control_fill` Search trigger, nav list,
+//! `Pinned` quick access, and compact footer utility icons.
 
 use crate::app::TimbreApp;
 use crate::app::ellipsis::EllipsisExt;
@@ -47,12 +47,9 @@ impl TimbreApp {
         let footer = self.render_sidebar_footer(&tokens, cx);
 
         div()
-            .w(px(228.0))
+            .w(px(232.0))
             .flex_shrink_0()
             .h_full()
-            .bg(tokens.pane_sidebar)
-            .border_r_1()
-            .border_color(tokens.line)
             .flex()
             .flex_col()
             .overflow_hidden()
@@ -77,8 +74,8 @@ impl TimbreApp {
         };
 
         div()
-            .h(px(52.0))
-            .px(px(16.0))
+            .h(px(48.0))
+            .px(px(18.0))
             .flex_shrink_0()
             .flex()
             .items_center()
@@ -103,7 +100,7 @@ impl TimbreApp {
             .when_some(status_badge, |row, label| {
                 row.child(
                     div()
-                        .text_size(px(10.5))
+                        .text_size(px(11.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(tokens.ink_faint)
                         .child(label),
@@ -134,17 +131,15 @@ impl TimbreApp {
                 div()
                     .id("sidebar-search-trigger")
                     .w_full()
-                    .h(px(34.0))
-                    .px(px(11.0))
-                    .rounded(px(9.0))
-                    .border_1()
-                    .border_color(if active { tokens.line_hi } else { tokens.line })
+                    .h(px(32.0))
+                    .px(px(10.0))
+                    .rounded(px(8.0))
                     .bg(if active {
                         tokens.active_fill
                     } else {
-                        tokens.pane_card
+                        tokens.control_fill
                     })
-                    .hover(|s| s.bg(tokens.hover_fill).border_color(tokens.line_hi))
+                    .hover(|s| s.bg(tokens.active_fill))
                     .flex()
                     .items_center()
                     .justify_between()
@@ -184,7 +179,7 @@ impl TimbreApp {
                     .child(
                         div()
                             .flex_shrink_0()
-                            .text_size(px(10.0))
+                            .text_size(px(10.5))
                             .text_color(tokens.ink_faint)
                             .child("Ctrl+K"),
                     ),
@@ -193,7 +188,7 @@ impl TimbreApp {
     }
 
     fn render_sidebar_nav(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
-        let mut nav_list = div().flex().flex_col().gap(px(3.0)).px(px(14.0));
+        let mut nav_list = div().flex().flex_col().gap(px(2.0)).px(px(14.0));
         for section in SIDEBAR_NAV {
             let active = self.state.nav == section && self.state.full_page_recovery.is_none();
             let (fg, icon_fg, bg, weight) = if active {
@@ -215,12 +210,12 @@ impl TimbreApp {
                 div()
                     .id(SharedString::from(format!("nav-{}", section.label())))
                     .w_full()
-                    .h(px(36.0))
-                    .px(px(11.0))
-                    .rounded(px(9.0))
+                    .h(px(34.0))
+                    .px(px(10.0))
+                    .rounded(px(8.0))
                     .flex()
                     .items_center()
-                    .gap(px(11.0))
+                    .gap(px(10.0))
                     .bg(bg)
                     .text_size(px(13.5))
                     .font_weight(weight)
@@ -255,8 +250,6 @@ impl TimbreApp {
         div()
             .px(px(14.0))
             .py(px(10.0))
-            .border_t_1()
-            .border_color(tokens.line)
             .flex()
             .items_center()
             .justify_between()
@@ -265,8 +258,9 @@ impl TimbreApp {
                 div()
                     .flex_1()
                     .min_w(px(0.0))
-                    .text_size(px(11.5))
-                    .text_color(tokens.ink_faint)
+                    .pl(px(4.0))
+                    .text_size(px(12.0))
+                    .text_color(tokens.ink_secondary)
                     .child_ellipsis(user_label),
             )
             .child(self.render_sidebar_utility_icons(tokens, cx))
@@ -286,7 +280,7 @@ impl TimbreApp {
                         "sidebar-sync",
                         Icon::Refresh,
                         14.0,
-                        26.0,
+                        28.0,
                         self.state.busy_syncing,
                         tokens,
                     )
@@ -297,7 +291,7 @@ impl TimbreApp {
                         "sidebar-scan",
                         Icon::Scan,
                         14.0,
-                        26.0,
+                        28.0,
                         self.state.busy_scanning,
                         tokens,
                     )
@@ -309,7 +303,7 @@ impl TimbreApp {
                 "sidebar-settings",
                 Icon::Sliders,
                 14.0,
-                26.0,
+                28.0,
                 self.state.settings_open,
                 tokens,
             )
@@ -322,7 +316,7 @@ impl TimbreApp {
             })),
         )
         .child(
-            borderless_icon_button("sidebar-logout", Icon::Logout, 14.0, 26.0, false, tokens)
+            borderless_icon_button("sidebar-logout", Icon::Logout, 14.0, 28.0, false, tokens)
                 .on_click(cx.listener(|this, _, window, cx| this.action_logout(window, cx))),
         )
         .into_any_element()

@@ -3,6 +3,7 @@
 
 use crate::ambient_element::AmbientGradientElement;
 use crate::app::state::format_duration_ms;
+use crate::app::widgets::with_tnum;
 use crate::lyrics_element::SpringLyricsElement;
 use crate::scrubber_element::{ScrubberElement, SeekCallback};
 use crate::sphere_element::MatrixSphereElement;
@@ -364,16 +365,18 @@ impl ClockLabelView {
 impl Render for ClockLabelView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = tokens_for(self.theme);
-        div()
-            .w(px(38.0))
-            .text_size(px(11.0))
-            .text_color(if self.faint {
-                tokens.ink_faint
-            } else {
-                tokens.ink_secondary
-            })
-            .when(self.faint, gpui::Styled::text_right)
-            .child(format_duration_ms(self.secs.saturating_mul(1_000)))
+        with_tnum(
+            div()
+                .w(px(40.0))
+                .text_size(px(11.5))
+                .text_color(if self.faint {
+                    tokens.ink_faint
+                } else {
+                    tokens.ink_secondary
+                })
+                .when(self.faint, gpui::Styled::text_right),
+        )
+        .child(format_duration_ms(self.secs.saturating_mul(1_000)))
     }
 }
 

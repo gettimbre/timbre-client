@@ -3,7 +3,8 @@
 
 use crate::app::TimbreApp;
 use crate::app::ellipsis::EllipsisExt;
-use crate::app::widgets::segment_button;
+use crate::app::surface::card_page_header;
+use crate::app::widgets::text_tab;
 use crate::icons::{Icon, icon};
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px};
@@ -12,7 +13,8 @@ use timbre_client_kernel::{Folder, FolderEntry, FolderId, TrackId};
 impl TimbreApp {
     pub(crate) fn render_folders_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = self.theme_tokens(cx);
-        let roots_bar = self.render_folder_roots_bar(&tokens, cx);
+        let roots_tabs = self.render_folder_roots_tabs(&tokens, cx);
+        let page_header = card_page_header("Folders", None, roots_tabs, &tokens);
         let banner = self
             .state
             .folder_banner
@@ -27,11 +29,11 @@ impl TimbreApp {
             .overflow_hidden()
             .flex()
             .flex_col()
-            .when_some(roots_bar, gpui::ParentElement::child)
+            .child(page_header)
             .child(body)
     }
 
-    fn render_folder_roots_bar(
+    fn render_folder_roots_tabs(
         &self,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
@@ -45,20 +47,12 @@ impl TimbreApp {
             .as_ref()
             .map(|f| f.root_id.clone());
 
-        let mut root_pills = div()
-            .p(px(3.0))
-            .rounded(px(9.0))
-            .border_1()
-            .border_color(tokens.line)
-            .bg(tokens.pane_card)
-            .flex()
-            .items_center()
-            .gap(px(2.0));
+        let mut row = div().flex().items_center().gap(px(14.0));
         for (idx, root) in self.state.folder_roots.iter().enumerate() {
             let selected = active_root_id.as_deref() == Some(root.id.as_str());
             let fid = root.folder_id.clone();
-            root_pills = root_pills.child(
-                segment_button(
+            row = row.child(
+                text_tab(
                     SharedString::from(format!("fld-root-{idx}")),
                     root.name.clone(),
                     selected,
@@ -70,28 +64,7 @@ impl TimbreApp {
                 })),
             );
         }
-
-        Some(
-            div()
-                .px(px(28.0))
-                .pt(px(4.0))
-                .pb(px(14.0))
-                .border_b_1()
-                .border_color(tokens.line)
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(12.0))
-                .child(
-                    div()
-                        .text_size(px(10.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(tokens.ink_faint)
-                        .child("LIBRARY ROOTS"),
-                )
-                .child(root_pills)
-                .into_any_element(),
-        )
+        Some(row.into_any_element())
     }
 
     fn render_folders_body(
@@ -108,8 +81,9 @@ impl TimbreApp {
                     .flex_1()
                     .min_h(px(0.0))
                     .overflow_y_scroll()
-                    .px(px(28.0))
-                    .py(px(20.0))
+                    .px(px(24.0))
+                    .pt(px(4.0))
+                    .pb(px(24.0))
                     .child(
                         div()
                             .w_full()
@@ -120,7 +94,7 @@ impl TimbreApp {
                             .when_some(banner, gpui::ParentElement::child)
                             .child(
                                 div()
-                                    .text_sm()
+                                    .text_size(px(17.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(tokens.ink_primary)
                                     .child(folder.name.clone()),
@@ -155,7 +129,7 @@ fn render_folder_entries(
     tokens: &ThemeTokens,
     cx: &mut Context<TimbreApp>,
 ) -> AnyElement {
-    let mut rows = div().w_full().flex().flex_col().gap(px(3.0));
+    let mut rows = div().w_full().flex().flex_col().gap(px(2.0));
     if let Some(parent_id) = folder.parent_id.clone() {
         rows = rows.child(render_folder_up_row(parent_id, tokens, cx));
     }

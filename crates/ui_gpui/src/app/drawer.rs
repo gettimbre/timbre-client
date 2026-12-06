@@ -1,12 +1,12 @@
-//! Fixed `316px` right translucent drawer hosting segmented `Queue | Lyrics`
-//! switcher, contextual header controls (`Clear` on Queue, `Expand` on
-//! Lyrics), and `side-now-strip` Lyrics view.
+//! Borderless `300px` right Queue / Lyrics column sitting directly on the
+//! ambient Acrylic shell with `text_tab` switcher and borderless controls.
 
 use crate::app::TimbreApp;
+use crate::app::art_cache::ArtSize;
 use crate::app::cover_art::render_cover_box;
 use crate::app::ellipsis::EllipsisExt;
 use crate::app::widgets::{
-    borderless_icon_button, render_equalizer_bars, secondary_icon_button, segment_button,
+    borderless_icon_button, render_equalizer_bars, secondary_icon_button, text_tab,
 };
 use crate::icons::Icon;
 use crate::theme::ThemeTokens;
@@ -26,30 +26,21 @@ impl TimbreApp {
         };
 
         div()
+            .w(px(300.0))
+            .mr(px(8.0))
             .h_full()
-            .py(px(8.0))
-            .pr(px(10.0))
             .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .child(header)
             .child(
                 div()
-                    .w(px(306.0))
-                    .h_full()
-                    .rounded(px(12.0))
-                    .bg(tokens.pane_sidebar)
-                    .border_1()
-                    .border_color(tokens.line)
-                    .flex()
-                    .flex_col()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .w_full()
                     .overflow_hidden()
-                    .child(header)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h(px(0.0))
-                            .w_full()
-                            .overflow_hidden()
-                            .child(body),
-                    ),
+                    .child(body),
             )
     }
 
@@ -64,13 +55,13 @@ impl TimbreApp {
             RightTab::Queue if has_queue => Some(
                 div()
                     .id("drawer-clear-queue")
-                    .px(px(9.0))
+                    .px(px(8.0))
                     .py(px(4.0))
-                    .rounded(px(7.0))
+                    .rounded(px(6.0))
                     .text_xs()
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(tokens.ink_faint)
-                    .hover(|s| s.bg(tokens.hover_fill).text_color(tokens.ink_primary))
+                    .text_color(tokens.ink_secondary)
+                    .hover(|s| s.text_color(tokens.ink_primary))
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.action_clear_queue(cx);
@@ -83,13 +74,14 @@ impl TimbreApp {
                     "drawer-expand-lyrics",
                     Icon::Expand,
                     14.0,
-                    26.0,
+                    28.0,
                     false,
                     tokens,
                 )
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.state.expand_open = true;
                     this.focus.focus(window);
+                    this.sync_leaf_views(cx);
                     cx.notify();
                 }))
                 .into_any_element(),
@@ -98,10 +90,8 @@ impl TimbreApp {
         };
 
         div()
-            .h(px(46.0))
-            .px(px(14.0))
-            .border_b_1()
-            .border_color(tokens.line)
+            .h(px(56.0))
+            .px(px(12.0))
             .flex_shrink_0()
             .flex()
             .items_center()
@@ -117,8 +107,8 @@ impl TimbreApp {
                         borderless_icon_button(
                             "drawer-close",
                             Icon::Close,
-                            14.0,
-                            26.0,
+                            13.0,
+                            28.0,
                             false,
                             tokens,
                         )
@@ -157,7 +147,7 @@ impl TimbreApp {
                     div()
                         .text_xs()
                         .text_color(tokens.ink_faint)
-                        .child("No lyrics available for this track"),
+                        .child("No lyrics available for this song"),
                 )
                 .into_any_element()
         };
@@ -169,27 +159,22 @@ impl TimbreApp {
             .when_some(now_strip, gpui::ParentElement::child)
             .child(lyrics_body)
             .child(
-                div()
-                    .px(px(14.0))
-                    .py(px(10.0))
-                    .border_t_1()
-                    .border_color(tokens.line)
-                    .flex_shrink_0()
-                    .child(
-                        secondary_icon_button(
-                            "side-open-expand",
-                            Icon::Expand,
-                            "Open Full Stage",
-                            false,
-                            &tokens,
-                        )
-                        .w_full()
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.state.expand_open = true;
-                            this.focus.focus(window);
-                            cx.notify();
-                        })),
-                    ),
+                div().px(px(12.0)).py(px(10.0)).flex_shrink_0().child(
+                    secondary_icon_button(
+                        "side-open-expand",
+                        Icon::Expand,
+                        "Open full stage",
+                        false,
+                        &tokens,
+                    )
+                    .w_full()
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.state.expand_open = true;
+                        this.focus.focus(window);
+                        this.sync_leaf_views(cx);
+                        cx.notify();
+                    })),
+                ),
             )
             .into_any_element()
     }
@@ -205,7 +190,7 @@ impl TimbreApp {
         let cover_img = track
             .cover_art_id
             .as_ref()
-            .and_then(|art_id| self.cover_image(Some(art_id), false, cx));
+            .and_then(|art_id| self.cover_image(Some(art_id), ArtSize::Mini, cx));
         let sub = if track.display_artist.trim().is_empty() {
             track.album.clone()
         } else {
@@ -213,10 +198,8 @@ impl TimbreApp {
         };
         Some(
             div()
-                .px(px(14.0))
-                .py(px(11.0))
-                .border_b_1()
-                .border_color(tokens.line)
+                .px(px(12.0))
+                .py(px(8.0))
                 .flex_shrink_0()
                 .flex()
                 .items_center()
@@ -225,8 +208,8 @@ impl TimbreApp {
                     cover_img,
                     track.album_id.as_str(),
                     &track.album,
-                    34.0,
-                    6.0,
+                    40.0,
+                    5.0,
                     false,
                     theme,
                     tokens,
@@ -239,14 +222,14 @@ impl TimbreApp {
                         .flex_col()
                         .child(
                             div()
-                                .text_size(px(12.5))
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(px(13.0))
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(tokens.ink_primary)
                                 .child_ellipsis(track.title),
                         )
                         .child(
                             div()
-                                .text_size(px(11.0))
+                                .text_size(px(12.0))
                                 .text_color(tokens.ink_secondary)
                                 .child_ellipsis(sub),
                         ),
@@ -263,16 +246,11 @@ fn render_drawer_tabs(
     cx: &mut Context<TimbreApp>,
 ) -> AnyElement {
     div()
-        .p(px(3.0))
-        .rounded(px(9.0))
-        .border_1()
-        .border_color(tokens.line)
-        .bg(tokens.pane_card)
         .flex()
         .items_center()
-        .gap(px(2.0))
+        .gap(px(8.0))
         .child(
-            segment_button(
+            text_tab(
                 "drawer-tab-queue",
                 "Queue",
                 active_tab == RightTab::Queue,
@@ -285,7 +263,7 @@ fn render_drawer_tabs(
             })),
         )
         .child(
-            segment_button(
+            text_tab(
                 "drawer-tab-lyrics",
                 "Lyrics",
                 active_tab == RightTab::Lyrics,

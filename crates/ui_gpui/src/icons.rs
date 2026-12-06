@@ -55,6 +55,7 @@ pub(crate) enum Icon {
     Minimize,
     Maximize,
     ArrowRight,
+    Clock,
 }
 
 impl Icon {
@@ -100,6 +101,7 @@ impl Icon {
             Self::Minimize => "icons/minimize.svg",
             Self::Maximize => "icons/maximize.svg",
             Self::ArrowRight => "icons/arrow-right.svg",
+            Self::Clock => "icons/clock.svg",
         }
     }
 
@@ -246,6 +248,9 @@ impl Icon {
             Self::ArrowRight => {
                 r##"<path d="M4.5 10h10.5M11.5 6l4 4-4 4" fill="none" stroke="#ffffff" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>"##
             }
+            Self::Clock => {
+                r##"<circle cx="10" cy="10" r="6.4" fill="none" stroke="#ffffff" stroke-width="1.4"/><path d="M10 6.4V10l2.5 1.7" fill="none" stroke="#ffffff" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>"##
+            }
             _ => {
                 r##"<path d="M4.5 10.5l3.5 3.5 7.5-8" fill="none" stroke="#ffffff" stroke-width="1.5"/>"##
             }
@@ -260,7 +265,7 @@ impl Icon {
         Cow::Owned(s.into_bytes())
     }
 
-    const ALL: [Self; 40] = [
+    const ALL: [Self; 41] = [
         Self::Search,
         Self::Albums,
         Self::Artists,
@@ -301,6 +306,7 @@ impl Icon {
         Self::Minimize,
         Self::Maximize,
         Self::ArrowRight,
+        Self::Clock,
     ];
 }
 

@@ -1,35 +1,59 @@
-//! Virtualized Artists rail paired with transparent Artist Detail
-//! (albums + tracks) following the Lumina Stage glass palette.
+//! Borderless `260px` Artists list paired with transparent Artist Detail
+//! inside the content card (`36px` rows, sentence-case headings, gallery cards).
 
 use crate::app::TimbreApp;
 use crate::app::album_tracks::render_secondary_track_row;
-use crate::app::cover_art::render_cover_box;
+use crate::app::albums_grid::{GalleryCardArgs, render_gallery_album_card};
+use crate::app::art_cache::ArtSize;
+use crate::app::artists_header::artist_display_name;
 use crate::app::ellipsis::EllipsisExt;
-use crate::app::state::{NavSection, format_album_runtime, format_track_count};
-use crate::app::widgets::{empty_stage, primary_icon_button};
-use crate::icons::Icon;
+use crate::app::state::format_count;
+use crate::app::surface::card_page_header;
+use crate::app::widgets::{empty_stage, with_tnum};
 use crate::theme::ThemeTokens;
 use gpui::{
-    AnyElement, Context, FontWeight, SharedString, WeakEntity, div, prelude::*, px, uniform_list,
+    AnyElement, Context, FontWeight, SharedString, WeakEntity, Window, div, prelude::*, px,
+    uniform_list,
 };
-use timbre_client_kernel::{Album, Artist, ArtistDetail, ArtistId, Track};
+use timbre_client_kernel::{Album, Artist, ArtistDetail, ArtistId, PlaybackState, Track};
 
 impl TimbreApp {
-    pub(crate) fn render_artists_view(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn render_artists_view(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let tokens = self.theme_tokens(cx);
+        let total = self.state.artists.len();
+        let count_str = (total > 0).then(|| format_count(total));
+        let page_header = card_page_header("Artists", count_str, None, &tokens);
+
         let left_list = self.render_artists_list(&tokens, cx);
         let detail_stage = match self.state.selected_artist.clone() {
-            Some((detail, tracks)) => self.render_artist_detail(&detail, &tracks, &tokens, cx),
+            Some((detail, tracks)) => {
+                self.render_artist_detail(&detail, &tracks, window, &tokens, cx)
+            }
             None => empty_stage("Select an artist", &tokens),
         };
+
         div()
             .size_full()
             .min_w(px(0.0))
             .min_h(px(0.0))
             .overflow_hidden()
             .flex()
-            .child(left_list)
-            .child(detail_stage)
+            .flex_col()
+            .child(page_header)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .w_full()
+                    .overflow_hidden()
+                    .flex()
+                    .child(left_list)
+                    .child(detail_stage),
+            )
     }
 
     fn render_artists_list(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
@@ -41,75 +65,25 @@ impl TimbreApp {
         let view = cx.entity().downgrade();
 
         div()
+            .w(px(260.0))
             .h_full()
-            .py(px(8.0))
-            .pl(px(18.0))
             .flex_shrink_0()
+            .pl(px(12.0))
+            .pr(px(8.0))
+            .pb(px(12.0))
+            .overflow_hidden()
             .child(
-                div()
-                    .w(px(274.0))
-                    .h_full()
-                    .rounded(px(12.0))
-                    .border_1()
-                    .border_color(tokens.line)
-                    .bg(tokens.pane_subtle)
-                    .flex()
-                    .flex_col()
-                    .overflow_hidden()
-                    .child(
-                        div()
-                            .px(px(16.0))
-                            .pt(px(12.0))
-                            .pb(px(8.0))
-                            .flex()
-                            .items_baseline()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_size(px(10.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(tokens.ink_faint)
-                                    .child("ALL ARTISTS"),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(tokens.ink_faint)
-                                    .child(format!("{total}")),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h(px(0.0))
-                            .w_full()
-                            .px(px(8.0))
-                            .pb(px(8.0))
-                            .overflow_hidden()
-                            .child(
-                                uniform_list(
-                                    "artists-uniform-list",
-                                    total,
-                                    move |range, _window, _cx| {
-                                        range
-                                            .filter_map(|idx| {
-                                                artists.get(idx).map(|artist| {
-                                                    render_artist_row(
-                                                        idx,
-                                                        artist,
-                                                        selected_id.as_ref(),
-                                                        &tok,
-                                                        &view,
-                                                    )
-                                                })
-                                            })
-                                            .collect()
-                                    },
-                                )
-                                .size_full()
-                                .track_scroll(scroll),
-                            ),
-                    ),
+                uniform_list("artists-uniform-list", total, move |range, _window, _cx| {
+                    range
+                        .filter_map(|idx| {
+                            artists.get(idx).map(|artist| {
+                                render_artist_row(idx, artist, selected_id.as_ref(), &tok, &view)
+                            })
+                        })
+                        .collect()
+                })
+                .size_full()
+                .track_scroll(scroll),
             )
             .into_any_element()
     }
@@ -118,11 +92,12 @@ impl TimbreApp {
         &mut self,
         detail: &ArtistDetail,
         tracks: &[Track],
+        window: &mut Window,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let header = render_artist_detail_header(&detail.artist.name, tracks, tokens, cx);
-        let albums_row = self.render_artist_albums(&detail.albums.items, tokens, cx);
+        let header = self.render_artist_detail_header(detail, tracks, tokens, cx);
+        let albums_row = self.render_artist_albums(&detail.albums.items, window, tokens, cx);
         let tracks_col = self.render_artist_tracks(tracks, tokens, cx);
 
         div()
@@ -131,8 +106,9 @@ impl TimbreApp {
             .min_w(px(0.0))
             .h_full()
             .overflow_y_scroll()
-            .px(px(28.0))
-            .py(px(16.0))
+            .px(px(24.0))
+            .pt(px(4.0))
+            .pb(px(28.0))
             .child(
                 div()
                     .w_full()
@@ -140,10 +116,14 @@ impl TimbreApp {
                     .min_w(px(0.0))
                     .flex()
                     .flex_col()
-                    .gap(px(22.0))
+                    .gap(px(24.0))
                     .child(header)
-                    .child(artist_section("ALBUMS", albums_row, 10.0, tokens))
-                    .child(artist_section("TRACKS", tracks_col, 8.0, tokens)),
+                    .when(!detail.albums.items.is_empty(), |col| {
+                        col.child(artist_section("Albums", albums_row, 14.0, tokens))
+                    })
+                    .when(!tracks.is_empty(), |col| {
+                        col.child(artist_section("Tracks", tracks_col, 8.0, tokens))
+                    }),
             )
             .into_any_element()
     }
@@ -151,61 +131,42 @@ impl TimbreApp {
     fn render_artist_albums(
         &mut self,
         albums: &[Album],
+        window: &Window,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.state.theme;
-        let mut albums_row = div().flex().flex_wrap().gap(px(14.0));
+        let active_album_id = self.playback.active_track().map(|t| t.album_id.clone());
+        let is_playing = self.state.playback_state == PlaybackState::Playing;
+        let vp_w = f32::from(window.viewport_size().width);
+        let sidebar_w = if self.state.sidebar_open { 232.0 } else { 8.0 };
+        let drawer_w = if self.state.right_drawer_open {
+            308.0
+        } else {
+            0.0
+        };
+        let detail_w = (vp_w - sidebar_w - drawer_w - 260.0 - 8.0 - 48.0).max(176.0);
+        let cover_side = ((detail_w - 3.0 * 24.0) / 4.0).clamp(176.0, 212.0);
+        let view = cx.entity().downgrade();
+
+        let mut albums_row = div().flex().flex_wrap().gap(px(24.0));
         for (idx, al) in albums.iter().enumerate() {
-            let art = self.cover_image(al.cover_art_id.as_ref(), false, cx);
-            let aid = al.id.clone();
-            let sub = format!(
-                "{}  \u{00b7}  {}",
-                format_track_count(usize::try_from(al.song_count).unwrap_or(0)),
-                format_album_runtime(al.duration_ms)
-            );
-            albums_row = albums_row.child(
-                div()
-                    .id(SharedString::from(format!("ar-al-{idx}")))
-                    .w(px(164.0))
-                    .p(px(8.0))
-                    .rounded(px(10.0))
-                    .hover(|s| s.bg(tokens.hover_fill))
-                    .flex()
-                    .flex_col()
-                    .gap(px(7.0))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.state.nav = NavSection::Albums;
-                        this.state.album_detail_open = true;
-                        this.state.grid_showing_detail = true;
-                        this.action_select_album(aid.clone(), cx);
-                        cx.notify();
-                    }))
-                    .child(render_cover_box(
-                        art,
-                        al.id.as_str(),
-                        &al.name,
-                        148.0,
-                        10.0,
-                        false,
-                        theme,
-                        tokens,
-                    ))
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(tokens.ink_primary)
-                            .child_ellipsis(al.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(tokens.ink_secondary)
-                            .child_ellipsis(sub),
-                    ),
-            );
+            let art = self.cover_image(al.cover_art_id.as_ref(), ArtSize::Thumb, cx);
+            let is_active = active_album_id.as_ref() == Some(&al.id);
+            albums_row = albums_row.child(render_gallery_album_card(
+                "ar-al",
+                idx,
+                &GalleryCardArgs {
+                    album: al,
+                    art,
+                    cover_side,
+                    is_active_album: is_active,
+                    is_playing,
+                    theme,
+                    tokens,
+                    view: &view,
+                },
+            ));
         }
         albums_row.into_any_element()
     }
@@ -244,7 +205,7 @@ fn render_artist_row(
     let ar_id = artist.id.clone();
     let v_click = view.clone();
     let bg = if active {
-        tokens.accent_soft_fill
+        tokens.active_fill
     } else {
         gpui::transparent_black()
     };
@@ -253,13 +214,13 @@ fn render_artist_row(
     div()
         .id(SharedString::from(format!("ar-row-{idx}")))
         .w_full()
-        .h(px(40.0))
+        .h(px(36.0))
         .px(px(12.0))
         .rounded(px(8.0))
         .bg(bg)
         .hover(|s| {
             s.bg(if active {
-                tokens.accent_soft_fill
+                tokens.active_fill
             } else {
                 tokens.hover_fill
             })
@@ -278,72 +239,26 @@ fn render_artist_row(
             div()
                 .flex_1()
                 .min_w(px(0.0))
-                .text_size(px(13.0))
+                .text_size(px(13.5))
                 .font_weight(if active {
                     FontWeight::SEMIBOLD
                 } else {
-                    FontWeight::MEDIUM
+                    FontWeight::NORMAL
                 })
                 .text_color(tokens.ink_primary)
                 .child_ellipsis(label),
         )
         .child(
-            div()
-                .flex_shrink_0()
-                .text_size(px(11.0))
-                .text_color(tokens.ink_faint)
-                .child(format!("{} al", artist.album_count)),
-        )
-        .into_any_element()
-}
-
-fn render_artist_detail_header(
-    raw_name: &str,
-    tracks: &[Track],
-    tokens: &ThemeTokens,
-    cx: &mut Context<TimbreApp>,
-) -> AnyElement {
-    let play_all = tracks.to_vec();
-    let artist_title = artist_display_name(raw_name);
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(16.0))
-        .pb(px(16.0))
-        .border_b_1()
-        .border_color(tokens.line)
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(tokens.ink_secondary)
-                        .child("ARTIST"),
-                )
-                .child(
-                    div()
-                        .text_size(px(28.0))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(tokens.ink_primary)
-                        .child_ellipsis(artist_title),
-                ),
-        )
-        .when(!play_all.is_empty(), |row| {
-            row.child(
-                primary_icon_button("ar-play-all", Icon::Play, "Play Artist", tokens).on_click(
-                    cx.listener(move |this, _, _, cx| {
-                        this.action_play_tracks(play_all.clone(), 0, false, cx);
-                    }),
-                ),
+            with_tnum(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(12.0))
+                    .text_color(tokens.ink_faint),
             )
-        })
+            .child(format_count(
+                usize::try_from(artist.album_count).unwrap_or(0),
+            )),
+        )
         .into_any_element()
 }
 
@@ -359,19 +274,11 @@ fn artist_section(
         .gap(px(gap))
         .child(
             div()
-                .text_size(px(11.0))
+                .text_size(px(17.0))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(tokens.ink_faint)
+                .text_color(tokens.ink_primary)
                 .child(title),
         )
         .child(body)
         .into_any_element()
-}
-
-fn artist_display_name(raw: &str) -> String {
-    if raw.trim().is_empty() {
-        "Unknown Artist".to_owned()
-    } else {
-        raw.to_owned()
-    }
 }

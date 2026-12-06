@@ -1,17 +1,17 @@
-//! Spacious single-stage `Albums` workspace switching smoothly between the
-//! responsive Cover Gallery (`c-library`) and wide cinematic `Album Detail`
-//! (`c-detail` / `c-aura` / `c-light`).
+//! Single-stage `Albums` workspace inside the content card switching between
+//! the Cover Gallery (with inline `text_tab` filter/sort) and `Album Detail`.
 
 use crate::app::TimbreApp;
-use crate::app::state::AlbumFilter;
-use crate::app::widgets::segment_button;
+use crate::app::state::{AlbumFilter, format_count};
+use crate::app::surface::card_page_header_tall;
+use crate::app::widgets::text_tab;
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, SharedString, Window, div, prelude::*, px};
 use timbre_client_kernel::{Album, AlbumSort};
 
 const ALBUM_SORTS: [(AlbumSort, &str); 4] = [
-    (AlbumSort::Name, "A-Z"),
     (AlbumSort::Newest, "Newest"),
+    (AlbumSort::Name, "A-Z"),
     (AlbumSort::Artist, "Artist"),
     (AlbumSort::Year, "Year"),
 ];
@@ -27,23 +27,30 @@ impl TimbreApp {
             return self.render_album_detail_stage(cx);
         }
 
+        let count_str =
+            (!self.state.albums.is_empty()).then(|| format_count(self.state.albums.len()));
+        let right_controls =
+            (!self.state.albums.is_empty()).then(|| self.render_albums_header_tabs(&tokens, cx));
+        let header = card_page_header_tall("Albums", count_str, right_controls, 64.0, &tokens);
+
         if self.state.albums.is_empty() {
             return div()
                 .size_full()
                 .flex()
-                .items_center()
-                .justify_center()
+                .flex_col()
+                .child(header)
                 .child(
-                    div()
-                        .text_xs()
-                        .text_color(tokens.ink_faint)
-                        .child("No albums in catalog yet"),
+                    div().flex_1().flex().items_center().justify_center().child(
+                        div()
+                            .text_xs()
+                            .text_color(tokens.ink_faint)
+                            .child("No albums in catalog yet"),
+                    ),
                 )
                 .into_any_element();
         }
 
         let filtered = filtered_albums(&self.state.albums, self.state.album_filter);
-        let controls = self.render_albums_filter_bar(&tokens, cx);
 
         div()
             .size_full()
@@ -52,7 +59,7 @@ impl TimbreApp {
             .overflow_hidden()
             .flex()
             .flex_col()
-            .child(controls)
+            .child(header)
             .child(if filtered.is_empty() {
                 div()
                     .flex_1()
@@ -78,20 +85,15 @@ impl TimbreApp {
             .into_any_element()
     }
 
-    fn render_albums_filter_bar(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
-        let mut filter_group = div()
-            .p(px(3.0))
-            .rounded(px(9.0))
-            .border_1()
-            .border_color(tokens.line)
-            .bg(tokens.pane_card)
-            .flex()
-            .items_center()
-            .gap(px(2.0));
-
+    fn render_albums_header_tabs(
+        &self,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut filter_group = div().flex().items_center().gap(px(4.0));
         for filter in AlbumFilter::ALL {
             filter_group = filter_group.child(
-                segment_button(
+                text_tab(
                     SharedString::from(format!("al-filter-{}", filter.label())),
                     filter.label(),
                     self.state.album_filter == filter,
@@ -104,19 +106,10 @@ impl TimbreApp {
             );
         }
 
-        let mut sort_group = div()
-            .p(px(3.0))
-            .rounded(px(9.0))
-            .border_1()
-            .border_color(tokens.line)
-            .bg(tokens.pane_card)
-            .flex()
-            .items_center()
-            .gap(px(2.0));
-
+        let mut sort_group = div().flex().items_center().gap(px(4.0));
         for (sort, label) in ALBUM_SORTS {
             sort_group = sort_group.child(
-                segment_button(
+                text_tab(
                     SharedString::from(format!("al-sort-{label}")),
                     label,
                     self.state.album_sort == sort,
@@ -129,16 +122,12 @@ impl TimbreApp {
         }
 
         div()
-            .w_full()
-            .px(px(28.0))
-            .pt(px(4.0))
-            .pb(px(16.0))
             .flex_shrink_0()
             .flex()
             .items_center()
-            .justify_between()
-            .gap(px(12.0))
+            .gap(px(16.0))
             .child(filter_group)
+            .child(div().w(px(1.0)).h(px(14.0)).bg(tokens.surface_line))
             .child(sort_group)
             .into_any_element()
     }

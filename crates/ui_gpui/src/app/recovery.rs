@@ -1,4 +1,4 @@
-//! Crafted Lumina Stage recovery surfaces:
+//! Recovery surfaces:
 //! full-page (`ServerUnreachable`, `AuthRevoked`, `NothingHere`),
 //! focused TLS TOFU trust dialog, non-blocking `StreamFallbackToast`, and inline
 //! `LibraryPermissionBanner`.
@@ -102,9 +102,7 @@ impl TimbreApp {
                     .w(px(440.0))
                     .p(px(28.0))
                     .rounded(px(12.0))
-                    .border_1()
-                    .border_color(tokens.line)
-                    .bg(tokens.pane_card)
+                    .bg(tokens.control_fill)
                     .flex()
                     .flex_col()
                     .items_center()
@@ -168,7 +166,7 @@ impl TimbreApp {
             .py(px(10.0))
             .rounded(px(10.0))
             .border_1()
-            .border_color(tokens.line_hi)
+            .border_color(tokens.surface_line)
             .bg(tokens.pane_popover)
             .shadow(popover_shadow(self.state.theme))
             .flex()
@@ -225,9 +223,7 @@ impl TimbreApp {
             .px(px(14.0))
             .py(px(10.0))
             .rounded(px(10.0))
-            .border_1()
-            .border_color(tokens.line_hi)
-            .bg(tokens.pane_card)
+            .bg(tokens.control_fill)
             .flex()
             .items_center()
             .gap(px(10.0))
@@ -273,7 +269,7 @@ impl TimbreApp {
                     .p(px(24.0))
                     .rounded(px(12.0))
                     .border_1()
-                    .border_color(tokens.line_hi)
+                    .border_color(tokens.surface_line)
                     .bg(tokens.pane_popover)
                     .shadow(popover_shadow(self.state.theme))
                     .flex()
@@ -360,10 +356,8 @@ fn fingerprint_box(
 ) -> impl IntoElement {
     div()
         .p(px(12.0))
-        .rounded(px(9.0))
-        .border_1()
-        .border_color(tokens.line)
-        .bg(tokens.pane_card)
+        .rounded(px(8.0))
+        .bg(tokens.control_fill)
         .flex()
         .flex_col()
         .gap(px(4.0))

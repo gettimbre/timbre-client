@@ -1,11 +1,12 @@
-//! Playlists rail, inline create input with satin `+`, delete button, and
-//! transparent hydrated track detail.
+//! Borderless `260px` Playlists list with inline create input + solid `+` button,
+//! paired with transparent hydrated playlist detail inside the content card.
 
 use crate::app::TimbreApp;
 use crate::app::album_tracks::render_secondary_track_row;
 use crate::app::ellipsis::EllipsisExt;
-use crate::app::state::{format_album_runtime, format_track_count};
-use crate::app::widgets::{empty_stage, primary_icon_button, square_icon_button};
+use crate::app::state::{format_album_runtime, format_count, format_track_count};
+use crate::app::surface::card_page_header;
+use crate::app::widgets::{empty_stage, primary_icon_button, square_icon_button, with_tnum};
 use crate::icons::Icon;
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px};
@@ -14,6 +15,10 @@ use timbre_client_kernel::{Playlist, PlaylistId, PlaylistSummary, Track};
 impl TimbreApp {
     pub(crate) fn render_playlists_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = self.theme_tokens(cx);
+        let total = self.state.playlists.len();
+        let count_str = (total > 0).then(|| format_count(total));
+        let page_header = card_page_header("Playlists", count_str, None, &tokens);
+
         let left_col = self.render_playlist_sidebar(&tokens, cx);
         let detail = match &self.state.selected_playlist {
             Some((playlist, tracks)) => self.render_playlist_detail(playlist, tracks, &tokens, cx),
@@ -26,8 +31,18 @@ impl TimbreApp {
             .min_h(px(0.0))
             .overflow_hidden()
             .flex()
-            .child(left_col)
-            .child(detail)
+            .flex_col()
+            .child(page_header)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .w_full()
+                    .overflow_hidden()
+                    .flex()
+                    .child(left_col)
+                    .child(detail),
+            )
     }
 
     fn render_playlist_sidebar(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
@@ -44,35 +59,25 @@ impl TimbreApp {
         }
 
         div()
+            .w(px(260.0))
             .h_full()
-            .py(px(8.0))
-            .pl(px(18.0))
             .flex_shrink_0()
+            .pl(px(12.0))
+            .pr(px(8.0))
+            .pb(px(12.0))
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .when(!self.state.offline_mode, |col| {
+                col.child(self.render_playlist_create_row(tokens, cx))
+            })
             .child(
                 div()
-                    .w(px(270.0))
-                    .h_full()
-                    .rounded(px(12.0))
-                    .border_1()
-                    .border_color(tokens.line)
-                    .bg(tokens.pane_subtle)
-                    .flex()
-                    .flex_col()
-                    .overflow_hidden()
-                    .when(!self.state.offline_mode, |col| {
-                        col.child(self.render_playlist_create_row(tokens, cx))
-                    })
-                    .child(
-                        div()
-                            .id("pl-list-scroll")
-                            .flex_1()
-                            .min_h(px(0.0))
-                            .px(px(8.0))
-                            .pt(px(if self.state.offline_mode { 10.0 } else { 2.0 }))
-                            .pb(px(8.0))
-                            .overflow_y_scroll()
-                            .child(list),
-                    ),
+                    .id("pl-list-scroll")
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .overflow_y_scroll()
+                    .child(list),
             )
             .into_any_element()
     }
@@ -84,7 +89,7 @@ impl TimbreApp {
     ) -> AnyElement {
         div()
             .px(px(12.0))
-            .pt(px(12.0))
+            .pt(px(2.0))
             .pb(px(10.0))
             .flex()
             .items_center()
@@ -101,9 +106,9 @@ impl TimbreApp {
                     .w(px(36.0))
                     .h(px(36.0))
                     .flex_shrink_0()
-                    .rounded(px(9.0))
-                    .bg(tokens.cta_background())
-                    .hover(|s| s.opacity(0.92))
+                    .rounded(px(8.0))
+                    .bg(tokens.accent)
+                    .hover(|s| s.opacity(0.90))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -131,8 +136,9 @@ impl TimbreApp {
             .min_w(px(0.0))
             .h_full()
             .overflow_y_scroll()
-            .px(px(28.0))
-            .py(px(16.0))
+            .px(px(24.0))
+            .pt(px(4.0))
+            .pb(px(28.0))
             .child(
                 div()
                     .w_full()
@@ -140,7 +146,7 @@ impl TimbreApp {
                     .min_w(px(0.0))
                     .flex()
                     .flex_col()
-                    .gap(px(18.0))
+                    .gap(px(20.0))
                     .child(header)
                     .child(rows),
             )
@@ -180,17 +186,17 @@ fn render_playlist_list_row(
     div()
         .id(SharedString::from(format!("pl-row-{idx}")))
         .w_full()
-        .h(px(40.0))
+        .h(px(36.0))
         .px(px(12.0))
         .rounded(px(8.0))
         .bg(if active {
-            tokens.accent_soft_fill
+            tokens.active_fill
         } else {
             gpui::transparent_black()
         })
         .hover(|s| {
             s.bg(if active {
-                tokens.accent_soft_fill
+                tokens.active_fill
             } else {
                 tokens.hover_fill
             })
@@ -207,7 +213,7 @@ fn render_playlist_list_row(
             div()
                 .flex_1()
                 .min_w(px(0.0))
-                .text_size(px(13.0))
+                .text_size(px(13.5))
                 .font_weight(if active {
                     FontWeight::SEMIBOLD
                 } else {
@@ -217,11 +223,13 @@ fn render_playlist_list_row(
                 .child_ellipsis(pl.name.clone()),
         )
         .child(
-            div()
-                .flex_shrink_0()
-                .text_xs()
-                .text_color(tokens.ink_faint)
-                .child(pl.song_count.to_string()),
+            with_tnum(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(12.0))
+                    .text_color(tokens.ink_faint),
+            )
+            .child(format_count(usize::try_from(pl.song_count).unwrap_or(0))),
         )
         .into_any_element()
 }
@@ -243,9 +251,6 @@ fn render_playlist_detail_header(
     );
 
     div()
-        .pb(px(16.0))
-        .border_b_1()
-        .border_color(tokens.line)
         .flex()
         .items_center()
         .justify_between()
@@ -259,19 +264,25 @@ fn render_playlist_detail_header(
                 .gap(px(4.0))
                 .child(
                     div()
-                        .text_size(px(11.0))
+                        .text_size(px(12.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(tokens.ink_secondary)
-                        .child("PLAYLIST"),
+                        .child("Playlist"),
                 )
                 .child(
                     div()
-                        .text_size(px(26.0))
+                        .text_size(px(28.0))
+                        .line_height(px(32.0))
                         .font_weight(FontWeight::BOLD)
                         .text_color(tokens.ink_primary)
                         .child_ellipsis(playlist.summary.name.clone()),
                 )
-                .child(div().text_xs().text_color(tokens.ink_faint).child(sub)),
+                .child(
+                    div()
+                        .text_size(px(13.0))
+                        .text_color(tokens.ink_faint)
+                        .child(sub),
+                ),
         )
         .child(
             div()

@@ -16,6 +16,7 @@ pub mod spike_data;
 #[cfg(test)]
 mod spike_runtime_test;
 pub mod theme;
+mod theme_color;
 pub mod views;
 
 pub use ambient_element::{AMBIENT_FRAME_INTERVAL, AmbientGradientElement};

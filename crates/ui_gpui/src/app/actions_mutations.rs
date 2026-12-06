@@ -2,7 +2,9 @@
 //! audio output device switching, and UI preference persistence.
 
 use crate::app::TimbreApp;
-use crate::app::art_cache::{HERO_ART_SIZE_PX, THUMB_ART_SIZE_PX, decode_to_render_image};
+use crate::app::art_cache::{
+    ArtSize, HERO_ART_SIZE_PX, MINI_ART_SIZE_PX, THUMB_ART_SIZE_PX, decode_square_cover_image,
+};
 use crate::host::UiPrefs;
 use gpui::{Context, RenderImage};
 use std::sync::Arc;
@@ -165,31 +167,31 @@ impl TimbreApp {
         cx.notify();
     }
 
-    /// Look up cover art in the dual-pool GPU cache, spawning a bounded async fetch
-    /// whenever the exact requested tier (`thumb` or `hero`) misses.
+    /// Look up cover art in the tri-pool GPU cache, spawning a bounded async fetch
+    /// whenever the exact requested tier (`Mini`, `Thumb`, or `Hero`) misses.
     pub(crate) fn cover_image(
         &mut self,
         art_id: Option<&ArtId>,
-        hero: bool,
+        size: ArtSize,
         cx: &mut Context<Self>,
     ) -> Option<Arc<RenderImage>> {
         let art_id = art_id?;
         let (existing, exact_hit) = self
             .art_cache
-            .update(cx, |cache, _| cache.get_or_fallback(art_id, hero));
+            .update(cx, |cache, _| cache.get_or_fallback(art_id, size));
         if exact_hit {
             return existing;
         }
         let should_fetch = self
             .art_cache
-            .update(cx, |cache, _| cache.begin_fetch(art_id, hero));
+            .update(cx, |cache, _| cache.begin_fetch(art_id, size));
         if should_fetch {
             let host = Arc::clone(&self.host);
             let art_owned = art_id.clone();
-            let size_px = if hero {
-                HERO_ART_SIZE_PX
-            } else {
-                THUMB_ART_SIZE_PX
+            let size_px = match size {
+                ArtSize::Mini => MINI_ART_SIZE_PX,
+                ArtSize::Thumb => THUMB_ART_SIZE_PX,
+                ArtSize::Hero => HERO_ART_SIZE_PX,
             };
             let cache_entity = self.art_cache.clone();
             cx.spawn(async move |_, cx| {
@@ -198,7 +200,7 @@ impl TimbreApp {
                     .spawn(async move {
                         match host.fetch_artwork(&art_owned, size_px) {
                             Ok(Some(asset)) => {
-                                let img = decode_to_render_image(&asset.bytes, size_px);
+                                let img = decode_square_cover_image(&asset.bytes, size_px);
                                 (art_owned, img, asset.palette)
                             }
                             _ => (art_owned, None, None),
@@ -207,7 +209,7 @@ impl TimbreApp {
                     .await;
                 let (id, img, pal) = decoded;
                 let _ = cache_entity.update(cx, |cache, cx| {
-                    cache.finish_fetch(id, hero, img, pal, cx);
+                    cache.finish_fetch(id, size, img, pal, cx);
                 });
             })
             .detach();

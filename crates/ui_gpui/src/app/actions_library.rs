@@ -1,10 +1,14 @@
 //! Library refresh, scan status polling, sorting, and detail hydration actions.
 
 use crate::app::TimbreApp;
-use gpui::Context;
+use crate::app::actions_library_sort::{
+    RefreshRequest, load_refresh_snapshot, sort_catalog_tracks,
+};
+use crate::app::state::TrackSort;
+use gpui::{Context, ScrollStrategy};
 use std::collections::HashSet;
 use std::sync::Arc;
-use timbre_client_core::{RecoveryAction, RecoveryRouter, SearchIndex, ToastRecovery};
+use timbre_client_core::{RecoveryAction, RecoveryRouter, ToastRecovery};
 use timbre_client_kernel::{
     AlbumId, AlbumSort, ArtistId, FolderId, PlaylistId, RecoveryKind, SphereMode,
 };
@@ -12,93 +16,54 @@ use timbre_client_kernel::{
 impl TimbreApp {
     pub(crate) fn action_refresh_library(&mut self, cx: &mut Context<Self>) {
         let host = Arc::clone(&self.host);
-        let sort = self.state.album_sort;
-        let selected_album = self.state.selected_album_id.clone();
-        let selected_artist = self.state.selected_artist_id.clone();
-        let selected_playlist = self.state.selected_playlist_id.clone();
-        let queue_ids = self.playback.queue().visible_tracks();
+        let req_track_sort = self.state.track_sort;
+        let req = RefreshRequest {
+            album_sort: self.state.album_sort,
+            track_sort: req_track_sort,
+            selected_album: self.state.selected_album_id.clone(),
+            selected_artist: self.state.selected_artist_id.clone(),
+            selected_playlist: self.state.selected_playlist_id.clone(),
+            active_artist_id: self
+                .playback
+                .active_track()
+                .and_then(|t| t.credits.first())
+                .map(|c| c.artist_id.clone()),
+            cur_queue_id: self.playback.queue().current_track().cloned(),
+            queue_ids: self.playback.queue().visible_tracks(),
+        };
 
         cx.spawn(async move |this, cx| {
-            let loaded = cx
+            let mut snap = cx
                 .background_executor()
-                .spawn(async move {
-                    let albums = host.list_albums(sort).unwrap_or_default();
-                    let artists = host.list_artists().unwrap_or_default();
-                    let tracks = host.list_tracks(100_000, 0).unwrap_or_default();
-                    let favorites = host.list_favorites().unwrap_or_default();
-                    let playlists = host.list_playlists().unwrap_or_default();
-                    let search_entries = host.load_search_entries().unwrap_or_default();
-                    let search_index = SearchIndex::new(search_entries);
-                    let offline_ids = host.offline_track_ids().unwrap_or_default();
-                    let folders = host.list_folders().unwrap_or_default();
-
-                    let first_album = selected_album
-                        .or_else(|| albums.first().map(|a| a.id.clone()))
-                        .and_then(|id| host.album_detail(&id).ok());
-                    let first_artist = selected_artist
-                        .or_else(|| artists.first().map(|a| a.id.clone()))
-                        .and_then(|id| host.artist_detail(&id).ok());
-                    let first_playlist = selected_playlist
-                        .or_else(|| playlists.first().map(|p| p.id.clone()))
-                        .and_then(|id| host.playlist_detail(&id).ok());
-                    let mut hydrated_queue = Vec::with_capacity(queue_ids.len());
-                    for tid in &queue_ids {
-                        if let Ok(Some(tr)) = host.track_by_id(tid) {
-                            hydrated_queue.push(tr);
-                        }
-                    }
-
-                    (
-                        albums,
-                        artists,
-                        tracks,
-                        favorites,
-                        playlists,
-                        search_index,
-                        offline_ids,
-                        folders,
-                        first_album,
-                        first_artist,
-                        first_playlist,
-                        hydrated_queue,
-                    )
-                })
+                .spawn(async move { load_refresh_snapshot(host.as_ref(), req) })
                 .await;
 
             let _ = this.update(cx, |app, cx| {
-                let (
-                    albums,
-                    artists,
-                    tracks,
-                    favorites,
-                    playlists,
-                    search_index,
-                    offline_ids,
-                    folders,
-                    first_album,
-                    first_artist,
-                    first_playlist,
-                    hydrated_queue,
-                ) = loaded;
-                app.state.albums = albums;
-                app.state.artists = artists;
-                app.state.tracks = tracks;
-                app.state.favorite_albums = favorites.albums;
-                app.state.favorite_tracks = favorites.tracks;
-                app.state.favorite_set = favorites.favorite_ids.into_iter().collect();
-                app.state.playlists = playlists;
-                app.state.search_index = search_index;
-                app.state.offline_track_ids = offline_ids.into_iter().collect::<HashSet<_>>();
-                app.state.folder_roots = folders;
-                app.state.selected_album_id = first_album.as_ref().map(|d| d.album.id.clone());
-                app.state.selected_album = first_album;
+                if app.state.track_sort != req_track_sort {
+                    sort_catalog_tracks(&mut snap.tracks, app.state.track_sort, &snap.albums);
+                }
+                app.state.albums = snap.albums;
+                app.state.artists = snap.artists;
+                app.state.tracks = snap.tracks;
+                app.state.favorite_albums = snap.favorites.albums;
+                app.state.recent_albums = snap.recent_albums;
+                app.state.favorite_tracks = snap.favorites.tracks;
+                app.state.favorite_set = snap.favorites.favorite_ids.into_iter().collect();
+                app.state.playlists = snap.playlists;
+                app.state.search_index = snap.search_index;
+                app.state.offline_track_ids = snap.offline_ids.into_iter().collect::<HashSet<_>>();
+                app.state.folder_roots = snap.folders;
+                app.state.selected_album_id = snap.first_album.as_ref().map(|d| d.album.id.clone());
+                app.state.selected_album = snap.first_album;
                 app.state.selected_artist_id =
-                    first_artist.as_ref().map(|(d, _)| d.artist.id.clone());
-                app.state.selected_artist = first_artist;
-                app.state.selected_playlist_id =
-                    first_playlist.as_ref().map(|(p, _)| p.summary.id.clone());
-                app.state.selected_playlist = first_playlist;
-                app.state.queue_tracks = hydrated_queue;
+                    snap.first_artist.as_ref().map(|(d, _)| d.artist.id.clone());
+                app.state.selected_artist = snap.first_artist;
+                app.state.selected_playlist_id = snap
+                    .first_playlist
+                    .as_ref()
+                    .map(|(p, _)| p.summary.id.clone());
+                app.state.selected_playlist = snap.first_playlist;
+                app.state.queue_tracks = snap.hydrated_queue;
                 app.restore_active_track_from_queue(cx);
                 if app.state.current_folder.is_none()
                     && let Some(root) = app.state.folder_roots.first()
@@ -110,6 +75,16 @@ impl TimbreApp {
             });
         })
         .detach();
+    }
+
+    pub(crate) fn action_set_track_sort(&mut self, sort: TrackSort, cx: &mut Context<Self>) {
+        if self.state.track_sort == sort {
+            return;
+        }
+        self.state.track_sort = sort;
+        sort_catalog_tracks(&mut self.state.tracks, sort, &self.state.albums);
+        self.tracks_scroll.scroll_to_item(0, ScrollStrategy::Top);
+        cx.notify();
     }
 
     fn restore_active_track_from_queue(&mut self, cx: &mut Context<Self>) {

@@ -98,6 +98,11 @@ impl AppHost for DesktopHost {
         self.list_favorites_impl()
     }
 
+    fn recent_albums(&self, limit: usize) -> Fallible<Vec<Album>> {
+        let server_id = self.active_server_id()?;
+        self.storage.recent_albums(&server_id, limit)
+    }
+
     fn list_playlists(&self) -> Fallible<Vec<PlaylistSummary>> {
         self.list_playlists_impl()
     }

@@ -1,13 +1,30 @@
-//! Lumina Stage frosted glass widgets: two-stop satin CTA buttons,
-//! frosted secondary controls, coral favorite icons, 3-bar micro-equalizer,
-//! and segmented glass switches.
+//! De-boxed borderless UI controls, solid CTAs, underline text tabs,
+//! coral favorite hearts, 3-bar micro-equalizer, and tabular numeric helper.
 
 use crate::icons::{Icon, icon};
 use crate::theme::ThemeTokens;
 use gpui::{
-    AnyElement, BoxShadow, Div, FontWeight, SharedString, div, hsla, point, prelude::*, px,
+    AnyElement, BoxShadow, Div, FontFeatures, FontWeight, SharedString, div, hsla, point,
+    prelude::*, px,
 };
+use std::sync::Arc;
 use timbre_client_kernel::ThemeMode;
+
+/// Apply OpenType `tnum` tabular figures so numeric columns and timers never jitter.
+pub(crate) fn with_tnum<E: Styled>(mut el: E) -> E {
+    el.text_style()
+        .get_or_insert_with(Default::default)
+        .font_features = Some(FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)])));
+    el
+}
+
+/// Apply proportional flex grow weight for balanced multi-column tables.
+pub(crate) fn flex_grow_weight<E: Styled>(mut el: E, weight: f32) -> E {
+    el.style().flex_grow = Some(weight);
+    el.style().flex_shrink = Some(1.0);
+    el.style().flex_basis = Some(px(0.0).into());
+    el
+}
 
 /// 3-bar micro-equalizer shown on active track rows and Queue Now Playing row.
 /// Displays a crisp accent Play glyph while paused.
@@ -52,7 +69,7 @@ pub(crate) fn render_equalizer_bars(playing: bool, tokens: &ThemeTokens) -> Div 
         )
 }
 
-/// Primary two-stop satin CTA button (`9px` radius, `cta_background`, `on_accent`).
+/// Solid primary CTA button (`8px` radius, `tokens.accent`, `tokens.on_accent`).
 pub(crate) fn primary_button(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
@@ -62,21 +79,21 @@ pub(crate) fn primary_button(
         .id(id.into())
         .h(px(36.0))
         .px(px(18.0))
-        .rounded(px(9.0))
-        .bg(tokens.cta_background())
-        .hover(|s| s.opacity(0.92))
+        .rounded(px(8.0))
+        .bg(tokens.accent)
+        .hover(|s| s.opacity(0.90))
         .flex()
         .items_center()
         .justify_center()
         .gap(px(7.0))
-        .text_xs()
+        .text_size(px(13.0))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(tokens.on_accent)
         .cursor_pointer()
         .child(label.into())
 }
 
-/// Primary two-stop satin CTA button leading with a crisp vector SVG icon.
+/// Solid primary CTA button leading with a crisp vector SVG icon.
 pub(crate) fn primary_icon_button(
     id: impl Into<SharedString>,
     which: Icon,
@@ -87,14 +104,14 @@ pub(crate) fn primary_icon_button(
         .id(id.into())
         .h(px(36.0))
         .px(px(18.0))
-        .rounded(px(9.0))
-        .bg(tokens.cta_background())
-        .hover(|s| s.opacity(0.92))
+        .rounded(px(8.0))
+        .bg(tokens.accent)
+        .hover(|s| s.opacity(0.90))
         .flex()
         .items_center()
         .justify_center()
         .gap(px(7.0))
-        .text_xs()
+        .text_size(px(13.0))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(tokens.on_accent)
         .cursor_pointer()
@@ -102,7 +119,7 @@ pub(crate) fn primary_icon_button(
         .child(label.into())
 }
 
-/// Frosted glass secondary button (`9px` radius, subtle hairline border).
+/// Borderless secondary button (`8px` radius, `control_fill` at rest).
 pub(crate) fn secondary_button(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
@@ -113,13 +130,11 @@ pub(crate) fn secondary_button(
         .id(id.into())
         .h(px(36.0))
         .px(px(14.0))
-        .rounded(px(9.0))
-        .border_1()
-        .border_color(if active { tokens.line_hi } else { tokens.line })
+        .rounded(px(8.0))
         .bg(if active {
             tokens.active_fill
         } else {
-            tokens.pane_card
+            tokens.control_fill
         })
         .flex()
         .items_center()
@@ -133,11 +148,11 @@ pub(crate) fn secondary_button(
             tokens.ink_secondary
         })
         .cursor_pointer()
-        .hover(|s| s.bg(tokens.hover_fill).text_color(tokens.ink_primary))
+        .hover(|s| s.bg(tokens.active_fill).text_color(tokens.ink_primary))
         .child(label.into())
 }
 
-/// Frosted glass secondary button leading with a crisp vector SVG icon.
+/// Borderless secondary button leading with a crisp vector SVG icon.
 pub(crate) fn secondary_icon_button(
     id: impl Into<SharedString>,
     which: Icon,
@@ -154,13 +169,11 @@ pub(crate) fn secondary_icon_button(
         .id(id.into())
         .h(px(36.0))
         .px(px(14.0))
-        .rounded(px(9.0))
-        .border_1()
-        .border_color(if active { tokens.line_hi } else { tokens.line })
+        .rounded(px(8.0))
         .bg(if active {
             tokens.active_fill
         } else {
-            tokens.pane_card
+            tokens.control_fill
         })
         .flex()
         .items_center()
@@ -170,12 +183,12 @@ pub(crate) fn secondary_icon_button(
         .font_weight(FontWeight::MEDIUM)
         .text_color(fg)
         .cursor_pointer()
-        .hover(|s| s.bg(tokens.hover_fill).text_color(tokens.ink_primary))
-        .child(icon(which, 13.0, fg))
+        .hover(|s| s.bg(tokens.active_fill).text_color(tokens.ink_primary))
+        .child(icon(which, 14.0, fg))
         .child(label.into())
 }
 
-/// Square frosted icon button (`36x36`, `9px` radius) for hero actions.
+/// Borderless `36x36` square icon button (`8px` radius, `control_fill` at rest).
 pub(crate) fn square_icon_button(
     id: impl Into<SharedString>,
     which: Icon,
@@ -195,23 +208,21 @@ pub(crate) fn square_icon_button(
         .w(px(36.0))
         .h(px(36.0))
         .flex_shrink_0()
-        .rounded(px(9.0))
-        .border_1()
-        .border_color(if active { tokens.line_hi } else { tokens.line })
+        .rounded(px(8.0))
         .bg(if active {
             tokens.active_fill
         } else {
-            tokens.pane_card
+            tokens.control_fill
         })
         .flex()
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .hover(|s| s.bg(tokens.hover_fill).border_color(tokens.line_hi))
+        .hover(|s| s.bg(tokens.active_fill))
         .child(icon(which, 15.0, fg))
 }
 
-/// Borderless icon control (`28x28` or custom size, `8px` radius).
+/// Borderless icon control (`32x32` or custom size, `8px` radius, `control_fill` on hover).
 pub(crate) fn borderless_icon_button(
     id: impl Into<SharedString>,
     which: Icon,
@@ -267,61 +278,55 @@ fn borderless_icon_button_colored(
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .hover(|s| s.bg(tokens.hover_fill))
+        .hover(|s| s.bg(tokens.control_fill))
         .child(icon(which, icon_px, fg))
 }
 
-/// Small subtle format tag (`FLAC 24/48`) shown in Album Detail and Expand top-left.
-pub(crate) fn format_tag_badge(tag: &str, tokens: &ThemeTokens) -> Div {
-    div()
-        .h(px(24.0))
-        .px(px(9.0))
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(tokens.line)
-        .bg(tokens.pane_card)
-        .flex()
-        .items_center()
-        .text_size(px(10.5))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(tokens.ink_secondary)
-        .child(tag.to_owned())
-}
-
-/// Segmented text control item inside an `8px` switch track.
-pub(crate) fn segment_button(
+/// Borderless text tab (`13px`) with a `16px x 2px` accent underline `4px` below when active.
+pub(crate) fn text_tab(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
     selected: bool,
     tokens: &ThemeTokens,
 ) -> gpui::Stateful<Div> {
+    let fg = if selected {
+        tokens.ink_primary
+    } else {
+        tokens.ink_secondary
+    };
+    let weight = if selected {
+        FontWeight::SEMIBOLD
+    } else {
+        FontWeight::MEDIUM
+    };
+    let underline_bg = if selected {
+        tokens.accent
+    } else {
+        gpui::transparent_black()
+    };
+
     div()
         .id(id.into())
-        .h(px(26.0))
-        .px(px(12.0))
-        .rounded(px(6.0))
+        .px(px(6.0))
+        .pt(px(6.0))
+        .pb(px(2.0))
         .flex()
+        .flex_col()
         .items_center()
-        .justify_center()
-        .bg(if selected {
-            tokens.active_fill
-        } else {
-            gpui::transparent_black()
-        })
-        .text_xs()
-        .font_weight(if selected {
-            FontWeight::SEMIBOLD
-        } else {
-            FontWeight::MEDIUM
-        })
-        .text_color(if selected {
-            tokens.ink_primary
-        } else {
-            tokens.ink_secondary
-        })
+        .gap(px(4.0))
+        .text_size(px(13.0))
+        .font_weight(weight)
+        .text_color(fg)
         .cursor_pointer()
         .hover(|s| s.text_color(tokens.ink_primary))
         .child(label.into())
+        .child(
+            div()
+                .w(px(16.0))
+                .h(px(2.0))
+                .rounded(px(1.0))
+                .bg(underline_bg),
+        )
 }
 
 /// Elevation shadow for floating popovers, dialogs, and recovery toasts.

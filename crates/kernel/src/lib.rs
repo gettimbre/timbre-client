@@ -15,6 +15,7 @@ mod names;
 pub mod ports;
 pub mod search;
 pub mod secret;
+pub mod sort;
 pub mod sync;
 pub mod visual;
 
@@ -51,5 +52,6 @@ pub use ports::{
 };
 pub use search::{SearchEntry, fold_text};
 pub use secret::{REDACTED, Secret};
+pub use sort::catalog_sort_key;
 pub use sync::SyncCursor;
 pub use visual::{Rgb, SmokedPalette, SphereMode, ThemeMode};

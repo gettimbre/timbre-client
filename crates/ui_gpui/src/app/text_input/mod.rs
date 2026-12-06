@@ -217,15 +217,14 @@ impl Render for TextInput {
         let framed = if self.embedded {
             base
         } else {
-            base.px(px(12.0))
+            let mut box_el = base
+                .px(px(12.0))
                 .rounded(px(self.radius_px))
-                .border_1()
-                .border_color(if focused {
-                    tokens.accent
-                } else {
-                    tokens.line_hi
-                })
-                .bg(tokens.pane_card)
+                .bg(tokens.control_fill);
+            if focused {
+                box_el = box_el.border_1().border_color(tokens.accent.opacity(0.55));
+            }
+            box_el
         };
 
         framed.child(if empty {

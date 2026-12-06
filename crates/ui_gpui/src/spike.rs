@@ -256,16 +256,11 @@ impl SpikeView {
             .flex()
             .flex_col()
             .gap(px(16.0))
-            .bg(tokens.pane_sidebar)
-            .border_r_1()
-            .border_color(tokens.line)
             .child(
                 div()
                     .p(px(16.0))
-                    .rounded(px(4.0))
-                    .border_1()
-                    .border_color(tokens.line)
-                    .bg(tokens.pane_card)
+                    .rounded(px(8.0))
+                    .bg(tokens.control_fill)
                     .flex()
                     .flex_col()
                     .items_center()
@@ -289,9 +284,6 @@ impl SpikeView {
             .flex()
             .items_center()
             .gap(px(16.0))
-            .bg(tokens.pane_transport)
-            .border_t_1()
-            .border_color(tokens.line)
             .child(AnyView::from(self.transport_buttons.clone()).cached(cached_fixed(160.0, 32.0)))
             .child(AnyView::from(self.scrubber.clone()).cached(cached_flex_h(16.0)))
             .child(
@@ -338,9 +330,6 @@ impl Render for SpikeView {
                             .flex()
                             .items_center()
                             .gap(px(10.0))
-                            .bg(tokens.pane_sidebar)
-                            .border_b_1()
-                            .border_color(tokens.line)
                             .child(
                                 AnyView::from(self.brand_sphere.clone())
                                     .cached(cached_fixed(24.0, 24.0)),

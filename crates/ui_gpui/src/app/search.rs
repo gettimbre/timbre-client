@@ -1,10 +1,11 @@
 //! Dedicated instant local Search view (`Ctrl+K`, `max-w: 1080px`) powered by
-//! `core::SearchIndex` with embedded `search_sphere` input and frosted filter chips.
+//! `core::SearchIndex` with borderless `control_fill` search input and underline tabs.
 
 use crate::app::TimbreApp;
 use crate::app::search_results::collect_search_matches;
 use crate::app::state::SearchFilter;
-use crate::app::widgets::{borderless_icon_button, secondary_button};
+use crate::app::surface::card_page_header;
+use crate::app::widgets::{borderless_icon_button, secondary_button, text_tab};
 use crate::icons::Icon;
 use crate::theme::ThemeTokens;
 use crate::views::cached_fixed;
@@ -25,8 +26,9 @@ impl TimbreApp {
         let trimmed = query.trim();
         let has_filter = self.state.search_filter != SearchFilter::All;
 
+        let page_header = card_page_header("Search", None, None, &tokens);
         let search_box = self.render_search_box(trimmed, window, &tokens, cx);
-        let filter_pills = self.render_search_pills(&tokens, cx);
+        let filter_tabs = self.render_search_tabs(&tokens, cx);
 
         let body = if trimmed.is_empty() && !has_filter {
             self.render_search_idle_card(&tokens)
@@ -35,24 +37,34 @@ impl TimbreApp {
         };
 
         div()
-            .id("search-view-scroll")
             .size_full()
             .min_w(px(0.0))
-            .overflow_y_scroll()
-            .px(px(28.0))
-            .pt(px(6.0))
-            .pb(px(28.0))
+            .min_h(px(0.0))
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .child(page_header)
             .child(
                 div()
-                    .w_full()
-                    .max_w(px(1080.0))
-                    .min_w(px(0.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(16.0))
-                    .child(search_box)
-                    .child(filter_pills)
-                    .child(body),
+                    .id("search-view-scroll")
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .overflow_y_scroll()
+                    .px(px(24.0))
+                    .pt(px(4.0))
+                    .pb(px(28.0))
+                    .child(
+                        div()
+                            .w_full()
+                            .max_w(px(1080.0))
+                            .min_w(px(0.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(16.0))
+                            .child(search_box)
+                            .child(filter_tabs)
+                            .child(body),
+                    ),
             )
     }
 
@@ -66,19 +78,13 @@ impl TimbreApp {
         let focused = self.search_input.read(cx).is_focused(window);
         let focus_handle = self.search_input.read(cx).focus_handle().clone();
 
-        div()
+        let mut box_el = div()
             .id("search-input-box")
             .w_full()
-            .h(px(48.0))
-            .px(px(16.0))
-            .rounded(px(10.0))
-            .border_1()
-            .border_color(if focused {
-                tokens.accent
-            } else {
-                tokens.line_hi
-            })
-            .bg(tokens.pane_card)
+            .h(px(44.0))
+            .px(px(14.0))
+            .rounded(px(8.0))
+            .bg(tokens.control_fill)
             .flex()
             .items_center()
             .gap(px(12.0))
@@ -122,17 +128,20 @@ impl TimbreApp {
                         cx.notify();
                     })),
                 )
-            })
-            .into_any_element()
+            });
+
+        if focused {
+            box_el = box_el.border_1().border_color(tokens.accent.opacity(0.55));
+        }
+
+        box_el.into_any_element()
     }
 
     fn render_search_idle_card(&self, tokens: &ThemeTokens) -> AnyElement {
         div()
             .p(px(36.0))
             .rounded(px(12.0))
-            .border_1()
-            .border_color(tokens.line)
-            .bg(tokens.pane_card)
+            .bg(tokens.control_fill)
             .flex()
             .flex_col()
             .items_center()
@@ -159,12 +168,12 @@ impl TimbreApp {
                 div()
                     .text_xs()
                     .text_color(tokens.ink_secondary)
-                    .child("Match albums, artists, tracks, or select a filter chip above"),
+                    .child("Match albums, artists, songs, or select a filter above"),
             )
             .into_any_element()
     }
 
-    fn render_search_pills(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
+    fn render_search_tabs(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
         let genres: Vec<String> = self
             .state
             .albums
@@ -191,50 +200,21 @@ impl TimbreApp {
             .flex()
             .flex_wrap()
             .items_center()
-            .gap(px(6.0));
+            .gap(px(14.0));
         for (idx, (label, target)) in filters.into_iter().enumerate() {
             let active = self.state.search_filter == target;
-            row = row.child(if active {
-                div()
-                    .id(SharedString::from(format!("srch-pill-{idx}")))
-                    .h(px(30.0))
-                    .px(px(14.0))
-                    .rounded(px(9.0))
-                    .bg(tokens.cta_background())
-                    .hover(|s| s.opacity(0.92))
-                    .flex()
-                    .items_center()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(tokens.on_accent)
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.state.search_filter = target.clone();
-                        cx.notify();
-                    }))
-                    .child(label)
-            } else {
-                div()
-                    .id(SharedString::from(format!("srch-pill-{idx}")))
-                    .h(px(30.0))
-                    .px(px(14.0))
-                    .rounded(px(9.0))
-                    .border_1()
-                    .border_color(tokens.line)
-                    .bg(tokens.pane_card)
-                    .hover(|s| s.bg(tokens.hover_fill).border_color(tokens.line_hi))
-                    .flex()
-                    .items_center()
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(tokens.ink_secondary)
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.state.search_filter = target.clone();
-                        cx.notify();
-                    }))
-                    .child(label)
-            });
+            row = row.child(
+                text_tab(
+                    SharedString::from(format!("srch-pill-{idx}")),
+                    label,
+                    active,
+                    tokens,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.state.search_filter = target.clone();
+                    cx.notify();
+                })),
+            );
         }
         row.into_any_element()
     }
@@ -243,9 +223,7 @@ impl TimbreApp {
         div()
             .p(px(32.0))
             .rounded(px(12.0))
-            .border_1()
-            .border_color(tokens.line)
-            .bg(tokens.pane_card)
+            .bg(tokens.control_fill)
             .flex()
             .flex_col()
             .items_center()
@@ -307,14 +285,14 @@ impl TimbreApp {
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(20.0))
+            .gap(px(24.0))
             .when(top_card.is_some() || !hits.is_empty(), |col| {
                 col.child(
                     div()
                         .w_full()
                         .flex()
                         .items_start()
-                        .gap(px(22.0))
+                        .gap(px(24.0))
                         .when_some(top_card, |row, card| {
                             row.child(
                                 div()
@@ -322,8 +300,8 @@ impl TimbreApp {
                                     .flex_shrink_0()
                                     .flex()
                                     .flex_col()
-                                    .gap(px(8.0))
-                                    .child(section_kicker("TOP RESULT", tokens))
+                                    .gap(px(10.0))
+                                    .child(search_section_heading("Top result", tokens))
                                     .child(card),
                             )
                         })
@@ -334,8 +312,8 @@ impl TimbreApp {
                                     .min_w(px(0.0))
                                     .flex()
                                     .flex_col()
-                                    .gap(px(8.0))
-                                    .child(section_kicker("TRACKS", tokens))
+                                    .gap(px(10.0))
+                                    .child(search_section_heading("Tracks", tokens))
                                     .child(track_rows),
                             )
                         }),
@@ -346,8 +324,8 @@ impl TimbreApp {
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(8.0))
-                        .child(section_kicker("ALBUMS", tokens))
+                        .gap(px(12.0))
+                        .child(search_section_heading("Albums", tokens))
                         .child(album_cards),
                 )
             })
@@ -355,10 +333,10 @@ impl TimbreApp {
     }
 }
 
-fn section_kicker(label: &'static str, tokens: &ThemeTokens) -> gpui::Div {
+fn search_section_heading(label: &'static str, tokens: &ThemeTokens) -> gpui::Div {
     div()
-        .text_size(px(10.5))
+        .text_size(px(17.0))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(tokens.ink_faint)
+        .text_color(tokens.ink_primary)
         .child(label)
 }

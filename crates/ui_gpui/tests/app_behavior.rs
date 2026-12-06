@@ -10,7 +10,8 @@ use timbre_client_kernel::{
     SphereMode, TlsMismatch, Track, TrackId,
 };
 use timbre_ui_gpui::app::art_cache::{
-    BoundedLru, HERO_LRU_CAPACITY, THUMB_LRU_CAPACITY, decode_to_render_image,
+    BoundedLru, HERO_LRU_CAPACITY, MINI_LRU_CAPACITY, THUMB_LRU_CAPACITY,
+    decode_square_cover_image, decode_to_render_image,
 };
 use timbre_ui_gpui::app::state::{
     AppViewState, NavSection, ShortcutAction, format_audio_tag, format_duration_ms,
@@ -77,7 +78,8 @@ fn encode_test_png(width: u32, height: u32, rgba: [u8; 4]) -> Result<Vec<u8>, im
 
 #[test]
 fn bounded_lru_evicts_least_recently_used_and_returns_replaced_and_drained_values() {
-    assert_eq!(THUMB_LRU_CAPACITY, 256);
+    assert_eq!(MINI_LRU_CAPACITY, 384);
+    assert_eq!(THUMB_LRU_CAPACITY, 128);
     assert_eq!(HERO_LRU_CAPACITY, 16);
 
     let mut lru = BoundedLru::new(3);
@@ -114,6 +116,11 @@ fn decode_to_render_image_scales_down_valid_png_and_rejects_corrupt_bytes() {
     let size = img.size(0);
     assert_eq!(size.width.0, 64);
     assert_eq!(size.height.0, 32);
+
+    let cropped = decode_square_cover_image(&png, 48).expect("rect cover crops to square");
+    let cropped_size = cropped.size(0);
+    assert_eq!(cropped_size.width.0, 48);
+    assert_eq!(cropped_size.height.0, 48);
 }
 
 #[test]

@@ -1,8 +1,10 @@
-//! Flush `72px` bottom frosted glass player bar with `44x44` cover art,
-//! hugging coral heart, centered `38x38` satin Play/Pause squircle + rounded
-//! scrubber, and symmetric right volume/queue/expand controls.
+//! `76px` bottom transport bar sitting directly on the ambient Acrylic shell
+//! with `48x48` cover art, hugging heart, `36px` circular Play/Pause, `16px`
+//! transport icons with `3px` active dots, `96px` volume slider, and Queue /
+//! Lyrics / Expand controls.
 
 use crate::app::TimbreApp;
+use crate::app::art_cache::ArtSize;
 use crate::app::cover_art::render_cover_box;
 use crate::app::ellipsis::EllipsisExt;
 use crate::app::state::join_meta_parts;
@@ -17,21 +19,26 @@ use timbre_client_core::{RepeatMode, RightTab};
 use timbre_client_kernel::{FavoriteKind, PlaybackState, ThemeMode, Track};
 
 impl TimbreApp {
-    pub(crate) fn render_transport_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn render_transport_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let tokens = self.theme_tokens(cx);
+        self.render_transport_bar_with_tokens(&tokens, cx)
+    }
+
+    pub(crate) fn render_transport_bar_with_tokens(
+        &mut self,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let active_track = self.playback.active_track().cloned();
-        let left_meta = self.render_transport_meta(active_track.as_ref(), &tokens, cx);
-        let center_controls = self.render_transport_center(&tokens, cx);
-        let right_controls = self.render_transport_right(&tokens, cx);
+        let left_meta = self.render_transport_meta(active_track.as_ref(), tokens, cx);
+        let center_controls = self.render_transport_center(tokens, cx);
+        let right_controls = self.render_transport_right(tokens, cx);
 
         div()
-            .h(px(72.0))
+            .h(px(76.0))
             .w_full()
             .flex_shrink_0()
-            .px(px(22.0))
-            .bg(tokens.pane_transport)
-            .border_t_1()
-            .border_color(tokens.line)
+            .px(px(20.0))
             .flex()
             .items_center()
             .justify_between()
@@ -39,6 +46,7 @@ impl TimbreApp {
             .child(left_meta)
             .child(center_controls)
             .child(right_controls)
+            .into_any_element()
     }
 
     fn render_transport_meta(
@@ -54,10 +62,14 @@ impl TimbreApp {
         let cover_img = track
             .cover_art_id
             .as_ref()
-            .and_then(|art_id| self.cover_image(Some(art_id), false, cx));
+            .and_then(|art_id| self.cover_image(Some(art_id), ArtSize::Mini, cx));
         let fav = self.is_favorite(FavoriteKind::Track, track.id.as_str());
         let tid = track.id.as_str().to_owned();
-        let subtitle = join_meta_parts(&[&track.display_artist, &track.album]);
+        let subtitle = if track.display_artist.trim().is_empty() {
+            track.album.clone()
+        } else {
+            join_meta_parts(&[&track.display_artist, &track.album])
+        };
 
         div()
             .flex_1()
@@ -74,14 +86,15 @@ impl TimbreApp {
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.state.expand_open = !this.state.expand_open;
                         this.focus.focus(window);
+                        this.sync_leaf_views(cx);
                         cx.notify();
                     }))
                     .child(render_cover_box(
                         cover_img,
                         track.album_id.as_str(),
                         &track.album,
-                        44.0,
-                        7.0,
+                        48.0,
+                        6.0,
                         false,
                         theme,
                         tokens,
@@ -100,7 +113,7 @@ impl TimbreApp {
                             .w_full()
                             .min_w(px(0.0))
                             .text_size(px(13.5))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(tokens.ink_primary)
                             .child_ellipsis(track.title.clone()),
                     )
@@ -108,13 +121,13 @@ impl TimbreApp {
                         div()
                             .w_full()
                             .min_w(px(0.0))
-                            .text_size(px(12.0))
+                            .text_size(px(12.5))
                             .text_color(tokens.ink_secondary)
                             .child_ellipsis(subtitle),
                     ),
             )
             .child(
-                favorite_icon_button("bar-fav", fav, 15.0, 28.0, tokens).on_click(cx.listener(
+                favorite_icon_button("bar-fav", fav, 15.0, 32.0, tokens).on_click(cx.listener(
                     move |this, _, _, cx| {
                         this.action_toggle_favorite(FavoriteKind::Track, tid.clone(), cx);
                     },
@@ -145,30 +158,26 @@ impl TimbreApp {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(10.0))
+                    .gap(px(18.0))
+                    .child(render_mode_dot_button(
+                        "bar-shuffle",
+                        Icon::Shuffle,
+                        shuffled,
+                        tokens,
+                        cx.listener(|this, _, _, cx| this.action_toggle_shuffle(cx)),
+                    ))
                     .child(
-                        borderless_icon_button(
-                            "bar-shuffle",
-                            Icon::Shuffle,
-                            15.0,
-                            28.0,
-                            shuffled,
-                            tokens,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.action_toggle_shuffle(cx))),
-                    )
-                    .child(
-                        borderless_icon_button("bar-prev", Icon::Prev, 16.0, 28.0, false, tokens)
+                        borderless_icon_button("bar-prev", Icon::Prev, 16.0, 32.0, false, tokens)
                             .on_click(cx.listener(|this, _, _, cx| this.action_prev_track(cx))),
                     )
                     .child(
                         div()
                             .id("bar-play")
-                            .w(px(38.0))
-                            .h(px(38.0))
-                            .rounded(px(10.0))
-                            .bg(tokens.cta_background())
-                            .hover(|s| s.opacity(0.92))
+                            .w(px(36.0))
+                            .h(px(36.0))
+                            .rounded_full()
+                            .bg(tokens.accent)
+                            .hover(|s| s.opacity(0.90))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -176,43 +185,39 @@ impl TimbreApp {
                             .on_click(cx.listener(|this, _, _, cx| this.action_toggle_play(cx)))
                             .child(icon(
                                 if playing { Icon::Pause } else { Icon::Play },
-                                15.0,
+                                14.0,
                                 tokens.on_accent,
                             )),
                     )
                     .child(
-                        borderless_icon_button("bar-next", Icon::Next, 16.0, 28.0, false, tokens)
+                        borderless_icon_button("bar-next", Icon::Next, 16.0, 32.0, false, tokens)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.action_next_track(false, cx);
                             })),
                     )
-                    .child(
-                        borderless_icon_button(
-                            "bar-repeat",
-                            repeat_icon,
-                            15.0,
-                            28.0,
-                            repeat != RepeatMode::Off,
-                            tokens,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.action_cycle_repeat(cx))),
-                    ),
+                    .child(render_mode_dot_button(
+                        "bar-repeat",
+                        repeat_icon,
+                        repeat != RepeatMode::Off,
+                        tokens,
+                        cx.listener(|this, _, _, cx| this.action_cycle_repeat(cx)),
+                    )),
             )
             .child(
                 div()
                     .w_full()
-                    .max_w(px(460.0))
+                    .max_w(px(480.0))
                     .flex()
                     .items_center()
                     .gap(px(10.0))
                     .child(
                         AnyView::from(self.bar_elapsed_label.clone())
-                            .cached(cached_fixed(38.0, 16.0)),
+                            .cached(cached_fixed(40.0, 16.0)),
                     )
                     .child(AnyView::from(self.scrubber.clone()).cached(cached_flex_h(16.0)))
                     .child(
                         AnyView::from(self.bar_duration_label.clone())
-                            .cached(cached_fixed(38.0, 16.0)),
+                            .cached(cached_fixed(40.0, 16.0)),
                     ),
             )
             .into_any_element()
@@ -228,47 +233,93 @@ impl TimbreApp {
         let on_commit: VolumeCallback = Arc::new(move |next: f32, cx: &mut gpui::App| {
             let _ = weak_commit.update(cx, |app, cx| app.action_set_volume(next, cx));
         });
-        let queue_active = self.state.right_drawer_open && self.state.right_tab == RightTab::Queue;
+        let slider_theme = if self.state.expand_open {
+            self.expand_theme_and_palette(cx).0
+        } else {
+            self.state.theme
+        };
+        let queue_active = !self.state.expand_open
+            && self.state.right_drawer_open
+            && self.state.right_tab == RightTab::Queue;
+        let lyrics_active = !self.state.expand_open
+            && self.state.right_drawer_open
+            && self.state.right_tab == RightTab::Lyrics;
 
-        div()
+        let mut row = div()
             .flex_1()
             .min_w(px(0.0))
             .flex()
             .items_center()
             .justify_end()
-            .gap(px(8.0))
+            .gap(px(6.0))
             .child(render_volume_group(
                 volume,
-                self.state.theme,
+                slider_theme,
                 on_preview,
                 on_commit,
                 tokens,
                 cx,
-            ))
-            .child(
-                borderless_icon_button("bar-drawer", Icon::Queue, 15.0, 30.0, queue_active, tokens)
-                    .on_click(cx.listener(|this, _, _, cx| {
+            ));
+        for (id, ic, active, tab) in [
+            ("bar-drawer", Icon::Queue, queue_active, RightTab::Queue),
+            ("bar-lyrics", Icon::Lyrics, lyrics_active, RightTab::Lyrics),
+        ] {
+            row = row.child(
+                borderless_icon_button(id, ic, 15.0, 32.0, active, tokens).on_click(cx.listener(
+                    move |this, _, _, cx| {
                         this.state.expand_open = false;
-                        toggle_drawer_tab(this, RightTab::Queue, cx);
-                    })),
+                        toggle_drawer_tab(this, tab, cx);
+                    },
+                )),
+            );
+        }
+        row.child(
+            borderless_icon_button(
+                "bar-expand",
+                Icon::Expand,
+                15.0,
+                32.0,
+                self.state.expand_open,
+                tokens,
             )
-            .child(
-                borderless_icon_button(
-                    "bar-expand",
-                    Icon::Expand,
-                    15.0,
-                    30.0,
-                    self.state.expand_open,
-                    tokens,
-                )
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.state.expand_open = !this.state.expand_open;
-                    this.focus.focus(window);
-                    cx.notify();
-                })),
-            )
-            .into_any_element()
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.state.expand_open = !this.state.expand_open;
+                this.focus.focus(window);
+                this.sync_leaf_views(cx);
+                cx.notify();
+            })),
+        )
+        .into_any_element()
     }
+}
+
+fn render_mode_dot_button(
+    id: &'static str,
+    which: Icon,
+    active: bool,
+    tokens: &ThemeTokens,
+    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    div()
+        .relative()
+        .w(px(32.0))
+        .h(px(32.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(borderless_icon_button(id, which, 16.0, 32.0, active, tokens).on_click(on_click))
+        .when(active, |slot| {
+            slot.child(
+                div()
+                    .absolute()
+                    .bottom(px(1.0))
+                    .w(px(3.0))
+                    .h(px(3.0))
+                    .rounded_full()
+                    .bg(tokens.accent),
+            )
+        })
+        .into_any_element()
 }
 
 fn render_idle_transport_meta(tokens: &ThemeTokens) -> AnyElement {
@@ -280,12 +331,10 @@ fn render_idle_transport_meta(tokens: &ThemeTokens) -> AnyElement {
         .gap(px(12.0))
         .child(
             div()
-                .w(px(44.0))
-                .h(px(44.0))
-                .rounded(px(7.0))
-                .border_1()
-                .border_color(tokens.line)
-                .bg(tokens.pane_card)
+                .w(px(48.0))
+                .h(px(48.0))
+                .rounded(px(6.0))
+                .bg(tokens.control_fill)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -293,7 +342,7 @@ fn render_idle_transport_meta(tokens: &ThemeTokens) -> AnyElement {
         )
         .child(
             div()
-                .text_xs()
+                .text_size(px(12.5))
                 .text_color(tokens.ink_faint)
                 .child("Nothing playing"),
         )
@@ -317,9 +366,9 @@ fn render_volume_group(
         .flex()
         .items_center()
         .gap(px(6.0))
-        .mr(px(4.0))
+        .mr(px(6.0))
         .child(
-            borderless_icon_button("bar-vol-mute", vol_icon, 15.0, 28.0, false, tokens).on_click(
+            borderless_icon_button("bar-vol-mute", vol_icon, 15.0, 32.0, false, tokens).on_click(
                 cx.listener(move |this, _, _, cx| {
                     this.action_toggle_mute(volume, cx);
                 }),
@@ -342,6 +391,7 @@ fn toggle_drawer_tab(app: &mut TimbreApp, tab: RightTab, cx: &mut Context<Timbre
         app.state.right_drawer_open = true;
         app.state.right_tab = tab;
     }
+    app.sync_leaf_views(cx);
     app.persist_ui_prefs();
     cx.notify();
 }

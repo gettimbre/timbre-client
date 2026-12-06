@@ -31,7 +31,7 @@ impl VolumeDragState {
     }
 }
 
-/// Continuous 76px horizontal volume slider matching the Round 5 transport bar.
+/// Continuous 96px horizontal volume slider matching the transport bar.
 pub(crate) struct VolumeSliderElement {
     id: ElementId,
     volume: f32,
@@ -86,7 +86,7 @@ impl Element for VolumeSliderElement {
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let mut style = Style::default();
-        style.size.width = Length::Definite(px(76.0).into());
+        style.size.width = Length::Definite(px(96.0).into());
         style.size.height = Length::Definite(px(18.0).into());
         (window.request_layout(style, [], cx), ())
     }

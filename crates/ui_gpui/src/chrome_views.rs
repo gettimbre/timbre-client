@@ -37,17 +37,11 @@ impl Render for TopBarControlsView {
                         .id(SharedString::from(format!("pal-{idx}")))
                         .px(px(8.0))
                         .py(px(4.0))
-                        .rounded(px(4.0))
-                        .border_1()
-                        .border_color(if selected {
-                            tokens.line_hi
-                        } else {
-                            tokens.line
-                        })
+                        .rounded(px(6.0))
                         .bg(if selected {
                             tokens.active_fill
                         } else {
-                            tokens.pane_card
+                            tokens.control_fill
                         })
                         .text_xs()
                         .text_color(if selected {
@@ -69,13 +63,11 @@ impl Render for TopBarControlsView {
                     .id(SharedString::from(format!("theme-{}", mode.label())))
                     .px(px(10.0))
                     .py(px(4.0))
-                    .rounded(px(4.0))
-                    .border_1()
-                    .border_color(if selected { tokens.accent } else { tokens.line })
+                    .rounded(px(6.0))
                     .bg(if selected {
                         tokens.accent
                     } else {
-                        tokens.pane_card
+                        tokens.control_fill
                     })
                     .text_xs()
                     .text_color(if selected {
@@ -215,10 +207,8 @@ impl Render for TransportButtonsView {
                     .id("restart-btn")
                     .px(px(10.0))
                     .h(px(32.0))
-                    .rounded(px(4.0))
-                    .border_1()
-                    .border_color(tokens.line)
-                    .bg(tokens.pane_card)
+                    .rounded(px(6.0))
+                    .bg(tokens.control_fill)
                     .flex()
                     .items_center()
                     .justify_center()

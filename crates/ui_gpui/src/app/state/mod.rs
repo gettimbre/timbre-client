@@ -4,7 +4,8 @@ mod helpers;
 
 pub use helpers::{
     ALBUM_GRID_CARD_MIN_W, AlbumFilter, AlbumLayoutMode, NavSection, SearchFilter, ShortcutAction,
-    album_sort_short_label, format_album_runtime, format_audio_tag, format_duration_ms,
+    TrackSort, album_sort_short_label, format_album_count, format_album_footer_audio,
+    format_album_runtime, format_audio_tag, format_count, format_duration_ms,
     format_fingerprint_hex, format_track_count, grid_column_count, grid_row_count, grid_row_slice,
     join_meta_parts, next_album_sort, resolve_shortcut,
 };
@@ -106,6 +107,8 @@ pub struct AppViewState {
     pub selected_artist: Option<(ArtistDetail, Vec<Track>)>,
     /// Loaded all-tracks page.
     pub tracks: Vec<Track>,
+    /// Active sort tab for the `Tracks` view.
+    pub track_sort: TrackSort,
     /// Loaded server folder roots.
     pub folder_roots: Vec<LibraryRoot>,
     /// Active folder being viewed.
@@ -114,6 +117,8 @@ pub struct AppViewState {
     pub folder_history: Vec<FolderId>,
     /// Starred albums.
     pub favorite_albums: Vec<Album>,
+    /// Recently played albums ordered by most recent track play.
+    pub recent_albums: Vec<Album>,
     /// Starred tracks.
     pub favorite_tracks: Vec<Track>,
     /// Fast membership set of `(FavoriteKind, entity_id)`.
@@ -188,7 +193,7 @@ impl Default for AppViewState {
             theme: ThemeMode::Mono,
             nav: NavSection::Albums,
             album_layout: AlbumLayoutMode::Split,
-            album_sort: AlbumSort::Name,
+            album_sort: AlbumSort::Newest,
             sidebar_open: true,
             right_drawer_open: false,
             right_tab: RightTab::Queue,
@@ -214,10 +219,12 @@ impl Default for AppViewState {
             artists: Vec::new(),
             selected_artist: None,
             tracks: Vec::new(),
+            track_sort: TrackSort::RecentlyAdded,
             folder_roots: Vec::new(),
             current_folder: None,
             folder_history: Vec::new(),
             favorite_albums: Vec::new(),
+            recent_albums: Vec::new(),
             favorite_tracks: Vec::new(),
             favorite_set: HashSet::new(),
             offline_track_ids: HashSet::new(),

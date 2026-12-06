@@ -12,6 +12,7 @@ use gpui::{
     px, size,
 };
 use image::{Frame, RgbaImage};
+use std::collections::VecDeque;
 use std::panic::Location;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -36,6 +37,7 @@ struct AmbientGpuState {
     last_theme: ThemeMode,
     last_palette: Option<SmokedPalette>,
     image: Option<Arc<RenderImage>>,
+    retired: VecDeque<Arc<RenderImage>>,
 }
 
 impl AmbientGpuState {
@@ -47,6 +49,7 @@ impl AmbientGpuState {
             last_theme: theme,
             last_palette: palette,
             image: None,
+            retired: VecDeque::with_capacity(3),
         }
     }
 }
@@ -157,6 +160,10 @@ impl Element for AmbientGradientElement {
                                 cx.drop_image(img, None);
                                 RELEASE_DROPPED_IMAGES.fetch_add(1, Ordering::AcqRel);
                             }
+                            for stale in state.retired.drain(..) {
+                                cx.drop_image(stale, None);
+                                RELEASE_DROPPED_IMAGES.fetch_add(1, Ordering::AcqRel);
+                            }
                         })
                         .detach();
                         created
@@ -188,9 +195,10 @@ impl Element for AmbientGradientElement {
                     0.033
                 };
                 // GPUI's DX11 swapchain uses additive alpha (SrcBlendAlpha = ONE,
-                // DestBlendAlpha = ONE), so keep base ambient alpha below 0.72
-                // so layered glass panes stay visibly translucent over Acrylic.
-                let alpha = if theme == ThemeMode::Light { 176 } else { 148 };
+                // DestBlendAlpha = ONE). Keep Dark/Aura ambient at 158 (0.62) so
+                // ambient + card stays 0.98 over Acrylic; Light rises to 240 (0.94)
+                // so the shell stays luminous #E8E9EC even over dark wallpapers.
+                let alpha = if theme == ThemeMode::Light { 240 } else { 158 };
                 let bgra = state.field.render_bgra_with_alpha(
                     theme,
                     song_palette,
@@ -199,7 +207,12 @@ impl Element for AmbientGradientElement {
                     alpha,
                 );
                 if let Some(next_image) = build_render_image(bgra) {
-                    evicted = state.image.replace(next_image);
+                    if let Some(prev) = state.image.replace(next_image) {
+                        state.retired.push_back(prev);
+                        if state.retired.len() > 2 {
+                            evicted = state.retired.pop_front();
+                        }
+                    }
                     state.last_upload = Some(now);
                     state.last_theme = theme;
                     state.last_palette = song_palette;

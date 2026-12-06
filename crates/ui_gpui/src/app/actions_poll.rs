@@ -4,6 +4,7 @@
 
 use crate::app::TimbreApp;
 use crate::app::actions_playback::unix_now_ms;
+use crate::app::art_cache::ArtSize;
 use crate::failures::STREAM_FALLBACK;
 use crate::log_events::STREAM_FALLBACK_STATE;
 use gpui::Context;
@@ -243,7 +244,7 @@ impl TimbreApp {
         self.state.playback_state = PlaybackState::Playing;
 
         let art_id = promoted.cover_art_id.clone();
-        let _ = self.cover_image(art_id.as_ref(), true, cx);
+        let _ = self.cover_image(art_id.as_ref(), ArtSize::Hero, cx);
         self.sync_ambient_palette(cx);
         let dur_ms = promoted.duration_ms.max(engine_duration_ms);
         self.sync_clock_labels(0, dur_ms, cx);

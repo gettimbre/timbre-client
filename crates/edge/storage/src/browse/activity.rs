@@ -1,5 +1,6 @@
 //! Local mirror favorites, ratings, play queue, and offline bundle inventory queries.
 
+use crate::codec::catalog::decode_album;
 use crate::codec::encode_play_queue;
 use crate::codec::track::decode_track;
 use crate::events::{corrupt_err, db_err};
@@ -218,5 +219,39 @@ impl SqliteStorage {
             })
             .map_err(|err| db_err("counting offline_tracks", &err))?;
         Ok(usize::try_from(count).unwrap_or(0))
+    }
+
+    /// Return up to `limit` most recently played albums ordered by latest `last_played_ms`.
+    ///
+    /// # Errors
+    /// Returns a storage error if SQLite or album decoding fails.
+    pub fn recent_albums(&self, server: &ServerId, limit: usize) -> Fallible<Vec<Album>> {
+        let profile = self.profile(server)?;
+        let conn = profile.lock_conn();
+        let lim = i64::try_from(limit).unwrap_or(i64::MAX);
+        let mut stmt = conn
+            .prepare(
+                "SELECT a.payload_json
+                 FROM albums a
+                 INNER JOIN (
+                     SELECT t.album_id, MAX(tp.last_played_ms) AS recent_ms
+                     FROM track_plays tp
+                     INNER JOIN tracks t ON t.id = tp.track_id
+                     WHERE tp.last_played_ms IS NOT NULL
+                     GROUP BY t.album_id
+                 ) r ON r.album_id = a.id
+                 ORDER BY r.recent_ms DESC
+                 LIMIT ?1",
+            )
+            .map_err(|err| db_err("preparing recent_albums query", &err))?;
+        let rows = stmt
+            .query_map(params![lim], |row| row.get::<_, String>(0))
+            .map_err(|err| db_err("querying recent_albums", &err))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let raw = row.map_err(|err| db_err("reading recent album row", &err))?;
+            out.push(decode_album(&raw)?);
+        }
+        Ok(out)
     }
 }

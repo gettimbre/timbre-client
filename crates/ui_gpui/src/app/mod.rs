@@ -1,4 +1,4 @@
-//! Full Round 5 pure GPUI desktop shell (`TimbreApp`).
+//! Pure GPUI desktop shell (`TimbreApp`).
 //!
 //! Preserves strict zero-rebuild isolation for all continuously animating leaf
 //! elements (`AmbientView`, `SphereView`, `LyricsView`, `ScrubberView`,
@@ -7,6 +7,7 @@
 
 mod actions_connect;
 mod actions_library;
+mod actions_library_sort;
 mod actions_mutations;
 mod actions_playback;
 mod actions_poll;
@@ -18,9 +19,11 @@ mod albums;
 mod albums_grid;
 pub mod art_cache;
 mod artists;
+mod artists_header;
 pub mod cover_art;
 mod drawer;
 mod drawer_queue;
+mod drawer_queue_row;
 mod ellipsis;
 mod expand;
 mod favorites;
@@ -36,8 +39,10 @@ mod settings;
 mod sidebar;
 mod sidebar_pinned;
 pub mod state;
+mod surface;
 pub mod text_input;
 mod tracks;
+mod tracks_row;
 mod transport;
 mod volume_slider;
 pub mod widgets;
@@ -58,7 +63,6 @@ use gpui::{
 use std::sync::Arc;
 use timbre_client_core::PlaybackSession;
 use timbre_client_kernel::{SmokedPalette, ThemeMode};
-use timbre_edge_palette::fallback_palette_for_album;
 
 /// Root GPUI desktop application view hosting onboarding, workspace panes,
 /// zero-rebuild animating leaves, recovery surfaces, and Expand overlay.
@@ -133,20 +137,26 @@ impl TimbreApp {
         self.playing_track_palette(cx)
     }
 
-    fn playing_track_palette(&self, cx: &Context<Self>) -> Option<SmokedPalette> {
+    pub(crate) fn playing_track_palette(&self, cx: &Context<Self>) -> Option<SmokedPalette> {
         let track = self.playback.active_track()?;
-        match &track.cover_art_id {
-            Some(art_id) => Some(
-                self.art_cache
-                    .read(cx)
-                    .palette(art_id)
-                    .unwrap_or_else(|| fallback_palette_for_album(track.album_id.as_str())),
-            ),
-            None => Some(crate::app::cover_art::satin_sleeve_palette(
-                track.album_id.as_str(),
-                &track.album,
-            )),
+        let art_id = track.cover_art_id.as_ref()?;
+        self.art_cache.read(cx).palette(art_id)
+    }
+
+    pub(crate) fn expand_theme_and_palette(
+        &self,
+        cx: &Context<Self>,
+    ) -> (ThemeMode, Option<SmokedPalette>) {
+        if let Some(pal) = self.playing_track_palette(cx) {
+            (ThemeMode::Song, Some(pal))
+        } else {
+            (self.state.theme, None)
         }
+    }
+
+    pub(crate) fn expand_tokens(&self, cx: &Context<Self>) -> ThemeTokens {
+        let (theme, pal) = self.expand_theme_and_palette(cx);
+        tokens_for_with_palette(theme, pal)
     }
 
     pub(crate) fn theme_tokens(&self, cx: &Context<Self>) -> ThemeTokens {
@@ -200,6 +210,7 @@ impl TimbreApp {
                     self.state.expand_open = !self.state.expand_open;
                     self.state.settings_open = false;
                     self.focus.focus(window);
+                    self.sync_leaf_views(cx);
                     cx.notify();
                 }
             }
@@ -243,10 +254,10 @@ impl TimbreApp {
         match self.state.nav {
             NavSection::Search => self.render_search_view(window, cx).into_any_element(),
             NavSection::Albums => self.render_albums_view(window, cx).into_any_element(),
-            NavSection::Artists => self.render_artists_view(cx).into_any_element(),
-            NavSection::Tracks => self.render_tracks_view(cx).into_any_element(),
+            NavSection::Artists => self.render_artists_view(window, cx).into_any_element(),
+            NavSection::Tracks => self.render_tracks_view(window, cx).into_any_element(),
             NavSection::Folders => self.render_folders_view(cx).into_any_element(),
-            NavSection::Favorites => self.render_favorites_view(cx).into_any_element(),
+            NavSection::Favorites => self.render_favorites_view(window, cx).into_any_element(),
             NavSection::Playlists => self.render_playlists_view(cx).into_any_element(),
         }
     }
@@ -264,7 +275,7 @@ impl Render for TimbreApp {
         // Keep the root div transparent so `AmbientGradientElement`'s straight-alpha
         // pixels let Windows Acrylic blur shine through smoothly.
         let body = if connected && self.state.expand_open {
-            self.render_expand_shell(cx)
+            self.render_expand_shell(window, cx)
         } else if connected {
             self.render_connected_shell(window, &tokens, cx)
         } else if let Some(full) = self.state.full_page_recovery.clone() {

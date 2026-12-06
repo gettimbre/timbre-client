@@ -10,7 +10,7 @@ use crate::store::SqliteStorage;
 use rusqlite::params;
 use timbre_client_kernel::{
     Album, AlbumId, AlbumSort, Artist, ArtistId, Fallible, PlaylistId, PlaylistSummary, ServerId,
-    Track,
+    Track, catalog_sort_key,
 };
 
 impl SqliteStorage {
@@ -54,12 +54,20 @@ impl SqliteStorage {
             let raw = row.map_err(|err| db_err("reading album row", &err))?;
             albums.push(decode_album(&raw)?);
         }
-        if sort == AlbumSort::Newest {
-            albums.sort_by(|a, b| {
-                b.created_at_ms
-                    .cmp(&a.created_at_ms)
-                    .then_with(|| a.order_name.cmp(&b.order_name))
-            });
+        match sort {
+            AlbumSort::Name => albums.sort_by_key(album_name_sort_key),
+            AlbumSort::Artist => {
+                albums
+                    .sort_by_key(|a| (catalog_sort_key(&a.display_artist), album_name_sort_key(a)));
+            }
+            AlbumSort::Newest => {
+                albums.sort_by(|a, b| {
+                    b.created_at_ms
+                        .cmp(&a.created_at_ms)
+                        .then_with(|| album_name_sort_key(a).cmp(&album_name_sort_key(b)))
+                });
+            }
+            _ => {}
         }
         Ok(albums)
     }
@@ -107,6 +115,7 @@ impl SqliteStorage {
             let raw = row.map_err(|err| db_err("reading artist row", &err))?;
             artists.push(decode_artist(&raw)?);
         }
+        artists.sort_by_key(artist_name_sort_key);
         Ok(artists)
     }
 
@@ -166,7 +175,8 @@ impl SqliteStorage {
         let mut stmt = conn
             .prepare(
                 "SELECT payload_json FROM tracks
-                 ORDER BY artist_name COLLATE NOCASE ASC, album_title COLLATE NOCASE ASC,
+                 ORDER BY (artist_name = '') ASC, artist_name COLLATE NOCASE ASC,
+                          album_title COLLATE NOCASE ASC,
                           COALESCE(disc_number, 1) ASC, COALESCE(track_number, 0) ASC
                  LIMIT ?1 OFFSET ?2",
             )
@@ -217,4 +227,22 @@ impl SqliteStorage {
         .map_err(|err| db_err("deleting local playlist", &err))?;
         Ok(())
     }
+}
+
+fn album_name_sort_key(album: &Album) -> (u8, String) {
+    let source = if album.order_name.is_empty() {
+        album.name.as_str()
+    } else {
+        album.order_name.as_str()
+    };
+    catalog_sort_key(source)
+}
+
+fn artist_name_sort_key(artist: &Artist) -> (u8, String) {
+    let source = artist
+        .sort_name
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&artist.name);
+    catalog_sort_key(source)
 }

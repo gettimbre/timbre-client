@@ -85,6 +85,32 @@ impl AlbumFilter {
     }
 }
 
+/// Sort order applied to the virtualized `Tracks` view.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TrackSort {
+    /// Order by newest album creation date (keeping disc and track order per album).
+    #[default]
+    RecentlyAdded,
+    /// Alphabetize by track title using [`timbre_client_kernel::catalog_sort_key`].
+    Title,
+    /// Group by artist, then album, then disc and track order.
+    Artist,
+}
+
+impl TrackSort {
+    /// All track sort tabs in header order.
+    pub const ALL: [Self; 3] = [Self::RecentlyAdded, Self::Title, Self::Artist];
+
+    /// Display label rendered in the Tracks header tab bar.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::RecentlyAdded => "Recently added",
+            Self::Title => "Title",
+            Self::Artist => "Artist",
+        }
+    }
+}
+
 /// Search scope or genre filter pill selection.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum SearchFilter {
@@ -206,12 +232,38 @@ pub fn format_duration_ms(ms: u64) -> String {
     }
 }
 
-/// Format track count with singular/plural grammar (`"1 track"`, `"12 tracks"`).
+/// Format an integer with comma thousands separators (`36221` -> `"36,221"`).
+pub fn format_count(n: usize) -> String {
+    let raw = n.to_string();
+    let len = raw.len();
+    if len <= 3 {
+        return raw;
+    }
+    let mut out = String::with_capacity(len + (len - 1) / 3);
+    for (idx, ch) in raw.chars().enumerate() {
+        if idx > 0 && (len - idx).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Format song count with singular/plural grammar (`"1 song"`, `"36,221 songs"`).
 pub fn format_track_count(count: usize) -> String {
     if count == 1 {
-        "1 track".to_owned()
+        "1 song".to_owned()
     } else {
-        format!("{count} tracks")
+        format!("{} songs", format_count(count))
+    }
+}
+
+/// Format album count with singular/plural grammar (`"1 album"`, `"4,381 albums"`).
+pub fn format_album_count(count: usize) -> String {
+    if count == 1 {
+        "1 album".to_owned()
+    } else {
+        format!("{} albums", format_count(count))
     }
 }
 
@@ -279,6 +331,31 @@ pub fn format_audio_tag(track: &Track, fallback_opus: bool) -> Option<String> {
             Some(kbps) if kbps > 0 => Some(format!("{codec} {kbps}")),
             _ => Some(codec),
         },
+    }
+}
+
+/// Format an audiophile signal tag with explicit `kbps` units for lossy codecs
+/// (e.g. `MP3 233 kbps`, `FLAC 24/48`).
+pub fn format_album_footer_audio(track: &Track, fallback_opus: bool) -> Option<String> {
+    if fallback_opus {
+        return Some("OPUS 160 kbps".to_owned());
+    }
+    let base = format_audio_tag(track, false)?;
+    if track.bit_depth.is_none()
+        && !matches!(
+            track
+                .codec
+                .as_deref()
+                .unwrap_or(&track.suffix)
+                .to_ascii_uppercase()
+                .as_str(),
+            "FLAC" | "ALAC" | "PCM"
+        )
+        && track.bitrate_kbps.is_some_and(|k| k > 0)
+    {
+        Some(format!("{base} kbps"))
+    } else {
+        Some(base)
     }
 }
 

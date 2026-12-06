@@ -1,93 +1,68 @@
-//! Full-bleed Expand stage (`F` / `Esc`) resting cleanly above the flush
-//! `72px` bottom player bar, featuring `< Back` top bar, `320x320` focal
-//! sleeve on left, and large synced lyrics or balanced Up Next panel.
+//! Full-viewport Expand stage resting above the transport bar with forced
+//! Aura ambient saturation when cover art exists, borderless chevron-down close,
+//! `min(46vh, 520)` focal cover (`r=14`), and word-synced lyrics or centered metadata.
 
 use crate::app::TimbreApp;
-use crate::app::cover_art::render_cover_box;
+use crate::app::art_cache::ArtSize;
+use crate::app::cover_art::{CoverShadow, render_cover_box_with_shadow};
 use crate::app::ellipsis::EllipsisExt;
-use crate::app::state::{format_audio_tag, join_meta_parts};
-use crate::app::widgets::{format_tag_badge, secondary_icon_button};
+use crate::app::state::format_album_footer_audio;
 use crate::app::window_chrome::render_frameless_topbar;
-use crate::icons::Icon;
-use crate::theme::ThemeTokens;
+use crate::icons::{Icon, icon};
+use crate::theme::{ThemeTokens, palette_wash_top};
 use crate::views::cached_fill;
-use gpui::{AnyElement, AnyView, Context, FontWeight, div, hsla, prelude::*, px};
+use gpui::{
+    AnyElement, AnyView, Context, FontWeight, Rgba, Window, div, linear_color_stop,
+    linear_gradient, prelude::*, px,
+};
 use timbre_client_kernel::{ThemeMode, Track};
 
 impl TimbreApp {
-    pub(crate) fn render_expand_overlay(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let tokens = self.theme_tokens(cx);
-        let active_track = self.playback.active_track().cloned();
-        let fallback = self.playback.is_fallback_active();
-        let audio_tag = active_track
-            .as_ref()
-            .and_then(|t| format_audio_tag(t, fallback));
-        let scrim = if self.state.theme == ThemeMode::Light {
-            hsla(0.62, 0.22, 0.96, 0.44)
-        } else {
-            hsla(0.62, 0.24, 0.08, 0.28)
-        };
+    pub(crate) fn render_expand_overlay(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let (expand_theme, expand_pal) = self.expand_theme_and_palette(cx);
+        let tokens = self.expand_tokens(cx);
+        let vp_h = f32::from(window.viewport_size().height);
+        let cover_side = (vp_h * 0.46).clamp(240.0, 520.0);
 
-        let top_left = div()
-            .flex()
-            .items_center()
-            .gap(px(10.0))
-            .child(
-                secondary_icon_button("expand-close", Icon::ChevronLeft, "Back", false, &tokens)
-                    .h(px(32.0))
-                    .px(px(12.0))
-                    .rounded(px(8.0))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.state.expand_open = false;
-                        this.focus.focus(window);
-                        cx.notify();
-                    })),
-            )
-            .when_some(audio_tag.clone(), |row, tag| {
-                row.child(format_tag_badge(&tag, &tokens))
-            })
-            .into_any_element();
+        let top_left = render_expand_close_btn(&tokens, cx);
+        let stage = self.render_expand_stage(cover_side, expand_theme, &tokens, cx);
 
-        let left_panel = self.render_expand_cover_panel(
-            active_track.as_ref(),
-            audio_tag.as_deref(),
-            &tokens,
-            cx,
-        );
-        let stage = if self.state.has_lyrics {
-            div()
-                .w_full()
-                .max_w(px(1160.0))
-                .h_full()
-                .flex()
-                .items_center()
-                .gap(px(68.0))
-                .child(left_panel)
-                .child(
-                    div()
-                        .flex_1()
-                        .h_full()
-                        .min_w(px(0.0))
-                        .child(AnyView::from(self.expand_lyrics.clone()).cached(cached_fill())),
-                )
-                .into_any_element()
-        } else {
-            self.render_expand_centered_stage(left_panel, &tokens)
-        };
-
-        div()
+        let mut root = div()
             .id("expand-overlay")
             .occlude()
             .size_full()
-            .bg(scrim)
             .flex()
-            .flex_col()
-            .child(render_frameless_topbar(Some(top_left), &tokens))
+            .flex_col();
+
+        let base_end: gpui::Hsla = Rgba {
+            r: 10.0 / 255.0,
+            g: 11.0 / 255.0,
+            b: 14.0 / 255.0,
+            a: 0.38,
+        }
+        .into();
+
+        if let Some(pal) = expand_pal {
+            let glow = palette_wash_top(pal, false, 0.38);
+            root = root.bg(linear_gradient(
+                160.0,
+                linear_color_stop(glow, 0.0),
+                linear_color_stop(base_end, 1.0),
+            ));
+        } else {
+            root = root.bg(base_end);
+        }
+
+        root.child(render_frameless_topbar(Some(top_left), &tokens))
             .child(
                 div()
                     .flex_1()
                     .min_h(px(0.0))
-                    .px(px(64.0))
+                    .px(px(56.0))
                     .pb(px(28.0))
                     .flex()
                     .items_center()
@@ -96,117 +71,182 @@ impl TimbreApp {
             )
     }
 
-    fn render_expand_centered_stage(
-        &self,
-        focal_card: AnyElement,
+    fn render_expand_stage(
+        &mut self,
+        cover_side: f32,
+        expand_theme: ThemeMode,
         tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
-        let next_hint = self.expand_next_up_label();
-        div()
-            .w(px(340.0))
+        let active_track = self.playback.active_track().cloned();
+        let fallback = self.playback.is_fallback_active();
+        let audio_tag = active_track
+            .as_ref()
+            .and_then(|t| format_album_footer_audio(t, fallback));
+        let focal_cover = self.render_expand_cover_box(
+            active_track.as_ref(),
+            cover_side,
+            expand_theme,
+            tokens,
+            cx,
+        );
+        let title = active_track
+            .as_ref()
+            .map_or_else(|| "Nothing playing".to_owned(), |t| t.title.clone());
+        let artist = active_track.as_ref().map_or_default(|t| {
+            if t.display_artist.trim().is_empty() {
+                t.album.clone()
+            } else {
+                t.display_artist.clone()
+            }
+        });
+
+        if !self.state.has_lyrics {
+            return div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(22.0))
+                .child(focal_cover)
+                .child(render_centered_meta(
+                    &title,
+                    &artist,
+                    audio_tag.as_deref(),
+                    cover_side.max(360.0),
+                    tokens,
+                ))
+                .into_any_element();
+        }
+
+        let left_col = div()
+            .flex_1()
+            .h_full()
+            .min_w(px(0.0))
             .flex()
             .flex_col()
-            .items_start()
+            .items_center()
+            .justify_center()
             .gap(px(18.0))
-            .child(focal_card)
+            .child(focal_cover)
+            .child(render_centered_meta(
+                &title, &artist, None, cover_side, tokens,
+            ));
+
+        div()
+            .w_full()
+            .max_w(px(1200.0))
+            .h_full()
+            .flex()
+            .items_center()
+            .gap(px(56.0))
+            .child(left_col)
             .child(
                 div()
-                    .w_full()
-                    .pt(px(12.0))
-                    .border_t_1()
-                    .border_color(tokens.line)
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(12.0))
-                    .text_xs()
-                    .text_color(tokens.ink_faint)
-                    .child("No synced lyrics")
-                    .when_some(next_hint, |row, title| {
-                        row.child(
-                            div()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .text_right()
-                                .child_ellipsis(format!("Up Next  \u{00b7}  {title}")),
-                        )
-                    }),
+                    .flex_1()
+                    .h_full()
+                    .min_w(px(0.0))
+                    .child(AnyView::from(self.expand_lyrics.clone()).cached(cached_fill())),
             )
             .into_any_element()
     }
 
-    fn expand_next_up_label(&self) -> Option<String> {
-        let visible = self.playback.queue().visible_tracks();
-        let next_idx = self.playback.queue().current_index().map_or(0, |i| i + 1);
-        let next_id = visible.get(next_idx)?;
-        self.resolve_track_local(next_id).map(|t| t.title)
-    }
-
-    fn render_expand_cover_panel(
+    fn render_expand_cover_box(
         &mut self,
         active_track: Option<&Track>,
-        audio_tag: Option<&str>,
+        cover_side: f32,
+        theme: ThemeMode,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = self.state.theme;
         let hero_img = active_track
             .and_then(|t| t.cover_art_id.clone())
-            .and_then(|art_id| self.cover_image(Some(&art_id), true, cx));
+            .and_then(|art_id| self.cover_image(Some(&art_id), ArtSize::Hero, cx));
         let album_id = active_track
             .map_or("none", |t| t.album_id.as_str())
             .to_owned();
         let album_title = active_track
             .map_or("Timbre", |t| t.album.as_str())
             .to_owned();
-        let title = active_track.map_or_else(|| "Nothing playing".to_owned(), |t| t.title.clone());
-        let subtitle = active_track.map_or_else(String::new, |t| {
-            join_meta_parts(&[&t.display_artist, &t.album, audio_tag.unwrap_or_default()])
-        });
 
-        div()
-            .w(px(340.0))
-            .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .items_start()
-            .gap(px(16.0))
-            .child(render_cover_box(
-                hero_img,
-                &album_id,
-                &album_title,
-                340.0,
-                12.0,
-                true,
-                theme,
-                tokens,
-            ))
-            .child(
+        render_cover_box_with_shadow(
+            hero_img,
+            &album_id,
+            &album_title,
+            cover_side,
+            14.0,
+            CoverShadow::Expand,
+            theme,
+            tokens,
+        )
+        .into_any_element()
+    }
+}
+
+fn render_expand_close_btn(tokens: &ThemeTokens, cx: &mut Context<TimbreApp>) -> AnyElement {
+    div()
+        .id("expand-close")
+        .w(px(32.0))
+        .h(px(32.0))
+        .rounded(px(8.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .hover(|s| s.bg(tokens.control_fill))
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.state.expand_open = false;
+            this.focus.focus(window);
+            this.sync_leaf_views(cx);
+            cx.notify();
+        }))
+        .child(icon(Icon::ChevronDown, 16.0, tokens.ink_primary))
+        .into_any_element()
+}
+
+fn render_centered_meta(
+    title: &str,
+    artist: &str,
+    audio_tag: Option<&str>,
+    max_width: f32,
+    tokens: &ThemeTokens,
+) -> AnyElement {
+    div()
+        .w_full()
+        .max_w(px(max_width))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(4.0))
+        .child(
+            div()
+                .w_full()
+                .text_center()
+                .text_size(px(24.0))
+                .line_height(px(28.0))
+                .font_weight(FontWeight::BOLD)
+                .text_color(tokens.ink_primary)
+                .child_ellipsis(title.to_owned()),
+        )
+        .when(!artist.trim().is_empty(), |col| {
+            col.child(
                 div()
                     .w_full()
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .w_full()
-                            .text_size(px(24.0))
-                            .line_height(px(28.0))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(tokens.ink_primary)
-                            .child_ellipsis(title),
-                    )
-                    .when(!subtitle.is_empty(), |col| {
-                        col.child(
-                            div()
-                                .w_full()
-                                .text_size(px(13.5))
-                                .text_color(tokens.ink_secondary)
-                                .child_ellipsis(subtitle),
-                        )
-                    }),
+                    .text_center()
+                    .text_size(px(15.0))
+                    .text_color(tokens.ink_secondary)
+                    .child_ellipsis(artist.to_owned()),
             )
-            .into_any_element()
-    }
+        })
+        .when_some(audio_tag, |col, tag| {
+            col.child(
+                div()
+                    .pt(px(2.0))
+                    .text_center()
+                    .text_size(px(11.0))
+                    .text_color(tokens.ink_faint)
+                    .child(tag.to_owned()),
+            )
+        })
+        .into_any_element()
 }

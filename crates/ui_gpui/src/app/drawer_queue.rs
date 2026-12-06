@@ -1,31 +1,16 @@
-//! Right Drawer Queue panel with `NOW PLAYING` + `UP NEXT` sections,
-//! aligned timestamps, `8px` tinted active card, and hover-only reorder/remove tools.
+//! Right Queue panel with sentence-case `"Now playing"` and `"Up next"`
+//! headings, centered empty state, and `52px` rows with `40x40` mini covers.
 
 use crate::app::TimbreApp;
-use crate::app::cover_art::render_cover_box;
-use crate::app::ellipsis::EllipsisExt;
-use crate::app::state::format_duration_ms;
-use crate::app::widgets::{borderless_icon_button, render_equalizer_bars};
-use crate::icons::Icon;
-use crate::theme::ThemeTokens;
-use gpui::{
-    AnyElement, Context, FontWeight, RenderImage, SharedString, WeakEntity, div, prelude::*, px,
-    uniform_list,
+use crate::app::art_cache::ArtSize;
+use crate::app::drawer_queue_row::{
+    QueueRowData, build_queue_row_data, render_now_playing_card, render_upcoming_row,
 };
+use crate::theme::ThemeTokens;
+use gpui::{AnyElement, Context, FontWeight, RenderImage, div, prelude::*, px, uniform_list};
 use std::collections::HashMap;
 use std::sync::Arc;
-use timbre_client_kernel::{ArtId, PlaybackState, ThemeMode, TrackId};
-
-#[derive(Clone)]
-struct QueueRowData {
-    q_idx: usize,
-    title: String,
-    subtitle: String,
-    album_id: String,
-    album_title: String,
-    art_id: Option<ArtId>,
-    dur_ms: u64,
-}
+use timbre_client_kernel::{PlaybackState, TrackId};
 
 impl TimbreApp {
     pub(crate) fn render_queue_panel(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -39,14 +24,25 @@ impl TimbreApp {
             return div()
                 .size_full()
                 .flex()
+                .flex_col()
                 .items_center()
                 .justify_center()
+                .gap(px(4.0))
                 .p(px(20.0))
                 .child(
                     div()
-                        .text_xs()
-                        .text_color(tokens.ink_faint)
+                        .text_size(px(13.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(tokens.ink_secondary)
+                        .text_center()
                         .child("Queue is empty"),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(tokens.ink_faint)
+                        .text_center()
+                        .child("Play an album or add songs with +"),
                 )
                 .into_any_element();
         }
@@ -63,7 +59,7 @@ impl TimbreApp {
         };
         let now_art = now_row
             .as_ref()
-            .and_then(|r| self.cover_image(r.art_id.as_ref(), false, cx));
+            .and_then(|r| self.cover_image(r.art_id.as_ref(), ArtSize::Mini, cx));
 
         let upcoming_len = upcoming.len();
         let scroll = self.queue_scroll.clone();
@@ -71,12 +67,13 @@ impl TimbreApp {
 
         div()
             .size_full()
-            .p(px(10.0))
+            .px(px(6.0))
+            .pb(px(10.0))
             .flex()
             .flex_col()
-            .gap(px(6.0))
+            .gap(px(4.0))
             .when_some(now_row, |col, active_row| {
-                col.child(queue_section_heading("NOW PLAYING", &tokens))
+                col.child(queue_section_heading("Now playing", &tokens))
                     .child(render_now_playing_card(
                         &active_row,
                         now_art,
@@ -86,14 +83,14 @@ impl TimbreApp {
                         &view,
                     ))
             })
-            .child(queue_section_heading("UP NEXT", &tokens))
+            .child(queue_section_heading("Up next", &tokens))
             .child(if upcoming_len == 0 {
                 div()
                     .px(px(10.0))
                     .py(px(12.0))
-                    .text_xs()
+                    .text_size(px(12.0))
                     .text_color(tokens.ink_faint)
-                    .child("End of queue")
+                    .child("Nothing else queued")
                     .into_any_element()
             } else {
                 div()
@@ -108,7 +105,7 @@ impl TimbreApp {
                                 .map(|row| {
                                     let art: Option<Arc<RenderImage>> = view
                                         .update(cx, |app, cx| {
-                                            app.cover_image(row.art_id.as_ref(), false, cx)
+                                            app.cover_image(row.art_id.as_ref(), ArtSize::Mini, cx)
                                         })
                                         .ok()
                                         .flatten();
@@ -140,257 +137,14 @@ impl TimbreApp {
     }
 }
 
-fn build_queue_row_data(
-    idx: usize,
-    id: &TrackId,
-    track: Option<&timbre_client_kernel::Track>,
-) -> QueueRowData {
-    match track {
-        Some(tr) => QueueRowData {
-            q_idx: idx,
-            title: tr.title.clone(),
-            subtitle: if tr.display_artist.trim().is_empty() {
-                tr.album.clone()
-            } else {
-                tr.display_artist.clone()
-            },
-            album_id: tr.album_id.as_str().to_owned(),
-            album_title: tr.album.clone(),
-            art_id: tr.cover_art_id.clone(),
-            dur_ms: tr.duration_ms,
-        },
-        None => QueueRowData {
-            q_idx: idx,
-            title: id.as_str().to_owned(),
-            subtitle: String::new(),
-            album_id: "none".to_owned(),
-            album_title: id.as_str().to_owned(),
-            art_id: None,
-            dur_ms: 0,
-        },
-    }
-}
-
 fn queue_section_heading(label: &'static str, tokens: &ThemeTokens) -> AnyElement {
     div()
-        .px(px(8.0))
-        .pt(px(4.0))
-        .text_size(px(10.5))
+        .px(px(10.0))
+        .pt(px(6.0))
+        .pb(px(2.0))
+        .text_size(px(12.0))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(tokens.ink_faint)
+        .text_color(tokens.ink_secondary)
         .child(label)
-        .into_any_element()
-}
-
-fn render_now_playing_card(
-    row: &QueueRowData,
-    art: Option<Arc<RenderImage>>,
-    playing: bool,
-    theme: ThemeMode,
-    tokens: &ThemeTokens,
-    view: &WeakEntity<TimbreApp>,
-) -> AnyElement {
-    let q_idx = row.q_idx;
-    let v_jump = view.clone();
-    div()
-        .id("q-now-playing")
-        .w_full()
-        .h(px(54.0))
-        .px(px(10.0))
-        .rounded(px(8.0))
-        .bg(tokens.accent_soft_fill)
-        .flex()
-        .items_center()
-        .gap(px(10.0))
-        .cursor_pointer()
-        .on_click(move |_, _, cx| {
-            let _ = v_jump.update(cx, |app, cx| app.action_jump_queue(q_idx, cx));
-        })
-        .child(render_cover_box(
-            art,
-            &row.album_id,
-            &row.album_title,
-            34.0,
-            6.0,
-            false,
-            theme,
-            tokens,
-        ))
-        .child(queue_text_col(&row.title, &row.subtitle, true, tokens))
-        .child(render_equalizer_bars(playing, tokens))
-        .child(
-            div()
-                .flex_shrink_0()
-                .w(px(38.0))
-                .text_right()
-                .text_size(px(11.0))
-                .text_color(tokens.ink_faint)
-                .child(format_duration_ms(row.dur_ms)),
-        )
-        .into_any_element()
-}
-
-fn render_upcoming_row(
-    row: &QueueRowData,
-    art: Option<Arc<RenderImage>>,
-    span: (usize, usize),
-    theme: ThemeMode,
-    tokens: &ThemeTokens,
-    view: &WeakEntity<TimbreApp>,
-) -> AnyElement {
-    let q_idx = row.q_idx;
-    let v_jump = view.clone();
-    let group_name = SharedString::from(format!("q-grp-{q_idx}"));
-    let controls = render_queue_row_controls(q_idx, span, group_name.clone(), tokens, view);
-
-    div()
-        .id(SharedString::from(format!("q-row-{q_idx}")))
-        .group(group_name.clone())
-        .w_full()
-        .h(px(50.0))
-        .px(px(10.0))
-        .rounded(px(8.0))
-        .hover(|s| s.bg(tokens.hover_fill))
-        .flex()
-        .items_center()
-        .gap(px(10.0))
-        .cursor_pointer()
-        .on_click(move |_, _, cx| {
-            let _ = v_jump.update(cx, |app, cx| app.action_jump_queue(q_idx, cx));
-        })
-        .child(render_cover_box(
-            art,
-            &row.album_id,
-            &row.album_title,
-            34.0,
-            6.0,
-            false,
-            theme,
-            tokens,
-        ))
-        .child(queue_text_col(&row.title, &row.subtitle, false, tokens))
-        .child(
-            div()
-                .w(px(62.0))
-                .h(px(26.0))
-                .flex_shrink_0()
-                .relative()
-                .flex()
-                .items_center()
-                .justify_end()
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(tokens.ink_faint)
-                        .group_hover(group_name, |s| s.opacity(0.0))
-                        .child(format_duration_ms(row.dur_ms)),
-                )
-                .child(controls),
-        )
-        .into_any_element()
-}
-
-fn queue_text_col(title: &str, subtitle: &str, active: bool, tokens: &ThemeTokens) -> AnyElement {
-    div()
-        .flex_1()
-        .min_w(px(0.0))
-        .flex()
-        .flex_col()
-        .gap(px(1.0))
-        .child(
-            div()
-                .text_size(px(12.5))
-                .font_weight(if active {
-                    FontWeight::SEMIBOLD
-                } else {
-                    FontWeight::MEDIUM
-                })
-                .text_color(if active {
-                    tokens.ink_primary
-                } else {
-                    tokens.ink_secondary
-                })
-                .child_ellipsis(title.to_owned()),
-        )
-        .child(
-            div()
-                .text_size(px(11.0))
-                .text_color(tokens.ink_faint)
-                .child_ellipsis(subtitle.to_owned()),
-        )
-        .into_any_element()
-}
-
-fn render_queue_row_controls(
-    q_idx: usize,
-    span: (usize, usize),
-    group_name: SharedString,
-    tokens: &ThemeTokens,
-    view: &WeakEntity<TimbreApp>,
-) -> AnyElement {
-    let v_up = view.clone();
-    let v_down = view.clone();
-    let v_rm = view.clone();
-    let (first_upcoming, total) = span;
-
-    div()
-        .absolute()
-        .inset_0()
-        .opacity(0.0)
-        .group_hover(group_name, |s| s.opacity(1.0))
-        .flex()
-        .items_center()
-        .justify_end()
-        .gap(px(1.0))
-        .when(q_idx > first_upcoming, |row| {
-            row.child(
-                borderless_icon_button(
-                    SharedString::from(format!("q-up-{q_idx}")),
-                    Icon::ChevronUp,
-                    12.0,
-                    20.0,
-                    false,
-                    tokens,
-                )
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    let _ = v_up.update(cx, |app, cx| {
-                        app.action_move_queue(q_idx, q_idx - 1, cx);
-                    });
-                }),
-            )
-        })
-        .when(q_idx + 1 < total, |row| {
-            row.child(
-                borderless_icon_button(
-                    SharedString::from(format!("q-dn-{q_idx}")),
-                    Icon::ChevronDown,
-                    12.0,
-                    20.0,
-                    false,
-                    tokens,
-                )
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    let _ = v_down.update(cx, |app, cx| {
-                        app.action_move_queue(q_idx, q_idx + 1, cx);
-                    });
-                }),
-            )
-        })
-        .child(
-            borderless_icon_button(
-                SharedString::from(format!("q-rm-{q_idx}")),
-                Icon::Close,
-                11.0,
-                20.0,
-                false,
-                tokens,
-            )
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                let _ = v_rm.update(cx, |app, cx| app.action_remove_queue_at(q_idx, cx));
-            }),
-        )
         .into_any_element()
 }

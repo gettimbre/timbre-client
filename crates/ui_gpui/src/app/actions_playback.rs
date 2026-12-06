@@ -1,6 +1,7 @@
 //! Playback transport controls, queue edits, track hydration, and lossless retry actions.
 
 use crate::app::TimbreApp;
+use crate::app::art_cache::ArtSize;
 use crate::host::PlayTrackOutcome;
 use crate::log_events::STREAM_FALLBACK_STATE;
 use gpui::Context;
@@ -252,7 +253,7 @@ impl TimbreApp {
         self.state.playback_state = PlaybackState::Buffering;
 
         let art_id = track.cover_art_id.clone();
-        let _ = self.cover_image(art_id.as_ref(), true, cx);
+        let _ = self.cover_image(art_id.as_ref(), ArtSize::Hero, cx);
         self.sync_clock_labels(self.state.elapsed_secs, track.duration_ms, cx);
         self.sync_leaf_views(cx);
 

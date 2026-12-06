@@ -128,6 +128,15 @@ pub trait AppHost: Send + Sync {
     /// Returns a storage failure.
     fn list_favorites(&self) -> Fallible<FavoritesSnapshot>;
 
+    /// List recently played albums ordered by most recent play timestamp.
+    ///
+    /// # Errors
+    /// Returns a storage failure.
+    fn recent_albums(&self, limit: usize) -> Fallible<Vec<Album>> {
+        let _ = limit;
+        Ok(Vec::new())
+    }
+
     /// List visible playlist summaries.
     ///
     /// # Errors

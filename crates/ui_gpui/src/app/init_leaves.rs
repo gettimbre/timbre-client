@@ -63,7 +63,7 @@ pub(crate) fn create_leaf_views(
     LeafViews {
         ambient: cx.new(|_| AmbientView::new(theme, None, true)),
         brand_sphere: new_sphere("app-brand-sphere", sphere_mode, 24.0, theme, cx),
-        onboarding_sphere: new_sphere("onboarding-sphere", SphereMode::Exploring, 76.0, theme, cx),
+        onboarding_sphere: new_sphere("onboarding-sphere", SphereMode::Exploring, 56.0, theme, cx),
         recovery_full_sphere: new_sphere(
             "recovery-full-sphere",
             SphereMode::Offline,
@@ -113,8 +113,8 @@ pub(crate) fn create_leaf_views(
                 empty_lyrics,
                 Arc::clone(&clock),
                 theme,
-                30.0,
-                56.0,
+                28.0,
+                52.0,
                 Some(Arc::clone(&seek_cb)),
             )
         }),
@@ -217,7 +217,7 @@ pub(crate) fn create_inputs(
                 initial: String::new(),
                 masked: false,
                 embedded: false,
-                radius_px: 9.0,
+                radius_px: 8.0,
             },
             theme,
             window,
@@ -239,8 +239,22 @@ fn new_sphere(
 impl TimbreApp {
     pub(crate) fn sync_leaf_views(&self, cx: &mut Context<Self>) {
         let theme = self.state.theme;
-        let pal = self.active_song_palette(cx);
+        let (ambient_theme, ambient_pal) = if self.state.expand_open {
+            self.expand_theme_and_palette(cx)
+        } else {
+            (theme, self.active_song_palette(cx))
+        };
         let accent_pal = self.effective_track_palette(cx);
+        let bar_theme = if self.state.expand_open {
+            ambient_theme
+        } else {
+            theme
+        };
+        let bar_pal = if self.state.expand_open {
+            ambient_pal
+        } else {
+            accent_pal
+        };
         let sphere_mode = self
             .state
             .active_sphere_mode(self.playback.is_fallback_active());
@@ -275,8 +289,9 @@ impl TimbreApp {
             SphereMode::Searching
         };
 
-        self.ambient
-            .update(cx, |v, cx| v.set_state(theme, pal, true, cx));
+        self.ambient.update(cx, |v, cx| {
+            v.set_state(ambient_theme, ambient_pal, true, cx);
+        });
         for (entity, mode) in [
             (&self.brand_sphere, sphere_mode),
             (&self.onboarding_sphere, onboarding_mode),
@@ -291,13 +306,14 @@ impl TimbreApp {
                 v.set_state_with_palette(mode, theme, accent_pal, true, cx);
             });
         }
-        for v in [&self.drawer_lyrics, &self.expand_lyrics] {
-            v.update(cx, |v, cx| v.set_theme(theme, cx));
-        }
+        self.drawer_lyrics
+            .update(cx, |v, cx| v.set_theme(theme, cx));
+        self.expand_lyrics
+            .update(cx, |v, cx| v.set_theme(ambient_theme, cx));
         self.scrubber
-            .update(cx, |v, cx| v.set_theme_and_palette(theme, accent_pal, cx));
+            .update(cx, |v, cx| v.set_theme_and_palette(bar_theme, bar_pal, cx));
         for v in [&self.bar_elapsed_label, &self.bar_duration_label] {
-            v.update(cx, |v, cx| v.set_theme(theme, cx));
+            v.update(cx, |v, cx| v.set_theme(bar_theme, cx));
         }
         for input in [
             &self.server_url_input,
