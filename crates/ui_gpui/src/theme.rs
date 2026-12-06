@@ -89,21 +89,21 @@ pub fn tokens_for_with_palette(
         }
     } else {
         ThemeTokens {
-            surface: rgba_u8(36, 39, 47, 0.92),
+            surface: rgba_u8(33, 33, 33, 0.94),
             surface_line: hsla(0.0, 0.0, 1.0, 0.07),
             control_fill: hsla(0.0, 0.0, 1.0, 0.06),
             hover_fill: hsla(0.0, 0.0, 1.0, 0.05),
             active_fill: hsla(0.0, 0.0, 1.0, 0.07),
-            pane_popover: rgba_u8(42, 45, 54, 1.0),
+            pane_popover: rgba_u8(42, 42, 42, 1.0),
             scrubber_track: hsla(0.0, 0.0, 1.0, 0.14),
-            ink_primary: rgba_u8(242, 244, 248, 1.0),
-            ink_secondary: rgba_u8(160, 165, 175, 1.0),
-            ink_faint: rgba_u8(112, 117, 127, 1.0),
+            ink_primary: rgba_u8(245, 245, 245, 1.0),
+            ink_secondary: rgba_u8(163, 163, 163, 1.0),
+            ink_faint: rgba_u8(115, 115, 115, 1.0),
             accent: accent.accent,
             accent_soft_fill: accent.soft_fill,
             on_accent: accent.on_accent,
             heart_active: rgba_u8(224, 122, 122, 1.0),
-            sphere_ink: rgba_u8(232, 236, 244, 1.0),
+            sphere_ink: rgba_u8(235, 235, 235, 1.0),
             sphere_hot: accent.sphere_hot,
         }
     }

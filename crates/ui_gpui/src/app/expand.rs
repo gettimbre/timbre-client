@@ -22,8 +22,8 @@ use timbre_client_kernel::{SmokedPalette, ThemeMode, Track};
 pub(crate) fn expand_backdrop(pal: Option<SmokedPalette>) -> Background {
     let base_end: Hsla = Rgba {
         r: 10.0 / 255.0,
-        g: 11.0 / 255.0,
-        b: 14.0 / 255.0,
+        g: 10.0 / 255.0,
+        b: 10.0 / 255.0,
         a: 0.30,
     }
     .into();

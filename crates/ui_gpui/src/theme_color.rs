@@ -49,11 +49,11 @@ fn pure_accent(is_light: bool) -> AccentSpec {
             sphere_hot: ink,
         }
     } else {
-        let ink = rgba_u8(242, 244, 248, 1.0);
+        let ink = rgba_u8(245, 245, 245, 1.0);
         AccentSpec {
             accent: ink,
             soft_fill: hsla(0.0, 0.0, 1.0, 0.08),
-            on_accent: rgba_u8(14, 16, 21, 1.0),
+            on_accent: rgba_u8(14, 14, 14, 1.0),
             sphere_hot: ink,
         }
     }
@@ -84,11 +84,11 @@ pub(crate) fn derive_accent(
     let sat = raw_sat.clamp(0.40, 0.60);
     let light = if is_light { 0.42 } else { 0.64 };
     let accent_lum = relative_luminance_hsl(hue, sat, light);
-    let dark_lum = relative_luminance_rgb(14.0 / 255.0, 16.0 / 255.0, 21.0 / 255.0);
+    let dark_lum = relative_luminance_rgb(14.0 / 255.0, 14.0 / 255.0, 14.0 / 255.0);
     let contrast_dark = (accent_lum + 0.05) / (dark_lum + 0.05);
     let contrast_white = 1.05 / (accent_lum + 0.05);
     let on_accent = if contrast_dark > contrast_white {
-        rgba_u8(14, 16, 21, 1.0)
+        rgba_u8(14, 14, 14, 1.0)
     } else {
         rgba_u8(255, 255, 255, 1.0)
     };
@@ -130,7 +130,7 @@ pub(crate) fn palette_wash_impl(
         return if is_light {
             rgba_u8(245, 246, 249, surface_alpha)
         } else {
-            rgba_u8(40, 44, 56, surface_alpha)
+            rgba_u8(38, 38, 38, surface_alpha)
         };
     }
     let hue = steer_hue(raw_hue);

@@ -162,11 +162,11 @@ impl SmokedPalette {
         }
     }
 
-    /// Default obsidian graphite smoke palette (`Mono`).
+    /// Default obsidian carbon smoke palette (`Mono`).
     pub const MONO_DARK: Self = Self::new(
-        Rgb::new(36, 40, 50),
-        Rgb::new(18, 21, 28),
-        Rgb::new(50, 55, 66),
+        Rgb::new(28, 28, 28),
+        Rgb::new(14, 14, 14),
+        Rgb::new(42, 42, 42),
     );
 
     /// Default cool pearl-fog mist palette (`Light`).
@@ -191,9 +191,9 @@ impl SmokedPalette {
             None
         };
         Self::new(
-            velvet_stop(self.stops[0], anchor_hue, 0.10, 0.28),
-            velvet_stop(self.stops[1], anchor_hue, 0.10, 0.28),
-            velvet_stop(self.stops[2], anchor_hue, 0.18, 0.34),
+            velvet_stop(self.stops[0], anchor_hue, 0.10, 0.26),
+            velvet_stop(self.stops[1], anchor_hue, 0.10, 0.26),
+            velvet_stop(self.stops[2], anchor_hue, 0.18, 0.32),
         )
     }
 }

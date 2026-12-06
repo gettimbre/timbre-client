@@ -12,8 +12,8 @@ use timbre_client_kernel::ThemeMode;
 
 const MUTED_HUES: [f32; 8] = [0.60, 0.48, 0.78, 0.54, 0.06, 0.70, 0.38, 0.92];
 const MUTED_SATS: [f32; 8] = [0.13, 0.12, 0.12, 0.14, 0.11, 0.15, 0.11, 0.12];
-const DARK_SATS: [f32; 8] = [0.06, 0.05, 0.07, 0.06, 0.07, 0.08, 0.05, 0.06];
-const DARK_LIGHTS: [f32; 8] = [0.18, 0.19, 0.18, 0.19, 0.20, 0.18, 0.19, 0.18];
+const DARK_SATS: [f32; 8] = [0.05, 0.04, 0.05, 0.05, 0.06, 0.06, 0.04, 0.05];
+const DARK_LIGHTS: [f32; 8] = [0.16, 0.17, 0.16, 0.17, 0.18, 0.16, 0.17, 0.16];
 const LIGHT_LIGHTS: [f32; 8] = [0.91, 0.90, 0.91, 0.90, 0.92, 0.91, 0.90, 0.91];
 const LIGHT_SMALL_LIGHTS: [f32; 8] = [0.85, 0.84, 0.85, 0.84, 0.86, 0.85, 0.84, 0.85];
 
@@ -198,9 +198,13 @@ fn placeholder_colors(
             (top_left, bottom_right, glyph, hsla(0.0, 0.0, 0.0, 0.08))
         }
     } else {
-        let sat = DARK_SATS.get(idx).copied().unwrap_or(0.06);
-        let base_l = DARK_LIGHTS.get(idx).copied().unwrap_or(0.18);
-        let top_left = hsla(hue, sat, (base_l + 0.02).min(0.22), 1.0);
+        let sat = if theme == ThemeMode::Mono {
+            0.0
+        } else {
+            DARK_SATS.get(idx).copied().unwrap_or(0.05)
+        };
+        let base_l = DARK_LIGHTS.get(idx).copied().unwrap_or(0.16);
+        let top_left = hsla(hue, sat, (base_l + 0.02).min(0.20), 1.0);
         let bottom_right = hsla(hue, sat, base_l, 1.0);
         let glyph = hsla(0.0, 0.0, 1.0, 0.12);
         (top_left, bottom_right, glyph, hsla(0.0, 0.0, 1.0, 0.05))
