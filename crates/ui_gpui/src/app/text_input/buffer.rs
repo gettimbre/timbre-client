@@ -92,6 +92,35 @@ impl TextInputState {
         self.select_all = false;
     }
 
+    /// Clear full-buffer selection without changing cursor position or text.
+    pub fn clear_selection(&mut self) {
+        self.select_all = false;
+    }
+
+    /// Position cursor at `char_idx` (clamped to `0..=chars().count()`) and clear selection.
+    pub fn set_cursor(&mut self, char_idx: usize) {
+        self.select_all = false;
+        self.cursor = char_idx.min(self.value.chars().count());
+    }
+
+    /// Return clipboard copy text (`None` when masked or empty).
+    pub fn copy_text(&self) -> Option<String> {
+        if self.masked || self.value.is_empty() {
+            return None;
+        }
+        Some(self.value.clone())
+    }
+
+    /// Cut clipboard text and clear the buffer (`None` when masked or empty).
+    pub fn cut_text(&mut self) -> Option<String> {
+        if self.masked || self.value.is_empty() {
+            return None;
+        }
+        let copied = self.value.clone();
+        self.clear();
+        Some(copied)
+    }
+
     /// Update masked display mode (for switching between API key / Bearer / plaintext).
     pub fn set_masked(&mut self, masked: bool) {
         self.masked = masked;
@@ -216,11 +245,11 @@ impl TextInputState {
         clipboard_text: Option<&str>,
     ) -> TextInputAction {
         if ctrl_or_cmd {
-            if key.eq_ignore_ascii_case("a") {
+            if is_key_a(key) {
                 self.select_all();
                 return TextInputAction::None;
             }
-            if key.eq_ignore_ascii_case("v") {
+            if is_key_v(key) {
                 if let Some(clip) = clipboard_text
                     && self.insert_str(clip)
                 {
@@ -293,4 +322,32 @@ impl TextInputState {
             .nth(self.cursor)
             .map_or(self.value.len(), |(idx, _)| idx)
     }
+}
+
+pub(crate) fn is_key_a(key: &str) -> bool {
+    key.eq_ignore_ascii_case("a") || key == "\u{0444}" || key == "\u{0424}"
+}
+
+pub(crate) fn is_key_c(key: &str) -> bool {
+    key.eq_ignore_ascii_case("c") || key == "\u{0441}" || key == "\u{0421}"
+}
+
+pub(crate) fn is_key_v(key: &str) -> bool {
+    key.eq_ignore_ascii_case("v") || key == "\u{043c}" || key == "\u{041c}"
+}
+
+pub(crate) fn is_key_x(key: &str) -> bool {
+    key.eq_ignore_ascii_case("x") || key == "\u{0447}" || key == "\u{0427}"
+}
+
+pub(crate) fn is_key_k(key: &str) -> bool {
+    key.eq_ignore_ascii_case("k") || key == "\u{043b}" || key == "\u{041b}"
+}
+
+pub(crate) fn is_handled_input_key(key: &str, key_char: Option<&str>, ctrl_or_cmd: bool) -> bool {
+    matches!(
+        key,
+        "enter" | "escape" | "backspace" | "delete" | "left" | "right" | "home" | "end" | "space"
+    ) || (ctrl_or_cmd && (is_key_a(key) || is_key_v(key)))
+        || (!ctrl_or_cmd && (key_char.is_some() || key.chars().count() == 1))
 }

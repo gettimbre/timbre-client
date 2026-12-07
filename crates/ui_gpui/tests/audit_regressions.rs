@@ -159,3 +159,73 @@ fn editorial_album_formatters_handle_singular_runtime_and_empty_parts() {
         "2013  \u{00b7}  1 song"
     );
 }
+
+#[test]
+fn full_page_failure_closes_expand_and_settings_and_resets_transient_jobs_on_epoch_bump() {
+    let mut state = AppViewState {
+        expand_open: true,
+        settings_open: true,
+        ..AppViewState::default()
+    };
+    state.connection.busy_syncing = true;
+    state.connection.busy_scanning = true;
+    state.connection.busy_downloading = true;
+
+    let now = std::time::Instant::now();
+    let failure = ClientFailure::new(NET_OFFLINE, RecoveryKind::Offline, "Server unreachable");
+    state.apply_failure(&failure, "https://home.example.com:4533", now);
+    assert!(!state.expand_open, "full-page recovery must close Expand");
+    assert!(
+        !state.settings_open,
+        "full-page recovery must close Settings"
+    );
+    assert!(state.needs_root_focus);
+
+    state.bump_session_epoch();
+    assert!(!state.connection.busy_syncing);
+    assert!(!state.connection.busy_scanning);
+    assert!(!state.connection.busy_downloading);
+}
+
+#[test]
+fn text_input_supports_copy_cut_masked_protection_selection_clear_and_cyrillic_shortcuts() {
+    use timbre_ui_gpui::app::state::{ShortcutAction, resolve_shortcut};
+    use timbre_ui_gpui::app::text_input::{TextInputAction, TextInputState};
+
+    let mut plain = TextInputState::with_value("URL", "https://music.local", false);
+    assert_eq!(plain.copy_text().as_deref(), Some("https://music.local"));
+    plain.select_all();
+    assert!(plain.is_all_selected());
+    plain.clear_selection();
+    assert!(!plain.is_all_selected());
+    plain.set_cursor(5);
+    assert_eq!(plain.cursor(), 5);
+    assert_eq!(plain.cut_text().as_deref(), Some("https://music.local"));
+    assert_eq!(plain.value(), "");
+
+    let mut secret = TextInputState::with_value("Key", "tbk_secret", true);
+    assert_eq!(secret.copy_text(), None);
+    assert_eq!(secret.cut_text(), None);
+    assert_eq!(secret.value(), "tbk_secret");
+
+    // Cyrillic layout physical keys: Ctrl+A (U+0444), Ctrl+V (U+043C), Ctrl+K (U+043B), F (U+0430).
+    assert_eq!(
+        plain.handle_key("\u{043c}", None, true, Some("pasted")),
+        TextInputAction::Changed
+    );
+    assert_eq!(plain.value(), "pasted");
+    assert_eq!(
+        plain.handle_key("\u{0444}", None, true, None),
+        TextInputAction::None
+    );
+    assert!(plain.is_all_selected());
+
+    assert_eq!(
+        resolve_shortcut("\u{043b}", true, false),
+        Some(ShortcutAction::OpenSearch)
+    );
+    assert_eq!(
+        resolve_shortcut("\u{0430}", false, false),
+        Some(ShortcutAction::ToggleExpand)
+    );
+}

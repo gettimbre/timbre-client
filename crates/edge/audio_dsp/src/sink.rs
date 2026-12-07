@@ -56,6 +56,7 @@ pub struct AudioSink {
     pub(crate) event_tx: Producer<AudioEvent>,
     pub(crate) control: Arc<SharedControl>,
     pub(crate) output_sample_rate: u32,
+    pub(crate) active_pcm_sample_rate: u32,
     pub(crate) fade_len_frames: usize,
     vol_step_per_frame: f32,
     current_vol_gain: f32,
@@ -91,6 +92,7 @@ impl AudioSink {
             event_tx,
             control,
             output_sample_rate: rate,
+            active_pcm_sample_rate: rate,
             fade_len_frames: fade_frames_for_rate(rate),
             vol_step_per_frame: vol_step_for_rate(rate),
             current_vol_gain: init_vol,
@@ -213,6 +215,9 @@ impl AudioSink {
         chunk.commit_all();
         let consumed_u64 = u64::try_from(frame_idx).unwrap_or(0);
         self.consumed_ring_frames = self.consumed_ring_frames.saturating_add(consumed_u64);
+        self.control
+            .sink_consumed_ring_frames
+            .store(self.consumed_ring_frames, Ordering::SeqCst);
         if advance_clock && self.track_stage.is_open() && consumed_u64 > 0 {
             self.track_stage = TrackStage::PlayingAudio;
             self.empty_buffer_frames = 0;
@@ -230,6 +235,12 @@ impl AudioSink {
         target_vol: f32,
     ) -> bool {
         self.apply_due_markers(self.active_generation);
+        if !self.track_stage.is_open() || self.active_pcm_sample_rate != self.output_sample_rate {
+            self.start_underrun_decay();
+            self.fade = FadeState::Silent;
+            self.control.sink_faded_out.store(true, Ordering::Release);
+            return false;
+        }
         let mut limit = remaining;
         if let Some((next_idx, next_gen)) = self.next_marker_frame() {
             if next_gen > self.active_generation {

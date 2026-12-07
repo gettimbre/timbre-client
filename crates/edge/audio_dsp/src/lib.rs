@@ -11,6 +11,7 @@ mod decode;
 mod decode_opus;
 mod decode_symphonia;
 pub mod engine;
+mod engine_types;
 pub mod events;
 mod fade;
 pub mod gain;
@@ -28,12 +29,13 @@ mod symphonia_seek;
 mod worker;
 mod worker_cmds;
 mod worker_io;
+mod worker_seek;
 mod worker_splice;
 
 pub use channels::{
     MAX_CHANNELS, MAX_SAMPLE_RATE, MIN_SAMPLE_RATE, map_to_stereo, sanitize_sample,
 };
-pub use engine::{AudioEngine, FallbackSplice, LoadTrack, PreloadTrack};
+pub use engine::{AudioEngine, FallbackSplice, LoadTrack, PreloadTrack, SeekResult};
 pub use events::{failures, log_events};
 pub use fade::volume_curve;
 pub use gain::{

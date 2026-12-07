@@ -23,6 +23,7 @@ pub(crate) struct RefreshRequest {
     pub(crate) active_artist_id: Option<ArtistId>,
     pub(crate) cur_queue_id: Option<TrackId>,
     pub(crate) queue_ids: Vec<TrackId>,
+    pub(crate) fallback_albums: Arc<[Album]>,
 }
 
 pub(crate) struct AlbumsSection {
@@ -62,7 +63,9 @@ pub(crate) struct RefreshSnapshot {
 
 pub(crate) fn load_refresh_snapshot(host: &dyn AppHost, req: RefreshRequest) -> RefreshSnapshot {
     let albums_vec = host.list_albums(req.album_sort).ok();
-    let albums_slice: &[Album] = albums_vec.as_deref().unwrap_or(&[]);
+    let albums_slice: &[Album] = albums_vec
+        .as_deref()
+        .unwrap_or(req.fallback_albums.as_ref());
     let albums = albums_vec.as_ref().map(|list| {
         let (folded_albums, genres) = build_album_derived(list);
         let filtered_album_indices = compute_filtered_album_indices(list, req.album_filter);
@@ -103,7 +106,9 @@ pub(crate) fn load_refresh_snapshot(host: &dyn AppHost, req: RefreshRequest) -> 
         .offline_track_ids()
         .ok()
         .map(|ids| ids.into_iter().collect());
-    let folders = host.list_folders().ok();
+    // Folders are loaded via a separate network task so local SQLite catalog
+    // hydration never blocks on network latency.
+    let folders: Option<Vec<LibraryRoot>> = None;
 
     let first_album = req
         .selected_album

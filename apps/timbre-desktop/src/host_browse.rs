@@ -2,13 +2,16 @@
 
 use crate::events::failures;
 use crate::host::DesktopHost;
+use std::collections::HashSet;
 use timbre_client_core::SyncCoordinator;
 use timbre_client_kernel::{
     Album, AlbumDetail, AlbumId, AlbumListQuery, AlbumSort, Artist, ArtistDetail, ArtistId,
-    Backend, CacheStore, ClientFailure, Fallible, Page, PageQuery, Playlist, PlaylistId,
-    PlaylistSummary, RecoveryKind, Track, TrackId,
+    Backend, CacheStore, ClientFailure, Fallible, Folder, FolderFetch, FolderId, LibraryRoot, Page,
+    PageQuery, Playlist, PlaylistId, PlaylistSummary, RecoveryKind, Track, TrackId,
 };
 use timbre_ui_gpui::host::{FavoritesSnapshot, SyncSummary};
+
+const MAX_FOLDER_PAGES: usize = 512;
 
 impl DesktopHost {
     pub(crate) fn sync_now_impl(&self) -> Fallible<SyncSummary> {
@@ -20,6 +23,7 @@ impl DesktopHost {
             self.storage.as_ref(),
             self.logger.as_ref(),
         )?;
+        let _ = self.storage.clear_negative_artwork(&server_id);
         Ok(SyncSummary {
             catalog_pages: report.catalog_pages,
             playlist_pages: report.playlist_pages,
@@ -182,5 +186,205 @@ impl DesktopHost {
             }
         }
         Ok(None)
+    }
+
+    pub(crate) fn list_folders_impl(&self) -> Fallible<Vec<LibraryRoot>> {
+        let (_, backend) = self.require_online_backend()?;
+        collect_folder_roots(|query| backend.folder_roots(query))
+    }
+
+    pub(crate) fn folder_detail_impl(&self, folder_id: &FolderId) -> Fallible<Folder> {
+        let (_, backend) = self.require_online_backend()?;
+        collect_folder_detail(|query| match backend.folder(folder_id, None, query)? {
+            FolderFetch::Changed(folder) => Ok(folder),
+            FolderFetch::NotModified => Err(failures::server_not_found()),
+        })
+    }
+}
+
+fn next_page_query(
+    has_more: bool,
+    page_empty: bool,
+    next_cursor: Option<String>,
+    total_len: usize,
+    seen_cursors: &mut HashSet<String>,
+) -> Option<PageQuery> {
+    if !has_more || page_empty {
+        return None;
+    }
+    if let Some(cursor) = next_cursor {
+        if !seen_cursors.insert(cursor.clone()) {
+            return None;
+        }
+        return Some(PageQuery {
+            offset: None,
+            limit: None,
+            cursor: Some(cursor),
+        });
+    }
+    Some(PageQuery {
+        offset: Some(total_len),
+        limit: None,
+        cursor: None,
+    })
+}
+
+pub(crate) fn collect_folder_roots(
+    mut fetch_page: impl FnMut(&PageQuery) -> Fallible<Page<LibraryRoot>>,
+) -> Fallible<Vec<LibraryRoot>> {
+    let mut all = Vec::new();
+    let mut query = PageQuery::default();
+    let mut seen_cursors = HashSet::new();
+    for _ in 0..MAX_FOLDER_PAGES {
+        let page = fetch_page(&query)?;
+        let empty = page.items.is_empty();
+        all.extend(page.items);
+        let Some(next) = next_page_query(
+            page.has_more,
+            empty,
+            page.next_cursor,
+            all.len(),
+            &mut seen_cursors,
+        ) else {
+            break;
+        };
+        query = next;
+    }
+    Ok(all)
+}
+
+pub(crate) fn collect_folder_detail(
+    mut fetch_page: impl FnMut(&PageQuery) -> Fallible<Folder>,
+) -> Fallible<Folder> {
+    let mut query = PageQuery::default();
+    let mut seen_cursors = HashSet::new();
+    let mut merged: Option<Folder> = None;
+    for _ in 0..MAX_FOLDER_PAGES {
+        let page_folder = fetch_page(&query)?;
+        let has_more = page_folder.children.has_more;
+        let next_cursor = page_folder.children.next_cursor.clone();
+        let empty = page_folder.children.items.is_empty();
+        let total_len = match &mut merged {
+            None => {
+                let len = page_folder.children.items.len();
+                merged = Some(page_folder);
+                len
+            }
+            Some(existing) => {
+                existing.children.items.extend(page_folder.children.items);
+                existing.children.items.len()
+            }
+        };
+        let Some(next) =
+            next_page_query(has_more, empty, next_cursor, total_len, &mut seen_cursors)
+        else {
+            break;
+        };
+        query = next;
+    }
+    let mut folder = merged.ok_or_else(failures::server_not_found)?;
+    folder.children.offset = 0;
+    folder.children.limit = folder.children.items.len();
+    folder.children.has_more = false;
+    folder.children.next_cursor = None;
+    Ok(folder)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{collect_folder_detail, collect_folder_roots};
+    use timbre_client_kernel::{Folder, FolderEntry, FolderId, LibraryRoot, Page, PageQuery};
+
+    fn root(i: usize) -> LibraryRoot {
+        LibraryRoot {
+            id: format!("root-{i}"),
+            folder_id: FolderId::new(format!("fld-{i}")).expect("folder id"),
+            name: format!("Root {i}"),
+        }
+    }
+
+    fn folder_page(items: Vec<FolderEntry>, has_more: bool, next_cursor: Option<&str>) -> Folder {
+        Folder {
+            id: FolderId::new("fld-big").expect("folder id"),
+            root_id: "root-0".to_owned(),
+            parent_id: None,
+            name: "Big Folder".to_owned(),
+            relative_path: "big".to_owned(),
+            version: 1,
+            children: Page {
+                limit: items.len(),
+                items,
+                offset: 0,
+                has_more,
+                next_cursor: next_cursor.map(str::to_owned),
+            },
+        }
+    }
+
+    #[test]
+    fn folder_pagination_collects_all_pages_and_stops_on_cyclic_cursors() {
+        let mut root_calls = 0usize;
+        let roots = collect_folder_roots(|q: &PageQuery| {
+            root_calls += 1;
+            match q.cursor.as_deref() {
+                None => Ok(Page {
+                    items: vec![root(1), root(2)],
+                    offset: 0,
+                    limit: 2,
+                    has_more: true,
+                    next_cursor: Some("c1".to_owned()),
+                }),
+                Some("c1") => Ok(Page {
+                    items: vec![root(3)],
+                    offset: 2,
+                    limit: 2,
+                    has_more: false,
+                    next_cursor: None,
+                }),
+                _ => unreachable!("unexpected cursor"),
+            }
+        })
+        .expect("collect roots");
+        assert_eq!(root_calls, 2);
+        assert_eq!(roots.len(), 3);
+
+        // Folder with >500 children spans multiple cursor pages and concatenates all items.
+        let mut detail_calls = 0usize;
+        let folder = collect_folder_detail(|q: &PageQuery| {
+            detail_calls += 1;
+            let (start, end, more, cursor) = match q.cursor.as_deref() {
+                None => (0, 500, true, Some("p2")),
+                Some("p2") => (500, 620, false, None),
+                _ => unreachable!("unexpected cursor"),
+            };
+            let items = (start..end)
+                .map(|i| FolderEntry::Folder {
+                    id: FolderId::new(format!("child-{i}")).expect("child id"),
+                    name: format!("Child {i}"),
+                })
+                .collect();
+            Ok(folder_page(items, more, cursor))
+        })
+        .expect("collect folder detail");
+        assert_eq!(detail_calls, 2);
+        assert_eq!(folder.children.items.len(), 620);
+        assert!(!folder.children.has_more);
+        assert!(folder.children.next_cursor.is_none());
+
+        // Cyclic cursor guard stops promptly without looping forever.
+        let mut cyclic_calls = 0usize;
+        let cyclic = collect_folder_roots(|_| {
+            cyclic_calls += 1;
+            Ok(Page {
+                items: vec![root(99)],
+                offset: 0,
+                limit: 1,
+                has_more: true,
+                next_cursor: Some("stuck".to_owned()),
+            })
+        })
+        .expect("cyclic guard");
+        assert_eq!(cyclic_calls, 2);
+        assert_eq!(cyclic.len(), 2);
     }
 }

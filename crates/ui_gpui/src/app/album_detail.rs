@@ -41,6 +41,7 @@ impl TimbreApp {
 
         div()
             .id("album-detail-scroll")
+            .track_scroll(&self.album_detail_scroll)
             .size_full()
             .min_w(px(0.0))
             .overflow_y_scroll()
@@ -235,22 +236,21 @@ fn render_album_hero_meta(
                 .items_center()
                 .gap(px(6.0))
                 .when(!artist_name.is_empty(), |row| {
-                    row.child(
-                        div()
-                            .id("al-detail-artist")
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(tokens.ink_primary)
+                    let mut artist_el = div()
+                        .id("al-detail-artist")
+                        .text_size(px(13.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(tokens.ink_primary);
+                    if let Some(ar_id) = primary_artist_id.clone() {
+                        artist_el = artist_el
                             .cursor_pointer()
                             .hover(|s| s.opacity(0.82))
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                if let Some(ar_id) = primary_artist_id.clone() {
-                                    this.navigate(Route::Artists, Some(window), cx);
-                                    this.action_select_artist(ar_id, cx);
-                                }
-                            }))
-                            .child(artist_name.clone()),
-                    )
+                                this.navigate(Route::Artists, Some(window), cx);
+                                this.action_select_artist(ar_id.clone(), cx);
+                            }));
+                    }
+                    row.child(artist_el.child(artist_name.clone()))
                 })
                 .when(!suffix.is_empty(), |row| {
                     row.child(

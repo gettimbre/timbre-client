@@ -38,31 +38,57 @@ impl TimbreApp {
             dirty = true;
         }
 
-        let next_secs = snap.position_ms / 1_000;
-        let dur_ms = self.active_duration_ms();
-        if next_secs != self.state.playback.elapsed_secs {
-            self.state.playback.elapsed_secs = next_secs;
-            // Repaint ONLY tiny cached ClockLabelView leaves -- never rebuild TimbreApp at 1Hz.
-            self.sync_clock_labels(next_secs, dur_ms, cx);
-        }
-        if self.sync_playback_state_from_clock(snap.state) {
-            dirty = true;
-        }
-
-        if let Some(track_id) = self.playback.tick_scrobble(
-            snap.position_ms,
-            snap.generation_id,
-            snap.state == PlaybackState::Playing,
-        ) {
-            self.submit_scrobble_bg(track_id, cx);
-        }
-
-        if snap.state == PlaybackState::Playing
-            && let Some((queue_gen, next_id)) = self
-                .playback
-                .check_preload(snap.position_ms, snap.duration_ms)
+        let loading_active = self.state.playback.loading_track_key.is_some();
+        if let Some((_, base_gen, since)) = self.state.playback.pending_seek
+            && (snap.generation_id != base_gen || since.elapsed() >= Duration::from_millis(1_500))
         {
-            self.dispatch_gapless_preload(next_id, queue_gen, cx);
+            self.state.playback.pending_seek = None;
+            self.scrubber
+                .update(cx, |v, cx| v.set_pending_position_ms(None, cx));
+        }
+
+        let clock_changed = snap.position_ms != self.state.playback.last_clock_pos_ms
+            || snap.generation_id != self.state.playback.last_clock_gen;
+        self.state.playback.last_clock_pos_ms = snap.position_ms;
+        self.state.playback.last_clock_gen = snap.generation_id;
+
+        if !loading_active {
+            let display_ms = self
+                .state
+                .playback
+                .pending_seek
+                .map_or(snap.position_ms, |(target, _, _)| target);
+            let next_secs = display_ms / 1_000;
+            let dur_ms = self.active_duration_ms();
+            if next_secs != self.state.playback.elapsed_secs {
+                self.state.playback.elapsed_secs = next_secs;
+                // Repaint ONLY tiny cached ClockLabelView leaves -- never rebuild TimbreApp at 1Hz.
+                self.sync_clock_labels(next_secs, dur_ms, cx);
+            }
+            if clock_changed && snap.state != PlaybackState::Playing {
+                self.scrubber.update(cx, |_, cx| cx.notify());
+                self.drawer_lyrics.update(cx, |_, cx| cx.notify());
+                self.expand_lyrics.update(cx, |_, cx| cx.notify());
+            }
+            if self.sync_playback_state_from_clock(snap.state) {
+                dirty = true;
+            }
+
+            if let Some(track_id) = self.playback.tick_scrobble(
+                snap.position_ms,
+                snap.generation_id,
+                snap.state == PlaybackState::Playing,
+            ) {
+                self.submit_scrobble_bg(track_id, cx);
+            }
+
+            if snap.state == PlaybackState::Playing
+                && let Some((queue_gen, next_id)) = self
+                    .playback
+                    .check_preload(snap.position_ms, snap.duration_ms)
+            {
+                self.dispatch_gapless_preload(next_id, queue_gen, cx);
+            }
         }
 
         if self.state.connection.busy_scanning && !self.state.connection.offline_mode {
@@ -137,7 +163,9 @@ impl TimbreApp {
                         if let Some(tid) = self.playback.complete_track_scrobble() {
                             self.submit_scrobble_bg(tid, cx);
                         }
-                        if gapless_started_in_batch {
+                        if self.state.playback.playback_state == PlaybackState::Paused {
+                            // Do not auto-advance or unpause when a paused seek reaches EOF.
+                        } else if gapless_started_in_batch {
                             // TrackStarted in the same batch promotes Track B seamlessly.
                         } else if let Some(pending) = self.playback.pending_preload()
                             && pending.queue_generation == self.playback.queue().generation_id()
@@ -168,9 +196,14 @@ impl TimbreApp {
                     track_key, code, ..
                 } => {
                     if track_key == self.playback.active_track_key() {
+                        let _ = self.host.stop();
                         self.state.playback.loading_track_key = None;
                         self.state.playback.engine_has_track = false;
                         self.state.playback.pending_toggle = None;
+                        self.state.playback.pending_seek = None;
+                        self.state.playback.playback_state = PlaybackState::Stopped;
+                        self.scrubber
+                            .update(cx, |v, cx| v.set_pending_position_ms(None, cx));
                         let failure = ClientFailure::new(
                             code,
                             RecoveryKind::Internal,
@@ -207,6 +240,7 @@ impl TimbreApp {
         self.sync_clock_labels(0, dur_ms, cx);
         self.load_lyrics_for_track(promoted.id.clone(), track_key, cx);
         self.sync_play_queue_remote(cx);
+        self.persist_ui_prefs();
 
         let host = Arc::clone(&self.host);
         let track_id = promoted.id;

@@ -316,3 +316,55 @@ fn fallback_state_and_session_snapshot_roundtrip() {
     assert_eq!(restored.replay_gain(), ReplayGainMode::Album);
     assert!((restored.volume() - 0.65).abs() < 1e-6);
 }
+
+#[test]
+fn restore_shuffled_session_preserves_order_current_index_and_shuffle_flag() {
+    let mut session = PlaybackSession::new();
+    let tracks = vec![
+        tid("t1").expect("id"),
+        tid("t2").expect("id"),
+        tid("t3").expect("id"),
+        tid("t4").expect("id"),
+        tid("t5").expect("id"),
+    ];
+    session.queue_mut().set_queue(tracks, Some(0), 17);
+    session.queue_mut().set_shuffle(true, 1_337);
+    // Advance twice so the active playhead is in the middle of the shuffled order.
+    let _ = session.advance_next(false);
+    let _ = session.advance_next(false);
+    let expected_order = session.queue().visible_tracks();
+    let expected_current = session.queue().current_track().cloned();
+    assert_eq!(session.queue().current_index(), Some(2));
+    assert!(session.queue().is_shuffled());
+
+    let snap = session.snapshot_session(
+        Some(ServerId::new("srv-shuf").expect("server id")),
+        18_500,
+        ThemeMode::Song,
+        true,
+        true,
+        RightTab::Queue,
+        None,
+    );
+    assert!(snap.shuffle);
+    assert_eq!(snap.current_index, Some(2));
+    assert_eq!(snap.queue, expected_order);
+
+    let mut restored = PlaybackSession::new();
+    restored.restore_session(&snap, 99_999);
+    assert!(
+        restored.queue().is_shuffled(),
+        "shuffle mode must remain enabled after restore"
+    );
+    assert_eq!(
+        restored.queue().visible_tracks(),
+        expected_order,
+        "shuffled order must not be re-scrambled on restore"
+    );
+    assert_eq!(
+        restored.queue().current_index(),
+        Some(2),
+        "current_index must not reset to 0 on shuffled restore"
+    );
+    assert_eq!(restored.queue().current_track().cloned(), expected_current);
+}

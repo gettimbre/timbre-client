@@ -69,10 +69,15 @@ pub fn collect_search_matches(
     } else if *filter == SearchFilter::Albums {
         Vec::new()
     } else {
+        let search_limit = if matches!(filter, SearchFilter::Genre(_)) {
+            state.catalog.tracks.len().max(200)
+        } else {
+            30
+        };
         state
             .catalog
             .search_index
-            .search(trimmed, 30)
+            .search(trimmed, search_limit)
             .into_iter()
             .map(|h| h.entry.clone())
             .collect()
@@ -87,6 +92,7 @@ pub fn collect_search_matches(
                 .track_by_id(&h.id)
                 .is_some_and(|t| t.genres.iter().any(|g| g.eq_ignore_ascii_case(genre)))
         });
+        hits.truncate(30);
     }
 
     let matching_albums: Vec<Album> = if *filter == SearchFilter::Tracks {
@@ -179,12 +185,13 @@ impl TimbreApp {
     pub(crate) fn render_search_tracks(
         &self,
         hits: &[SearchEntry],
+        limit: usize,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.state.theme;
         let mut track_rows = div().w_full().flex().flex_col().gap(px(2.0));
-        for (idx, hit) in hits.iter().take(5).enumerate() {
+        for (idx, hit) in hits.iter().take(limit).enumerate() {
             let tid = hit.id.clone();
             let tr_meta = self.state.catalog.track_by_id(&hit.id);
             let alb_id = tr_meta.map_or(hit.album.as_str(), |tr| tr.album_id.as_str());

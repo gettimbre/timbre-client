@@ -35,45 +35,23 @@ impl DecoderWorker {
         }
         self.active = None;
         self.preloaded = None;
+        self.last_eof_track = None;
         self.clear_pending_out();
         self.last_emitted_stereo = [0.0, 0.0];
 
         let cancel_flag = Arc::new(AtomicBool::new(false));
-        self.control.install_active_cancel(Arc::clone(&cancel_flag));
+        self.control
+            .install_active_cancel(track_key, Arc::clone(&cancel_flag));
 
-        let hint = source.container_hint().map(str::to_owned);
-        let token = AbortToken::with_cancel(
-            self.control.load_generation_ref(),
-            self.control.load_generation(),
-            Arc::clone(&cancel_flag),
-        );
-        let mut decoder = match TrackDecoder::open(source.into_abortable(token), hint.as_deref()) {
-            Ok(dec) => dec,
-            Err(err) => {
-                if err.code != failures::SOURCE_ABORTED {
-                    self.report_decode_error(track_key, generation_id, err.code);
-                    self.push_abort_marker(track_key, generation_id);
-                }
-                return;
-            }
-        };
-
-        let seek_delta_ms = start_offset_ms.saturating_sub(origin_ms);
-        let start_out_sample = if seek_delta_ms > 0 {
-            match decoder.seek_ms(seek_delta_ms) {
-                Ok(src_sample) => ms_to_samples(origin_ms, self.output_sample_rate).saturating_add(
-                    scale_frames_round(src_sample, self.output_sample_rate, decoder.sample_rate()),
-                ),
-                Err(err) => {
-                    if err.code != failures::SOURCE_ABORTED {
-                        self.report_decode_error(track_key, generation_id, err.code);
-                        self.push_abort_marker(track_key, generation_id);
-                    }
-                    return;
-                }
-            }
-        } else {
-            ms_to_samples(origin_ms, self.output_sample_rate)
+        let Some((decoder, start_out_sample)) = self.open_and_seek_decoder(
+            track_key,
+            source,
+            start_offset_ms,
+            origin_ms,
+            generation_id,
+            &cancel_flag,
+        ) else {
+            return;
         };
 
         let effective_duration = if duration_ms > 0 {
@@ -86,6 +64,7 @@ impl DecoderWorker {
             self.resampler
                 .reconfigure(src_rate, self.output_sample_rate, self.produced_ring_frames)
         {
+            self.control.clear_active_cancel();
             self.report_decode_error(track_key, generation_id, err.code);
             self.push_abort_marker(track_key, generation_id);
             return;
@@ -101,6 +80,7 @@ impl DecoderWorker {
                 track_sample_offset: start_out_sample,
                 sample_rate: self.output_sample_rate,
                 duration_ms: effective_duration,
+                stitched_queue_gen: None,
                 kind: MarkerKind::TrackStart,
             },
             generation_id,
@@ -122,6 +102,7 @@ impl DecoderWorker {
             discard_out_frames: 0,
             fade_in_pos: 0,
             fade_in_len: 0,
+            stitched_queue_gen: None,
             cancel_flag,
         });
 
@@ -135,6 +116,54 @@ impl DecoderWorker {
                 ("generation", generation_id.log_value()),
             ],
         );
+    }
+
+    fn open_and_seek_decoder(
+        &mut self,
+        track_key: u64,
+        source: AudioSource,
+        start_offset_ms: u64,
+        origin_ms: u64,
+        generation_id: u64,
+        cancel_flag: &Arc<AtomicBool>,
+    ) -> Option<(TrackDecoder, u64)> {
+        let hint = source.container_hint().map(str::to_owned);
+        let token = AbortToken::with_cancel(
+            self.control.load_generation_ref(),
+            self.control.load_generation(),
+            Arc::clone(cancel_flag),
+        );
+        let mut decoder = match TrackDecoder::open(source.into_abortable(token), hint.as_deref()) {
+            Ok(dec) => dec,
+            Err(err) => {
+                if err.code != failures::SOURCE_ABORTED {
+                    self.control.clear_active_cancel();
+                    self.report_decode_error(track_key, generation_id, err.code);
+                    self.push_abort_marker(track_key, generation_id);
+                }
+                return None;
+            }
+        };
+
+        let seek_delta_ms = start_offset_ms.saturating_sub(origin_ms);
+        let start_out_sample = if seek_delta_ms > 0 {
+            match decoder.seek_ms(seek_delta_ms) {
+                Ok(src_sample) => ms_to_samples(origin_ms, self.output_sample_rate).saturating_add(
+                    scale_frames_round(src_sample, self.output_sample_rate, decoder.sample_rate()),
+                ),
+                Err(err) => {
+                    if err.code != failures::SOURCE_ABORTED {
+                        self.control.clear_active_cancel();
+                        self.report_decode_error(track_key, generation_id, err.code);
+                        self.push_abort_marker(track_key, generation_id);
+                    }
+                    return None;
+                }
+            }
+        } else {
+            ms_to_samples(origin_ms, self.output_sample_rate)
+        };
+        Some((decoder, start_out_sample))
     }
 
     pub(crate) fn cmd_preload_next(
@@ -222,19 +251,18 @@ impl DecoderWorker {
             .filter(|p| p.queue_generation == current_queue_gen);
 
         let Some(next) = next else {
+            // Clear active cancel tracking before flushing tail so any track-scoped seek
+            // immediately knows the outgoing track has finished decoding.
+            self.control.clear_active_cancel();
             let flushed = self.flush_resampler_into_ring(gen_id);
-            self.push_marker_blocking(
-                TimelineMarker {
-                    ring_frame_idx: self.produced_ring_frames,
-                    generation_id: gen_id,
-                    track_key: out_key,
-                    track_sample_offset: outgoing.emitted_out_frames.saturating_add(flushed),
-                    sample_rate: self.output_sample_rate,
-                    duration_ms: outgoing.duration_ms,
-                    kind: MarkerKind::EndOfTrack,
-                },
+            self.push_end_of_track_marker(
+                self.produced_ring_frames,
                 gen_id,
+                out_key,
+                outgoing.emitted_out_frames.saturating_add(flushed),
+                outgoing.duration_ms,
             );
+            self.last_eof_track = Some((out_key, outgoing.duration_ms, self.produced_ring_frames));
             return;
         };
 
@@ -251,44 +279,44 @@ impl DecoderWorker {
         let out_key = outgoing.track_key;
         let next_rate = next.decoder.sample_rate();
         let same_rate = next_rate == out_rate;
+        self.last_eof_track = None;
+        // Promote cancel/track tracking to `next` up front so a track-scoped seek for
+        // `outgoing` cannot touch `next` even during resampler flush backpressure.
+        self.control
+            .loading_track_key
+            .store(next.track_key, Ordering::Release);
+        self.control
+            .promote_preload_cancel(next.track_key, Arc::clone(&next.cancel_flag));
+
         let boundary_ring_frame = if same_rate {
             // Keep the continuous resampler alive across same-rate gapless tracks.
             let boundary = self.resampler.projected_output_frame();
             let delayed_tail = boundary.saturating_sub(self.produced_ring_frames);
-            self.push_marker_blocking(
-                TimelineMarker {
-                    ring_frame_idx: boundary,
-                    generation_id: gen_id,
-                    track_key: out_key,
-                    track_sample_offset: outgoing.emitted_out_frames.saturating_add(delayed_tail),
-                    sample_rate: self.output_sample_rate,
-                    duration_ms: outgoing.duration_ms,
-                    kind: MarkerKind::EndOfTrack,
-                },
+            self.push_end_of_track_marker(
+                boundary,
                 gen_id,
+                out_key,
+                outgoing.emitted_out_frames.saturating_add(delayed_tail),
+                outgoing.duration_ms,
             );
             boundary
         } else {
             let flushed = self.flush_resampler_into_ring(gen_id);
             // Emit outgoing EndOfTrack before reconfiguring for `next` so any error
             // in `next` never drops Track A's completion boundary.
-            self.push_marker_blocking(
-                TimelineMarker {
-                    ring_frame_idx: self.produced_ring_frames,
-                    generation_id: gen_id,
-                    track_key: out_key,
-                    track_sample_offset: outgoing.emitted_out_frames.saturating_add(flushed),
-                    sample_rate: self.output_sample_rate,
-                    duration_ms: outgoing.duration_ms,
-                    kind: MarkerKind::EndOfTrack,
-                },
+            self.push_end_of_track_marker(
+                self.produced_ring_frames,
                 gen_id,
+                out_key,
+                outgoing.emitted_out_frames.saturating_add(flushed),
+                outgoing.duration_ms,
             );
             if let Err(err) = self.resampler.reconfigure(
                 next_rate,
                 self.output_sample_rate,
                 self.produced_ring_frames,
             ) {
+                self.control.clear_active_cancel();
                 self.report_decode_error(next.track_key, gen_id, err.code);
                 return;
             }
@@ -312,16 +340,12 @@ impl DecoderWorker {
                 track_sample_offset: 0,
                 sample_rate: self.output_sample_rate,
                 duration_ms: next.duration_ms,
+                stitched_queue_gen: Some(next.queue_generation),
                 kind: MarkerKind::TrackStart,
             },
             gen_id,
         );
 
-        self.control
-            .loading_track_key
-            .store(next.track_key, Ordering::Release);
-        self.control
-            .promote_preload_cancel(Arc::clone(&next.cancel_flag));
         let linear_gain = compute_linear_gain(next.replay_gain, self.gain_config);
         self.active = Some(ActiveTrack {
             track_key: next.track_key,
@@ -338,6 +362,7 @@ impl DecoderWorker {
             discard_out_frames: 0,
             fade_in_pos: 0,
             fade_in_len: 0,
+            stitched_queue_gen: Some(next.queue_generation),
             cancel_flag: next.cancel_flag,
         });
 

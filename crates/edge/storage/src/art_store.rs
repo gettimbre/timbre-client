@@ -218,6 +218,82 @@ impl SqliteStorage {
         }
     }
 
+    /// Look up cached artwork at exact `size_px`, falling back to the largest
+    /// positively cached variant for `art_id` when the exact size is absent.
+    ///
+    /// Used in offline mode so downloaded cover art (for example `512px`) still
+    /// renders in smaller slots (`96px`, `256px`) without network access.
+    ///
+    /// # Errors
+    /// Returns an I/O or SQLite error on storage failure.
+    pub fn lookup_artwork_or_largest(
+        &self,
+        server: &ServerId,
+        art_id: &ArtId,
+        size_px: u32,
+        now_ms: u64,
+    ) -> Fallible<ArtCacheLookup> {
+        let exact = self.lookup_artwork(server, art_id, size_px, now_ms)?;
+        if matches!(exact, ArtCacheLookup::Hit { .. }) {
+            return Ok(exact);
+        }
+
+        let profile = self.profile(server)?;
+        let candidates: Vec<(Option<String>, Option<String>, String)> = {
+            let conn = profile.lock_conn();
+            let mut stmt = conn
+                .prepare(
+                    "SELECT etag, content_type, file_name
+                     FROM art_cache
+                     WHERE art_id = ?1 AND not_found = 0 AND file_name IS NOT NULL
+                     ORDER BY size_px DESC",
+                )
+                .map_err(|err| db_err("preparing fallback art_cache query", &err))?;
+            let rows = stmt
+                .query_map(params![art_id.as_str()], |r| {
+                    Ok((
+                        r.get::<_, Option<String>>(0)?,
+                        r.get::<_, Option<String>>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
+                })
+                .map_err(|err| db_err("querying fallback art_cache rows", &err))?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|err| db_err("reading fallback art_cache row", &err))?
+        };
+
+        for (etag, content_type, name) in candidates {
+            let safe_name = validate_single_filename(&name)?;
+            let path = profile.art_dir.join(safe_name);
+            match std::fs::read(&path) {
+                Ok(data) => {
+                    return Ok(ArtCacheLookup::Hit {
+                        data,
+                        content_type: content_type
+                            .unwrap_or_else(|| "application/octet-stream".to_owned()),
+                        etag,
+                    });
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => return Err(io_err("reading fallback cached artwork file", &err)),
+            }
+        }
+        Ok(exact)
+    }
+
+    /// Clear all negative-cached HTTP `404` artwork entries for `server` so newly
+    /// scanned cover art can be fetched immediately without waiting for TTL expiry.
+    ///
+    /// # Errors
+    /// Returns a SQLite storage failure on delete error.
+    pub fn clear_negative_artwork(&self, server: &ServerId) -> Fallible {
+        let profile = self.profile(server)?;
+        let conn = profile.lock_conn();
+        conn.execute("DELETE FROM art_cache WHERE not_found = 1", [])
+            .map_err(|err| db_err("clearing negative art_cache entries", &err))?;
+        Ok(())
+    }
+
     /// Read stored `ETag` for conditional `If-None-Match` revalidation.
     ///
     /// Returns `Ok(None)` when no artwork file exists on disk so callers never

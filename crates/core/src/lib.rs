@@ -7,6 +7,7 @@ pub mod lyrics;
 pub mod outbox;
 pub mod playback;
 pub mod queue;
+mod queue_types;
 pub mod recovery;
 pub mod search;
 pub mod sphere;

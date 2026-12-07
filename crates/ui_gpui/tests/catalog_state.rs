@@ -248,6 +248,38 @@ fn search_intersects_genre_with_query_and_respects_scope_filters() -> Result<(),
     let (hits, albums) = collect_search_matches(&state, "cafe");
     assert_eq!(hits.len(), 0);
     assert_eq!(albums.len(), 2);
+
+    // Genre search must still find matches even when >30 tracks in other genres match first.
+    let mut big_tracks = Vec::with_capacity(45);
+    for i in 0..40 {
+        big_tracks.push(make_track(
+            &format!("rock-{i}"),
+            &format!("Night Track {i}"),
+            "Rock Artist",
+            "a1",
+            0,
+            vec!["Rock".to_owned()],
+        )?);
+    }
+    big_tracks.push(make_track(
+        "jazz-late",
+        "Night Mood",
+        "Miles",
+        "a2",
+        0,
+        vec!["Jazz".to_owned()],
+    )?);
+    let big_entries: Vec<SearchEntry> = big_tracks
+        .iter()
+        .map(|t| SearchEntry::new(t.id.clone(), &t.title, &t.display_artist, &t.album))
+        .collect();
+    state.catalog.track_index = build_track_index(&big_tracks);
+    state.catalog.tracks = Arc::from(big_tracks);
+    state.catalog.search_index = Arc::new(SearchIndex::new(big_entries));
+    state.search_filter = SearchFilter::Genre("Jazz".to_owned());
+    let (genre_hits, _) = collect_search_matches(&state, "night");
+    assert_eq!(genre_hits.len(), 1);
+    assert_eq!(genre_hits[0].id.as_str(), "jazz-late");
     Ok(())
 }
 

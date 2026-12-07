@@ -118,6 +118,7 @@ impl TimbreApp {
 
         div()
             .id("artist-detail-scroll")
+            .track_scroll(&self.artist_detail_scroll)
             .flex_1()
             .min_w(px(0.0))
             .h_full()

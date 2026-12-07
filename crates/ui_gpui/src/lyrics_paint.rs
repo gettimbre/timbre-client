@@ -15,10 +15,14 @@ const EDGE_FADE_MARGIN_PX: f32 = 76.0;
 pub(crate) struct ShapedWord {
     pub(crate) shaped: ShapedLine,
     pub(crate) x_offset: f32,
+    pub(crate) y_offset: f32,
 }
 
 pub(crate) struct ShapedLyricLine {
     pub(crate) start_ms: Option<u64>,
+    pub(crate) top_y: f32,
+    pub(crate) height_px: f32,
+    pub(crate) row_height_px: f32,
     pub(crate) max_ascent: f32,
     pub(crate) max_descent: f32,
     pub(crate) words: Vec<ShapedWord>,
@@ -56,10 +60,13 @@ pub fn line_word_tokens(line: &LyricsLine) -> (Vec<&str>, bool) {
     (tokens, insert_spaces)
 }
 
-/// Pre-shape every word of `engine` once per track load or font size change.
+/// Pre-shape every word of `engine` once per track load, font size, or width change,
+/// wrapping long lines into visual sub-rows inside `max_width_px`.
 pub(crate) fn shape_lyrics_once(
     engine: &LyricsEngine,
     font_size_px: f32,
+    line_height_px: f32,
+    max_width_px: f32,
     window: &Window,
 ) -> Vec<ShapedLyricLine> {
     let mut font = window.text_style().font();
@@ -84,11 +91,20 @@ pub(crate) fn shape_lyrics_once(
             )
             .width,
     );
+    let wrap_limit = if max_width_px.is_finite() && max_width_px > 48.0 {
+        max_width_px
+    } else {
+        f32::INFINITY
+    };
+    let sub_row_h = (font_size_px * 1.34).clamp(18.0, line_height_px);
+    let line_gap = (line_height_px - sub_row_h).max(6.0);
 
     let mut shaped_lines = Vec::with_capacity(engine.line_count());
+    let mut total_y = 0.0_f32;
     for line in &engine.track().lines {
         let (tokens, insert_spaces) = line_word_tokens(line);
         let mut cursor_x = 0.0_f32;
+        let mut cursor_y = 0.0_f32;
         let mut max_ascent = 0.0_f32;
         let mut max_descent = 0.0_f32;
         let mut shaped_words = Vec::with_capacity(tokens.len());
@@ -102,23 +118,53 @@ pub(crate) fn shape_lyrics_once(
             max_ascent = max_ascent.max(f32::from(shaped.ascent));
             max_descent = max_descent.max(f32::from(shaped.descent));
             let width = f32::from(shaped.width);
+            if cursor_x > 0.0 && cursor_x + width > wrap_limit {
+                cursor_x = 0.0;
+                cursor_y += sub_row_h;
+            }
             shaped_words.push(ShapedWord {
                 shaped,
                 x_offset: cursor_x,
+                y_offset: cursor_y,
             });
             cursor_x += width;
             if insert_spaces && idx + 1 < tokens.len() {
                 cursor_x += space_width;
             }
         }
+        let height_px = (cursor_y + sub_row_h + line_gap).max(line_height_px);
         shaped_lines.push(ShapedLyricLine {
             start_ms: line.start_ms,
+            top_y: total_y,
+            height_px,
+            row_height_px: sub_row_h,
             max_ascent,
             max_descent,
             words: shaped_words,
         });
+        total_y += height_px;
     }
     shaped_lines
+}
+
+/// Total vertical content height across all wrapped lyric lines.
+pub(crate) fn lyrics_content_height(shaped_lines: &[ShapedLyricLine]) -> f32 {
+    shaped_lines
+        .last()
+        .map_or(0.0, |line| line.top_y + line.height_px)
+}
+
+/// Target vertical scroll offset keeping wrapped `active_line` centered around 36% of viewport.
+pub(crate) fn target_scroll_for_line(
+    shaped_lines: &[ShapedLyricLine],
+    active_line: usize,
+    line_height_px: f32,
+    viewport_height: f32,
+) -> f32 {
+    shaped_lines.get(active_line).map_or_else(
+        || target_scroll_offset(active_line, line_height_px, viewport_height),
+        |line| line.top_y - viewport_height * VIEWPORT_FOCUS_FRACTION,
+    )
 }
 
 #[expect(
@@ -133,7 +179,6 @@ pub(crate) fn paint_visible_lines(
     active_line: Option<usize>,
     bounds: Bounds<Pixels>,
     scroll_y: f32,
-    line_height_px: f32,
     theme: ThemeMode,
     targets: &mut Vec<(u64, f32, f32)>,
     window: &mut Window,
@@ -144,13 +189,12 @@ pub(crate) fn paint_visible_lines(
     let vp_bottom = vp_top + vp_height;
 
     for (line_idx, shaped_line) in shaped_lines.iter().enumerate() {
-        let row_f = f32::from(u16::try_from(line_idx).unwrap_or(u16::MAX));
-        let line_top = vp_top + row_f * line_height_px - scroll_y;
-        let line_bottom = line_top + line_height_px;
+        let line_top = vp_top + shaped_line.top_y - scroll_y;
+        let line_bottom = line_top + shaped_line.height_px;
         if line_bottom < vp_top || line_top > vp_bottom {
             continue;
         }
-        let local_center = (line_top - vp_top) + line_height_px * 0.5;
+        let local_center = (line_top - vp_top) + shaped_line.height_px * 0.5;
         let edge_alpha = viewport_edge_alpha(local_center, vp_height, EDGE_FADE_MARGIN_PX);
         if edge_alpha <= 0.01 {
             continue;
@@ -164,7 +208,8 @@ pub(crate) fn paint_visible_lines(
         let active_words =
             is_active.then(|| engine.word_progress(line_idx, position_ms, duration_ms));
         let past_line = active_line.is_some_and(|act| line_idx < act);
-        let padding_top = (line_height_px - shaped_line.max_ascent - shaped_line.max_descent) * 0.5;
+        let padding_top =
+            (shaped_line.row_height_px - shaped_line.max_ascent - shaped_line.max_descent) * 0.5;
         let uniform_baseline = padding_top + shaped_line.max_ascent;
 
         for (word_idx, word) in shaped_line.words.iter().enumerate() {
@@ -182,7 +227,7 @@ pub(crate) fn paint_visible_lines(
             paint_shaped_word(
                 &word.shaped,
                 vp_left + word.x_offset,
-                line_top + uniform_baseline + lift,
+                line_top + word.y_offset + uniform_baseline + lift,
                 color,
                 window,
             );

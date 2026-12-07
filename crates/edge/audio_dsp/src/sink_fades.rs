@@ -146,6 +146,11 @@ impl AudioSink {
         target_gen: u64,
         target_vol: f32,
     ) {
+        if self.active_pcm_sample_rate != self.output_sample_rate {
+            self.start_underrun_decay();
+            self.fade = FadeState::WaitingForGeneration { target_gen };
+            return;
+        }
         // Discard any stale older-generation markers already reached so the next
         // marker strictly bounds how many outgoing frames can be pulled before
         // crossing into `target_gen` (preventing gen-2 frames behind a gen-1
@@ -195,7 +200,7 @@ impl AudioSink {
         let remaining = total_frames.saturating_sub(*cursor);
         let mut limit = remaining.min(fade_left);
         if let Some((next_idx, next_gen)) = self.next_marker_frame() {
-            if next_gen > self.active_generation {
+            if next_gen > self.active_generation || next_idx <= self.consumed_ring_frames {
                 let until = usize::try_from(next_idx.saturating_sub(self.consumed_ring_frames))
                     .unwrap_or(usize::MAX);
                 limit = limit.min(until);
@@ -206,7 +211,7 @@ impl AudioSink {
                     self.render_underrun_decay(out, cursor, total_frames);
                     return false;
                 }
-            } else if next_idx > self.consumed_ring_frames {
+            } else {
                 let until =
                     usize::try_from(next_idx - self.consumed_ring_frames).unwrap_or(usize::MAX);
                 limit = limit.min(until);

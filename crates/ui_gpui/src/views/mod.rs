@@ -7,6 +7,7 @@ mod scrubber_clock;
 
 pub use ambient_sphere::{AmbientView, SphereView};
 pub use lyrics::{LyricsView, empty_lyrics_engine};
+pub(crate) use scrubber_clock::VolumeSliderView;
 pub use scrubber_clock::{ClockLabelView, ScrubberView};
 
 use gpui::{StyleRefinement, div, prelude::*, px};

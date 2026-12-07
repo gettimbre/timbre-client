@@ -6,56 +6,14 @@ use std::sync::mpsc::{self, Sender};
 use std::thread::{self, JoinHandle};
 
 use rtrb::Consumer;
-use timbre_client_kernel::{Fallible, Logger, PlaybackClock, PlaybackState, ReplayGain};
+use timbre_client_kernel::{Fallible, Logger, PlaybackClock, PlaybackState};
 
+pub use crate::engine_types::{FallbackSplice, LoadTrack, PreloadTrack, SeekResult};
 use crate::events::failures;
 use crate::gain::{GainConfig, ReplayGainMode};
 use crate::ring::{AudioEvent, SharedControl, create_rings};
 use crate::sink::AudioSink;
-use crate::source::AudioSource;
 use crate::worker::{DecoderWorker, WorkerCmd};
-
-/// Parameters for loading a primary track into [`AudioEngine`].
-pub struct LoadTrack {
-    /// Caller-assigned opaque track key mirrored in timeline markers and events.
-    pub track_key: u64,
-    /// Encoded audio byte source (memory, file, or streaming channel).
-    pub source: AudioSource,
-    /// ReplayGain metadata tags for loudness normalization and peak clamping.
-    pub replay_gain: ReplayGain,
-    /// Known track duration in milliseconds (`0` falls back to container headers).
-    pub duration_ms: u64,
-    /// Optional starting playback offset in milliseconds.
-    pub start_offset_ms: u64,
-}
-
-/// Parameters for preloading the upcoming track for 0-sample gapless transition.
-pub struct PreloadTrack {
-    /// Caller-assigned opaque track key.
-    pub track_key: u64,
-    /// Encoded audio byte source.
-    pub source: AudioSource,
-    /// ReplayGain metadata tags.
-    pub replay_gain: ReplayGain,
-    /// Known track duration in milliseconds (`0` falls back to container headers).
-    pub duration_ms: u64,
-    /// Queue generation token guarding against stale preloads after queue edits.
-    pub queue_generation: u64,
-}
-
-/// Parameters for splicing a stall-recovery fallback stream (`Opus 160`) into active playback.
-pub struct FallbackSplice {
-    /// Active track key being recovered.
-    pub track_key: u64,
-    /// Fallback transcoded audio stream (typically Ogg Opus 160 kbps).
-    pub source: AudioSource,
-    /// Exact start timestamp reported by the server's `X-Timbre-Start-Ms` header.
-    pub actual_start_ms: u64,
-    /// ReplayGain metadata tags.
-    pub replay_gain: ReplayGain,
-    /// Known track duration in milliseconds.
-    pub duration_ms: u64,
-}
 
 /// Host control handle for the dedicated decoder/DSP worker thread.
 pub struct AudioEngine {
@@ -138,7 +96,9 @@ impl AudioEngine {
         self.control
             .loading_track_key
             .store(request.track_key, Ordering::Release);
-        let generation_id = self.control.bump_generation_for_load();
+        let generation_id = self
+            .control
+            .bump_generation_for_load_track(request.track_key);
         self.control.stopped.store(false, Ordering::Release);
         self.cmd_tx
             .send(WorkerCmd::Load {
@@ -181,14 +141,17 @@ impl AudioEngine {
             .map_err(|_| failures::engine_closed())
     }
 
-    /// Advance the queue generation token, cancelling any queued gapless preload.
+    /// Advance the queue generation token, cancelling any queued or pre-stitched gapless track.
     pub fn set_queue_generation(&self, queue_generation: u64) {
         let prev = self
             .control
             .queue_generation
-            .fetch_max(queue_generation, Ordering::AcqRel);
+            .fetch_max(queue_generation, Ordering::SeqCst);
         if queue_generation >= prev {
             self.control.cancel_preload_source();
+            let _ = self
+                .cmd_tx
+                .send(WorkerCmd::SetQueueGeneration(queue_generation));
         }
     }
 
@@ -205,15 +168,54 @@ impl AudioEngine {
     /// # Errors
     /// Returns `audio_dsp.engine_closed` if the decoder worker has terminated.
     pub fn seek(&self, target_ms: u64) -> Fallible<u64> {
+        let load_gen = self.control.load_generation();
         let (generation_id, cancel_seq) = self.control.bump_generation_for_seek();
         self.cmd_tx
             .send(WorkerCmd::Seek {
                 target_ms,
-                generation_id,
+                expected_track_key: None,
+                generation_id: Some(generation_id),
+                load_gen,
                 cancel_seq,
+                reply: None,
             })
             .map_err(|_| failures::engine_closed())?;
         Ok(generation_id)
+    }
+
+    /// Seek within `expected_track_key` to `target_ms`, refusing to seek a gaplessly
+    /// stitched successor track when the decoder has already moved past `expected_track_key`.
+    ///
+    /// Returns [`SeekResult::TrackStitchedAhead`] without disturbing the stitched successor
+    /// or bumping playback generation when `expected_track_key` is no longer active in the
+    /// decoder worker so the caller can reload `expected_track_key` at `target_ms`.
+    ///
+    /// # Errors
+    /// Returns `audio_dsp.engine_closed` if the decoder worker has terminated.
+    pub fn seek_ms_for_track(
+        &self,
+        expected_track_key: u64,
+        target_ms: u64,
+    ) -> Fallible<SeekResult> {
+        let load_gen = self.control.load_generation();
+        let Some(cancel_seq) = self
+            .control
+            .cancel_active_source_for_track(expected_track_key)
+        else {
+            return Ok(SeekResult::TrackStitchedAhead);
+        };
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        self.cmd_tx
+            .send(WorkerCmd::Seek {
+                target_ms,
+                expected_track_key: Some(expected_track_key),
+                generation_id: None,
+                load_gen,
+                cancel_seq,
+                reply: Some(reply_tx),
+            })
+            .map_err(|_| failures::engine_closed())?;
+        reply_rx.recv().map_err(|_| failures::engine_closed())
     }
 
     /// Splice a stall-recovery fallback stream (`Opus 160`) aligned via `actual_start_ms`.
@@ -260,7 +262,7 @@ impl AudioEngine {
         self.control.playing.store(false, Ordering::Release);
         self.control.stopped.store(true, Ordering::Release);
         self.control.clock.set_state(PlaybackState::Stopped);
-        let generation_id = self.control.bump_generation_for_load();
+        let generation_id = self.control.bump_generation_for_load_track(0);
         self.cmd_tx
             .send(WorkerCmd::Stop { generation_id })
             .map_err(|_| failures::engine_closed())
@@ -309,9 +311,11 @@ impl AudioEngine {
 
     /// Update the target output sample rate in Hz (for live audio device switches).
     pub fn set_output_sample_rate(&self, sample_rate: u32) {
+        let rate = sample_rate.max(8_000);
         self.control
             .output_sample_rate
-            .store(sample_rate.max(8_000), Ordering::Release);
+            .store(rate, Ordering::Release);
+        let _ = self.cmd_tx.send(WorkerCmd::SyncOutputSampleRate);
     }
 
     /// Current playback generation token.
@@ -350,7 +354,7 @@ impl AudioEngine {
     pub fn shutdown(&mut self) {
         self.control.playing.store(false, Ordering::Release);
         self.control.stopped.store(true, Ordering::Release);
-        let _ = self.control.bump_generation_for_load();
+        let _ = self.control.bump_generation_for_load_track(0);
         let _ = self.cmd_tx.send(WorkerCmd::Shutdown);
         if let Some(handle) = self.worker.take() {
             let _ = handle.join();

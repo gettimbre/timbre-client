@@ -102,10 +102,16 @@ impl DesktopHost {
     ) -> Fallible<Option<ArtworkAsset>> {
         let (server_id, backend_opt) = self.active_backend()?;
         let ts = now_ms();
-        match self
-            .storage
-            .lookup_artwork(&server_id, art_id, size_px, ts)?
-        {
+        let cached = if backend_opt.is_none() {
+            // In offline mode fall back to the largest cached size (e.g. downloaded 512px)
+            // so thumbnails and mini-players still render downloaded album covers.
+            self.storage
+                .lookup_artwork_or_largest(&server_id, art_id, size_px, ts)?
+        } else {
+            self.storage
+                .lookup_artwork(&server_id, art_id, size_px, ts)?
+        };
+        match cached {
             ArtCacheLookup::Hit { data, .. } => {
                 let palette = extract_smoked_palette(&data);
                 return Ok(Some(ArtworkAsset {

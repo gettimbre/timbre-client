@@ -1,10 +1,12 @@
 //! Behavioral tests for tracks queue windowing, stranded text-input focus
 //! recovery, artwork fetch tracking epochs, and idle-settle animation gates.
 
-use timbre_client_core::{FullPageRecovery, RecoveryAction};
-use timbre_client_kernel::{ArtId, AuthMode, InvalidId, ServerId, SphereMode, ThemeMode};
-use timbre_ui_gpui::app::art_cache::{ArtFetchTracker, ArtSize};
-use timbre_ui_gpui::app::state::{AppViewState, Route};
+use timbre_client_core::{FullPageRecovery, RecoveryAction, TlsDialogRecovery};
+use timbre_client_kernel::{
+    ArtId, AuthMode, InvalidId, ServerId, SphereMode, ThemeMode, TlsMismatch,
+};
+use timbre_ui_gpui::app::art_cache::{ArtFetchTracker, ArtSize, MAX_CONCURRENT_ART_FETCHES};
+use timbre_ui_gpui::app::state::{AppViewState, PendingTlsPrompt, Route};
 use timbre_ui_gpui::app::{should_animate_ambient, should_animate_sphere, tracks_window_range};
 use timbre_ui_gpui::host::SavedServer;
 
@@ -64,6 +66,36 @@ fn stranded_input_focus_detects_unmounted_inputs_across_routes_and_overlays()
     assert!(state.has_stranded_input_focus(false, false, false, true));
     state.expand_open = false;
 
+    // Settings popover and TLS modal both hide underlying inputs so Escape closes the overlay.
+    state.settings_open = true;
+    assert!(state.has_stranded_input_focus(false, false, false, true));
+    state.settings_open = false;
+
+    state.recovery.tls_prompt = Some(PendingTlsPrompt {
+        server_id: ServerId::new("srv-local")?,
+        base_url: "https://127.0.0.1:4533".to_owned(),
+        mismatch: TlsMismatch {
+            host_port: "127.0.0.1:4533".to_owned(),
+            observed_sha256: "aa".repeat(32),
+            previous_sha256: None,
+        },
+        dialog: TlsDialogRecovery {
+            sphere_mode: SphereMode::Locked,
+            title: "Trust server".to_owned(),
+            message: "Verify fingerprint".to_owned(),
+            fingerprint_sha256: "aa".repeat(32),
+            is_rotation: false,
+            actions: vec![RecoveryAction::TrustServer, RecoveryAction::Cancel],
+        },
+        retry_connect: true,
+        retry_saved_server: None,
+    });
+    assert!(state.has_stranded_input_focus(false, false, false, true));
+    state.connection.connected_server = None;
+    assert!(state.has_stranded_input_focus(true, false, false, false));
+    state.recovery.tls_prompt = None;
+    state.connection.connected_server = Some(sample_server()?);
+
     // Full-page recovery hides both workspace and onboarding inputs.
     state.recovery.full_page = Some(FullPageRecovery {
         sphere_mode: SphereMode::Offline,
@@ -116,6 +148,36 @@ fn art_fetch_tracker_separates_sizes_ignores_transient_errors_and_gates_epochs()
     assert_eq!(tracker.epoch(), ep0 + 1);
     assert!(!tracker.finish(ep0, &art, ArtSize::Mini, true));
     assert_eq!(tracker.begin(&art, ArtSize::Mini, false), Some(ep0 + 1));
+
+    // Bounded UI art concurrency queues bursts past MAX_CONCURRENT_ART_FETCHES and drains LIFO.
+    tracker.reset();
+    let ep = tracker.epoch();
+    let ids: Vec<ArtId> = (0..=MAX_CONCURRENT_ART_FETCHES + 1)
+        .map(|i| ArtId::new(format!("art-burst-{i}")))
+        .collect::<Result<_, _>>()?;
+    for id in ids.iter().take(MAX_CONCURRENT_ART_FETCHES) {
+        assert_eq!(tracker.begin(id, ArtSize::Thumb, false), Some(ep));
+    }
+    assert_eq!(
+        tracker.begin(&ids[MAX_CONCURRENT_ART_FETCHES], ArtSize::Thumb, false),
+        None
+    );
+    assert_eq!(
+        tracker.begin(&ids[MAX_CONCURRENT_ART_FETCHES + 1], ArtSize::Thumb, false),
+        None
+    );
+    assert!(tracker.finish(ep, &ids[0], ArtSize::Thumb, false));
+    let next = tracker
+        .pop_next_queued()
+        .expect("queued art drains on slot free");
+    assert_eq!(
+        next,
+        (
+            ep,
+            ids[MAX_CONCURRENT_ART_FETCHES + 1].clone(),
+            ArtSize::Thumb
+        )
+    );
     Ok(())
 }
 

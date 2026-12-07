@@ -6,11 +6,11 @@ use crate::prefs;
 use std::sync::{Arc, PoisonError};
 use timbre_client_kernel::{
     Album, AlbumDetail, AlbumId, AlbumSort, ArtId, Artist, ArtistDetail, ArtistId, Backend,
-    CacheStore, Capabilities, Fallible, FavoriteKind, Folder, FolderFetch, FolderId, LibraryRoot,
-    Logger, LyricsTrack, PageQuery, PlaybackClock, Playlist, PlaylistId, PlaylistSummary,
-    ReplayGainMode, SavePlayQueue, ScanStatus, SearchEntry, ServerId, Track, TrackId,
+    CacheStore, Capabilities, Fallible, FavoriteKind, Folder, FolderId, LibraryRoot, Logger,
+    LyricsTrack, PlaybackClock, Playlist, PlaylistId, PlaylistSummary, ReplayGainMode,
+    SavePlayQueue, ScanStatus, SearchEntry, ServerId, Track, TrackId,
 };
-use timbre_edge_audio_desktop::{AudioDeviceInfo, DesktopAudioOutput, list_output_devices};
+use timbre_edge_audio_desktop::{AudioDeviceInfo, list_output_devices};
 use timbre_edge_audio_dsp::AudioEvent;
 use timbre_ui_gpui::host::{
     AppHost, ArtworkAsset, ConnectParams, ConnectedSession, FavoritesSnapshot, PlayTrackOutcome,
@@ -51,13 +51,19 @@ impl AppHost for DesktopHost {
     }
 
     fn trigger_scan(&self, full: bool) -> Fallible<ScanStatus> {
-        let (_, backend) = self.require_online_backend()?;
-        backend.start_scan(full)
+        let (server_id, backend) = self.require_online_backend()?;
+        let status = backend.start_scan(full)?;
+        let _ = self.storage.clear_negative_artwork(&server_id);
+        Ok(status)
     }
 
     fn scan_status(&self) -> Fallible<ScanStatus> {
-        let (_, backend) = self.require_online_backend()?;
-        backend.scan_status()
+        let (server_id, backend) = self.require_online_backend()?;
+        let status = backend.scan_status()?;
+        if !status.scanning {
+            let _ = self.storage.clear_negative_artwork(&server_id);
+        }
+        Ok(status)
     }
 
     fn list_albums(&self, sort: AlbumSort) -> Fallible<Vec<Album>> {
@@ -82,16 +88,11 @@ impl AppHost for DesktopHost {
     }
 
     fn list_folders(&self) -> Fallible<Vec<LibraryRoot>> {
-        let (_, backend) = self.require_online_backend()?;
-        Ok(backend.folder_roots(&PageQuery::default())?.items)
+        self.list_folders_impl()
     }
 
     fn folder_detail(&self, folder_id: &FolderId) -> Fallible<Folder> {
-        let (_, backend) = self.require_online_backend()?;
-        match backend.folder(folder_id, None, &PageQuery::default())? {
-            FolderFetch::Changed(folder) => Ok(folder),
-            FolderFetch::NotModified => Err(failures::server_not_found()),
-        }
+        self.folder_detail_impl(folder_id)
     }
 
     fn list_favorites(&self) -> Fallible<FavoritesSnapshot> {
@@ -214,19 +215,26 @@ impl AppHost for DesktopHost {
     }
 
     fn play(&self) {
-        self.audio_engine
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .engine
-            .play();
+        {
+            let guard = self
+                .audio_engine
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            self.playback_gate.set_paused(false);
+            guard.engine.play();
+        }
+        if self.active_output_device().is_none() {
+            self.spawn_reopen_default_output();
+        }
     }
 
     fn pause(&self) {
-        self.audio_engine
+        let guard = self
+            .audio_engine
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .engine
-            .pause();
+            .unwrap_or_else(PoisonError::into_inner);
+        self.playback_gate.set_paused(true);
+        guard.engine.pause();
     }
 
     fn stop(&self) -> Fallible {
@@ -266,11 +274,10 @@ impl AppHost for DesktopHost {
     }
 
     fn active_output_device(&self) -> Option<AudioDeviceInfo> {
-        self.audio_output
-            .lock()
+        self.active_device
+            .read()
             .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-            .and_then(DesktopAudioOutput::active_device)
+            .clone()
     }
 
     fn switch_output_device(&self, device_id: Option<&str>) -> Fallible<AudioDeviceInfo> {

@@ -6,14 +6,19 @@ use crate::log_events::RECOVERY_ACTION;
 use gpui::{Context, Window};
 use std::time::Instant;
 use timbre_client_core::{RecoveryAction, RecoveryRouter};
-use timbre_client_kernel::{ClientFailure, Level, LogValue};
+use timbre_client_kernel::{AuthMode, ClientFailure, Level, LogValue, PlaybackState};
 
 impl TimbreApp {
     pub(crate) fn action_sync_now(&mut self, cx: &mut Context<Self>) {
-        if self.state.connection.busy_syncing || self.state.connection.offline_mode {
+        if self.state.connection.offline_mode {
+            return;
+        }
+        if self.state.connection.busy_syncing {
+            self.state.connection.sync_queued = true;
             return;
         }
         self.state.connection.busy_syncing = true;
+        self.state.connection.sync_queued = false;
         self.sync_leaf_views(cx);
         cx.notify();
         self.spawn_scoped(
@@ -24,9 +29,14 @@ impl TimbreApp {
                     Ok(summary) => {
                         app.state.connection.last_sync = Some(summary);
                         app.state.recovery.full_page = None;
+                        app.art_cache.update(cx, |cache, _| cache.clear_missing());
                         app.action_refresh_library(cx);
                     }
                     Err(err) => app.route_failure(&err, cx),
+                }
+                if app.state.connection.sync_queued && !app.state.connection.offline_mode {
+                    app.state.connection.sync_queued = false;
+                    app.action_sync_now(cx);
                 }
                 app.sync_leaf_views(cx);
                 cx.notify();
@@ -40,6 +50,7 @@ impl TimbreApp {
             return;
         }
         self.state.connection.busy_scanning = true;
+        self.state.connection.scan_poll_errors = 0;
         self.sync_leaf_views(cx);
         cx.notify();
         self.spawn_scoped(
@@ -47,11 +58,15 @@ impl TimbreApp {
             |app, res, cx| {
                 match res {
                     Ok(status) => {
-                        app.state.connection.busy_scanning = status.scanning;
+                        let scanning = status.scanning;
+                        app.state.connection.busy_scanning = scanning;
                         app.state.recovery.folder_banner =
                             RecoveryRouter::scan_unreadable_banner(status.unreadable);
                         app.state.connection.scan_status = Some(status);
-                        app.action_sync_now(cx);
+                        if !scanning {
+                            app.art_cache.update(cx, |cache, _| cache.clear_missing());
+                            app.action_sync_now(cx);
+                        }
                     }
                     Err(err) => {
                         app.state.connection.busy_scanning = false;
@@ -80,6 +95,12 @@ impl TimbreApp {
             RecoveryAction::RetryConnection => {
                 self.state.recovery.full_page = None;
                 self.state.clear_toast();
+                if self.state.connection.connected_server.is_some()
+                    && !self.state.connection.offline_mode
+                {
+                    self.action_sync_now(cx);
+                    return;
+                }
                 let target_id = self
                     .state
                     .connection
@@ -141,7 +162,13 @@ impl TimbreApp {
                 cx.notify();
             }
             RecoveryAction::InspectSkipped => {
-                self.navigate(Route::Folders, Some(window), cx);
+                self.state.clear_toast();
+                if self.state.route == Route::Folders {
+                    self.state.recovery.folder_banner = None;
+                    cx.notify();
+                } else {
+                    self.navigate(Route::Folders, Some(window), cx);
+                }
             }
             RecoveryAction::TrustServer => self.action_trust_tls_pin(cx),
             RecoveryAction::Cancel => {
@@ -183,42 +210,59 @@ impl TimbreApp {
 
     fn handle_reconnect_device(&mut self, cx: &mut Context<Self>) {
         self.state.recovery.full_page = None;
-        let pos = self
-            .state
-            .playback
-            .pending_resume_ms
-            .unwrap_or_else(|| self.host.clock().position_ms());
+        let pos = self.effective_seek_base_ms();
+        let dur_ms = self.active_duration_ms();
+        let _ = self.host.stop();
+        self.host.set_stopped_clock(dur_ms, pos);
+        self.state.playback.engine_has_track = false;
+        self.state.playback.loading_track_key = None;
+        self.state.playback.pending_toggle = None;
+        self.state.playback.pending_seek = None;
+        self.state.playback.playback_state = PlaybackState::Stopped;
         self.state.playback.pending_resume_ms = (pos > 0).then_some(pos);
-        let url = self
-            .state
-            .connection
-            .connected_server
+        self.scrubber
+            .update(cx, |v, cx| v.set_pending_position_ms(None, cx));
+
+        let saved_profile = self.state.connection.connected_server.clone().or_else(|| {
+            self.state
+                .connection
+                .recovery_server_id
+                .as_ref()
+                .and_then(|id| {
+                    self.state
+                        .connection
+                        .saved_servers
+                        .iter()
+                        .find(|s| &s.server_id == id)
+                        .cloned()
+                })
+        });
+        let auth_mode = saved_profile
             .as_ref()
-            .map(|s| s.base_url.clone())
-            .or_else(|| {
-                self.state
-                    .connection
-                    .recovery_server_id
-                    .as_ref()
-                    .and_then(|id| {
-                        self.state
-                            .connection
-                            .saved_servers
-                            .iter()
-                            .find(|s| &s.server_id == id)
-                            .map(|s| s.base_url.clone())
-                    })
-            });
-        if let Some(url) = url {
+            .map_or(AuthMode::ApiKey, |s| s.auth_mode);
+        if let Some(profile) = saved_profile {
             self.server_url_input
-                .update(cx, |input, cx| input.set_value(url, cx));
+                .update(cx, |input, cx| input.set_value(profile.base_url, cx));
         }
+        self.state.connection.onboarding_auth_mode = auth_mode;
+        let (placeholder, masked, prompt_label) = match auth_mode {
+            AuthMode::ApiKey => ("Device key (tbk_...)", true, "device key"),
+            AuthMode::Bearer => ("Bearer access token", true, "bearer token"),
+            AuthMode::Forwarded => (
+                "Forwarded session (no key needed)",
+                false,
+                "forwarded session",
+            ),
+        };
+        self.credential_input.update(cx, |input, cx| {
+            input.set_value("", cx);
+            input.configure(placeholder, masked, cx);
+        });
         self.state.connection.connected_server = None;
         self.state.needs_root_focus = true;
-        self.state.connection.onboarding_status = Some(
-            "Your playback queue and position are preserved. Enter a device key to reconnect."
-                .to_owned(),
-        );
+        self.state.connection.onboarding_status = Some(format!(
+            "Your playback queue and position are preserved. Enter your {prompt_label} to reconnect."
+        ));
         self.sync_leaf_views(cx);
         cx.notify();
     }

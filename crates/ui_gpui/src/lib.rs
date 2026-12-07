@@ -69,6 +69,7 @@ pub fn run_app(host: Arc<dyn AppHost>) {
             let opened = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    window_min_size: Some(size(px(860.0), px(560.0))),
                     window_background: WindowBackgroundAppearance::Blurred,
                     titlebar: Some(TitlebarOptions {
                         title: Some(SharedString::new_static("Timbre")),
@@ -79,7 +80,13 @@ pub fn run_app(host: Arc<dyn AppHost>) {
                 },
                 |window, cx| {
                     window.set_window_title("Timbre");
-                    cx.new(|cx| TimbreApp::new(window_host, window, cx))
+                    let app_entity = cx.new(|cx| TimbreApp::new(window_host, window, cx));
+                    let weak_close = app_entity.downgrade();
+                    window.on_window_should_close(cx, move |_, cx| {
+                        let _ = weak_close.update(cx, |app, _| app.persist_ui_prefs());
+                        true
+                    });
+                    app_entity
                 },
             );
             match opened {

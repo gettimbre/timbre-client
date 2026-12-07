@@ -19,14 +19,16 @@ impl TimbreApp {
         if name.is_empty() {
             return;
         }
-        self.new_playlist_input
-            .update(cx, |input, cx| input.set_value("", cx));
         self.spawn_scoped(
             move |host| host.create_playlist(&name, Vec::new()),
             |app, res, cx| match res {
                 Ok(summary) => {
+                    app.new_playlist_input
+                        .update(cx, |input, cx| input.set_value("", cx));
                     let pid = summary.id.clone();
-                    app.state.catalog.playlists.push(summary);
+                    if !app.state.catalog.playlists.iter().any(|p| p.id == pid) {
+                        app.state.catalog.playlists.push(summary);
+                    }
                     app.action_select_playlist(pid, cx);
                     cx.notify();
                 }
@@ -41,16 +43,27 @@ impl TimbreApp {
         playlist_id: PlaylistId,
         cx: &mut Context<Self>,
     ) {
+        if !self
+            .state
+            .connection
+            .deleting_playlists
+            .insert(playlist_id.clone())
+        {
+            return;
+        }
         let pid = playlist_id.clone();
         self.spawn_scoped(
             move |host| host.delete_playlist(&pid),
-            move |app, res, cx| match res {
-                Ok(()) => {
-                    app.state.catalog.playlists.retain(|p| p.id != playlist_id);
-                    app.state.selected_playlist.clear_if(&playlist_id);
-                    cx.notify();
+            move |app, res, cx| {
+                app.state.connection.deleting_playlists.remove(&playlist_id);
+                match res {
+                    Ok(()) => {
+                        app.state.catalog.playlists.retain(|p| p.id != playlist_id);
+                        app.state.selected_playlist.clear_if(&playlist_id);
+                        cx.notify();
+                    }
+                    Err(err) => app.route_failure(&err, cx),
                 }
-                Err(err) => app.route_failure(&err, cx),
             },
             cx,
         );
@@ -126,17 +139,28 @@ impl TimbreApp {
     }
 
     pub(crate) fn action_download_album(&mut self, album_id: AlbumId, cx: &mut Context<Self>) {
+        if !self
+            .state
+            .connection
+            .active_downloads
+            .insert(album_id.clone())
+        {
+            return;
+        }
         self.state.connection.busy_downloading = true;
         self.sync_leaf_views(cx);
         cx.notify();
+        let req_id = album_id.clone();
         self.spawn_scoped(
             move |host| -> Fallible<(usize, Vec<TrackId>)> {
-                let count = host.download_album_offline(&album_id)?;
+                let count = host.download_album_offline(&req_id)?;
                 let ids = host.offline_track_ids().unwrap_or_default();
                 Ok((count, ids))
             },
-            |app, res, cx| {
-                app.state.connection.busy_downloading = false;
+            move |app, res, cx| {
+                app.state.connection.active_downloads.remove(&album_id);
+                app.state.connection.busy_downloading =
+                    !app.state.connection.active_downloads.is_empty();
                 match res {
                     Ok((_, ids)) => {
                         app.state.catalog.offline_track_ids = ids.into_iter().collect();
@@ -155,6 +179,9 @@ impl TimbreApp {
         device_id: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        self.state.playback.device_switch_seq =
+            self.state.playback.device_switch_seq.wrapping_add(1);
+        let req_seq = self.state.playback.device_switch_seq;
         let host = Arc::clone(&self.host);
         let requested = device_id.clone();
         cx.spawn(async move |this, cx| {
@@ -162,17 +189,22 @@ impl TimbreApp {
                 .background_executor()
                 .spawn(async move { host.switch_output_device(requested.as_deref()) })
                 .await;
-            let _ = this.update(cx, |app, cx| match res {
-                Ok(info) => {
-                    app.state.playback.selected_output_device_id = if device_id.is_some() {
-                        Some(info.id)
-                    } else {
-                        None
-                    };
-                    app.persist_ui_prefs();
-                    cx.notify();
+            let _ = this.update(cx, |app, cx| {
+                if app.state.playback.device_switch_seq != req_seq {
+                    return;
                 }
-                Err(err) => app.route_failure(&err, cx),
+                match res {
+                    Ok(info) => {
+                        app.state.playback.selected_output_device_id = if device_id.is_some() {
+                            Some(info.id)
+                        } else {
+                            None
+                        };
+                        app.persist_ui_prefs();
+                        cx.notify();
+                    }
+                    Err(err) => app.route_failure(&err, cx),
+                }
             });
         })
         .detach();
@@ -204,44 +236,58 @@ impl TimbreApp {
             .art_cache
             .update(cx, |cache, _| cache.begin_fetch(art_id, size));
         if let Some(epoch) = fetch_epoch {
-            let host = Arc::clone(&self.host);
-            let art_owned = art_id.clone();
-            let size_px = match size {
-                ArtSize::Mini => MINI_ART_SIZE_PX,
-                ArtSize::Thumb => THUMB_ART_SIZE_PX,
-                ArtSize::Hero => HERO_ART_SIZE_PX,
-            };
-            let cache_entity = self.art_cache.clone();
-            cx.spawn(async move |_, cx| {
-                let (id, outcome) = cx
-                    .background_executor()
-                    .spawn(async move {
-                        let outcome = match host.fetch_artwork(&art_owned, size_px) {
-                            Ok(Some(asset)) => ArtFetchOutcome::Loaded {
-                                image: decode_square_cover_image(&asset.bytes, size_px),
-                                palette: asset.palette,
-                            },
-                            Ok(None) => ArtFetchOutcome::NotFound,
-                            Err(_) => ArtFetchOutcome::TransientError,
-                        };
-                        (art_owned, outcome)
-                    })
-                    .await;
-                let _ = cache_entity.update(cx, |cache, cx| {
-                    cache.finish_fetch(epoch, id, size, outcome, cx);
-                });
-            })
-            .detach();
+            self.spawn_art_fetch(epoch, art_id.clone(), size, cx);
         }
         existing
     }
 
+    fn spawn_art_fetch(&self, epoch: u64, art_owned: ArtId, size: ArtSize, cx: &mut Context<Self>) {
+        let host = Arc::clone(&self.host);
+        let offline = self.state.connection.offline_mode;
+        let size_px = match size {
+            ArtSize::Mini => MINI_ART_SIZE_PX,
+            ArtSize::Thumb => THUMB_ART_SIZE_PX,
+            ArtSize::Hero => HERO_ART_SIZE_PX,
+        };
+        let cache_entity = self.art_cache.clone();
+        cx.spawn(async move |this, cx| {
+            let (id, outcome) = cx
+                .background_executor()
+                .spawn(async move {
+                    let outcome = match host.fetch_artwork(&art_owned, size_px) {
+                        Ok(Some(asset)) => ArtFetchOutcome::Loaded {
+                            image: decode_square_cover_image(&asset.bytes, size_px),
+                            palette: asset.palette,
+                        },
+                        // Offline misses must never poison the negative cache once back online.
+                        Ok(None) if offline => ArtFetchOutcome::TransientError,
+                        Ok(None) => ArtFetchOutcome::NotFound,
+                        Err(_) => ArtFetchOutcome::TransientError,
+                    };
+                    (art_owned, outcome)
+                })
+                .await;
+            let next = cache_entity
+                .update(cx, |cache, cx| {
+                    cache.finish_fetch(epoch, id, size, outcome, cx)
+                })
+                .ok()
+                .flatten();
+            if let Some((next_epoch, next_id, next_size)) = next {
+                let _ = this.update(cx, |app, cx| {
+                    app.spawn_art_fetch(next_epoch, next_id, next_size, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
     pub(crate) fn persist_ui_prefs(&self) {
-        let pos_ms = self
-            .state
-            .playback
-            .pending_resume_ms
-            .unwrap_or_else(|| self.host.clock().position_ms());
+        let pos_ms = if self.state.playback.loading_track_key.is_some() {
+            self.state.playback.elapsed_secs.saturating_mul(1_000)
+        } else {
+            self.effective_seek_base_ms()
+        };
         let server_id = self
             .state
             .connection

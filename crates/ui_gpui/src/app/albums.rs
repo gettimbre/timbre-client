@@ -2,6 +2,7 @@
 //! the Cover Gallery (with inline `text_tab` filter/sort) and `Album Detail`.
 
 use crate::app::TimbreApp;
+use crate::app::layout::content_card_width;
 use crate::app::state::{AlbumFilter, format_count};
 use crate::app::surface::card_page_header_tall;
 use crate::app::widgets::{empty_stage, text_tab};
@@ -24,8 +25,22 @@ impl TimbreApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let total = self.state.catalog.albums.len();
-        let count_str = (total > 0).then(|| format_count(total));
-        let right_controls = (total > 0).then(|| self.render_albums_header_tabs(tokens, cx));
+        let filtered = self.state.catalog.filtered_album_indices.len();
+        let count_str = (total > 0).then(|| {
+            if self.state.catalog.album_filter == AlbumFilter::All {
+                format_count(total)
+            } else {
+                format!("{} of {}", format_count(filtered), format_count(total))
+            }
+        });
+        let card_w = content_card_width(
+            window,
+            self.state.sidebar_open,
+            self.state.right_drawer_open,
+            self.measured_stage_width_px.get(),
+        );
+        let right_controls =
+            (total > 0).then(|| self.render_albums_header_tabs(card_w < 640.0, tokens, cx));
         let header = card_page_header_tall("Albums", count_str, right_controls, 64.0, tokens);
 
         if total == 0 {
@@ -64,10 +79,13 @@ impl TimbreApp {
 
     fn render_albums_header_tabs(
         &self,
+        compact: bool,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut filter_group = div().flex().items_center().gap(px(4.0));
+        let tab_gap = if compact { 2.0 } else { 4.0 };
+        let group_gap = if compact { 8.0 } else { 16.0 };
+        let mut filter_group = div().flex().items_center().gap(px(tab_gap));
         for (idx, filter) in AlbumFilter::ALL.into_iter().enumerate() {
             filter_group = filter_group.child(
                 text_tab(
@@ -85,7 +103,7 @@ impl TimbreApp {
             );
         }
 
-        let mut sort_group = div().flex().items_center().gap(px(4.0));
+        let mut sort_group = div().flex().items_center().gap(px(tab_gap));
         for (idx, (sort, label)) in ALBUM_SORTS.into_iter().enumerate() {
             sort_group = sort_group.child(
                 text_tab(
@@ -101,12 +119,17 @@ impl TimbreApp {
         }
 
         div()
-            .flex_shrink_0()
+            .flex_shrink()
+            .min_w(px(0.0))
             .flex()
+            .flex_wrap()
+            .justify_end()
             .items_center()
-            .gap(px(16.0))
+            .gap(px(group_gap))
             .child(filter_group)
-            .child(div().w(px(1.0)).h(px(14.0)).bg(tokens.surface_line))
+            .when(!compact, |row| {
+                row.child(div().w(px(1.0)).h(px(14.0)).bg(tokens.surface_line))
+            })
             .child(sort_group)
             .into_any_element()
     }

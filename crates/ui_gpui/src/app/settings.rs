@@ -103,11 +103,13 @@ impl TimbreApp {
 
         div()
             .id("settings-backdrop")
+            .occlude()
             .absolute()
             .inset_0()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
+                    cx.stop_propagation();
                     this.toggle_settings(Some(false), Some(window), cx);
                 }),
             )
@@ -300,6 +302,7 @@ fn device_row_button(
         .id(id)
         .w_full()
         .h(px(32.0))
+        .flex_shrink_0()
         .px(px(10.0))
         .rounded(px(8.0))
         .overflow_hidden()

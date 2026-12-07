@@ -1,6 +1,7 @@
 //! Isolated `ScrubberView` and 1Hz `ClockLabelView` transport leaves.
 
 use crate::app::state::format_duration_ms;
+use crate::app::volume_slider::{VolumeCallback, VolumeSliderElement};
 use crate::app::widgets::with_tnum;
 use crate::scrubber_element::{ScrubberElement, SeekCallback};
 use crate::theme::tokens_for_with_palette;
@@ -16,6 +17,7 @@ pub struct ScrubberView {
     clock: Arc<PlaybackClock>,
     theme: ThemeMode,
     song_palette: Option<SmokedPalette>,
+    pending_position_ms: Option<u64>,
     on_seek: Option<SeekCallback>,
     #[cfg(all(test, feature = "spike"))]
     renders: Arc<AtomicU64>,
@@ -30,6 +32,7 @@ impl ScrubberView {
             clock,
             theme,
             song_palette: None,
+            pending_position_ms: None,
             on_seek: None,
             #[cfg(all(test, feature = "spike"))]
             renders: Arc::new(AtomicU64::new(0)),
@@ -48,6 +51,7 @@ impl ScrubberView {
             clock,
             theme,
             song_palette: None,
+            pending_position_ms: None,
             on_seek: Some(on_seek),
             #[cfg(all(test, feature = "spike"))]
             renders: Arc::new(AtomicU64::new(0)),
@@ -63,6 +67,15 @@ impl ScrubberView {
     #[cfg(feature = "spike")]
     pub fn set_theme(&mut self, theme: ThemeMode, cx: &mut Context<Self>) {
         self.set_theme_and_palette(theme, self.song_palette, cx);
+    }
+
+    /// Update optimistic seek override, notifying only this leaf view on change.
+    pub fn set_pending_position_ms(&mut self, position_ms: Option<u64>, cx: &mut Context<Self>) {
+        if self.pending_position_ms == position_ms {
+            return;
+        }
+        self.pending_position_ms = position_ms;
+        cx.notify();
     }
 
     /// Update theme and song palette, notifying only this leaf view when changed.
@@ -86,11 +99,61 @@ impl Render for ScrubberView {
         #[cfg(all(test, feature = "spike"))]
         self.renders.fetch_add(1, Ordering::Relaxed);
         let mut el = ScrubberElement::new(self.id.clone(), Arc::clone(&self.clock), self.theme)
-            .palette(self.song_palette);
+            .palette(self.song_palette)
+            .pending_position_ms(self.pending_position_ms);
         if let Some(cb) = &self.on_seek {
             el = el.on_seek(Arc::clone(cb));
         }
         el
+    }
+}
+
+/// Dedicated leaf view hosting `VolumeSliderElement` so pointer drags repaint
+/// only the `96x18` slider without rebuilding `TimbreApp` or cached panes.
+pub(crate) struct VolumeSliderView {
+    id: SharedString,
+    volume: f32,
+    theme: ThemeMode,
+    on_preview: VolumeCallback,
+    on_commit: VolumeCallback,
+}
+
+impl VolumeSliderView {
+    pub(crate) fn new(
+        id: impl Into<SharedString>,
+        volume: f32,
+        theme: ThemeMode,
+        on_preview: VolumeCallback,
+        on_commit: VolumeCallback,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            volume,
+            theme,
+            on_preview,
+            on_commit,
+        }
+    }
+
+    pub(crate) fn set_state(&mut self, volume: f32, theme: ThemeMode, cx: &mut Context<Self>) {
+        if (self.volume - volume).abs() < 1e-4 && self.theme == theme {
+            return;
+        }
+        self.volume = volume;
+        self.theme = theme;
+        cx.notify();
+    }
+}
+
+impl Render for VolumeSliderView {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        VolumeSliderElement::new(
+            self.id.clone(),
+            self.volume,
+            self.theme,
+            Arc::clone(&self.on_preview),
+            Arc::clone(&self.on_commit),
+        )
     }
 }
 

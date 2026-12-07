@@ -7,8 +7,8 @@ use crate::app::cached_panes::{DrawerPaneView, OverlayHostView, SidebarPaneView,
 use crate::app::init_leaves::{InputEntities, create_inputs, create_leaf_views};
 use crate::app::state::{AppViewState, ConnectionState, PlaybackUiState};
 use crate::app::text_input::EscapeCallback;
-use crate::host::AppHost;
-use gpui::{Context, Entity, Timer, UniformListScrollHandle, Window, prelude::*};
+use crate::host::{AppHost, UiPrefs};
+use gpui::{Context, Entity, ScrollHandle, Timer, UniformListScrollHandle, Window, prelude::*};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -29,24 +29,7 @@ impl TimbreApp {
         host.set_volume(playback.volume());
         let _ = host.set_replay_gain(playback.replay_gain());
 
-        let state = AppViewState {
-            theme,
-            sidebar_open: ui_prefs.session.sidebar_open,
-            right_drawer_open: ui_prefs.session.right_drawer_open,
-            right_tab: ui_prefs.session.right_tab,
-            connection: ConnectionState {
-                saved_servers: ui_prefs.servers,
-                ..ConnectionState::default()
-            },
-            playback: PlaybackUiState {
-                selected_output_device_id: ui_prefs.session.output_device_id,
-                elapsed_secs: resume_ms / 1_000,
-                pending_resume_ms: (resume_ms > 0).then_some(resume_ms),
-                ..PlaybackUiState::default()
-            },
-            ..AppViewState::default()
-        };
-
+        let state = build_initial_state(&ui_prefs);
         let art_cache = create_art_cache(cx);
         let measured_stage_width_px = Rc::new(Cell::new(None));
         let (sidebar_pane, stage_pane, drawer_pane) =
@@ -59,6 +42,7 @@ impl TimbreApp {
             theme,
             state.active_sphere_mode(false),
             resume_ms / 1_000,
+            playback.volume(),
             cx,
         );
         let initial_url = state.connection.saved_servers.first().map_or_else(
@@ -100,6 +84,7 @@ impl TimbreApp {
             drawer_lyrics: leaves.drawer_lyrics,
             expand_lyrics: leaves.expand_lyrics,
             scrubber: leaves.scrubber,
+            volume_slider: leaves.volume_slider,
             bar_elapsed_label: leaves.bar_elapsed_label,
             bar_duration_label: leaves.bar_duration_label,
             server_url_input: inputs.server_url,
@@ -112,6 +97,9 @@ impl TimbreApp {
             playlist_scroll: UniformListScrollHandle::new(),
             folders_scroll: UniformListScrollHandle::new(),
             queue_scroll: UniformListScrollHandle::new(),
+            album_detail_scroll: ScrollHandle::new(),
+            artist_detail_scroll: ScrollHandle::new(),
+            search_scroll: ScrollHandle::new(),
         };
 
         app.spawn_device_enum(false, cx);
@@ -126,6 +114,33 @@ impl TimbreApp {
     }
 }
 
+fn build_initial_state(ui_prefs: &UiPrefs) -> AppViewState {
+    let resume_ms = ui_prefs.session.position_ms;
+    let restored_server_id = ui_prefs
+        .session
+        .server_id
+        .clone()
+        .or_else(|| ui_prefs.last_server_id.clone());
+    AppViewState {
+        theme: ui_prefs.session.theme,
+        sidebar_open: ui_prefs.session.sidebar_open,
+        right_drawer_open: ui_prefs.session.right_drawer_open,
+        right_tab: ui_prefs.session.right_tab,
+        connection: ConnectionState {
+            saved_servers: ui_prefs.servers.clone(),
+            last_art_server_id: restored_server_id,
+            ..ConnectionState::default()
+        },
+        playback: PlaybackUiState {
+            selected_output_device_id: ui_prefs.session.output_device_id.clone(),
+            elapsed_secs: resume_ms / 1_000,
+            pending_resume_ms: (resume_ms > 0).then_some(resume_ms),
+            ..PlaybackUiState::default()
+        },
+        ..AppViewState::default()
+    }
+}
+
 fn create_art_cache(cx: &mut Context<TimbreApp>) -> Entity<ArtGpuCache> {
     let art_cache = cx.new(|_| ArtGpuCache::new());
     // Register on `App` directly (not `Context<TimbreApp>`) so GPU textures
@@ -133,8 +148,8 @@ fn create_art_cache(cx: &mut Context<TimbreApp>) -> Entity<ArtGpuCache> {
     (**cx)
         .observe_release(&art_cache, ArtGpuCache::clear_and_drop)
         .detach();
-    // Only sync ambient/sphere/scrubber leaf views when the active playing
-    // track's cover art finishes decoding; gallery thumbnails only trigger a redraw.
+    // Sync ambient/sphere/scrubber immediately for the active track cover, and
+    // coalesce burst thumbnail decodes into at most one deferred UI repaint.
     cx.subscribe(&art_cache, |this, _, ev: &ArtLoaded, cx| {
         let matches_active = this
             .playback
@@ -143,8 +158,19 @@ fn create_art_cache(cx: &mut Context<TimbreApp>) -> Entity<ArtGpuCache> {
             == Some(&ev.art_id);
         if matches_active {
             this.sync_ambient_palette(cx);
+            cx.notify();
+            return;
         }
-        cx.notify();
+        if !this.state.playback.art_notify_pending {
+            this.state.playback.art_notify_pending = true;
+            let weak = cx.weak_entity();
+            cx.defer(move |cx| {
+                let _ = weak.update(cx, |app, cx| {
+                    app.state.playback.art_notify_pending = false;
+                    cx.notify();
+                });
+            });
+        }
     })
     .detach();
     art_cache
@@ -205,6 +231,8 @@ fn wire_input_callbacks(inputs: &InputEntities, cx: &mut Context<TimbreApp>) {
                 let now_active = !query.trim().is_empty();
                 this.state.search_query = query;
                 this.state.catalog.cached_search = None;
+                this.search_scroll
+                    .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
                 if was_active != now_active {
                     this.sync_leaf_views(cx);
                 }

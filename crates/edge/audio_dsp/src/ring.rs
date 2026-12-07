@@ -52,6 +52,8 @@ pub struct TimelineMarker {
     pub sample_rate: u32,
     /// Known track duration in milliseconds (`0` when unknown).
     pub duration_ms: u64,
+    /// Queue generation that authorized a gaplessly stitched `TrackStart` (`None` for explicit loads).
+    pub stitched_queue_gen: Option<u64>,
     /// Boundary event kind.
     pub kind: MarkerKind,
 }
@@ -61,6 +63,7 @@ pub use timbre_client_kernel::AudioEvent;
 #[derive(Debug, Default)]
 struct ActiveCancelState {
     seq: u64,
+    track_key: u64,
     flag: Option<Arc<AtomicBool>>,
 }
 
@@ -80,6 +83,8 @@ pub struct SharedControl {
     pub(crate) volume_bits: AtomicU32,
     pub(crate) output_sample_rate: AtomicU32,
     pub(crate) sink_active_generation: AtomicU64,
+    pub(crate) sink_consumed_ring_frames: AtomicU64,
+    pub(crate) rejected_stitched_track_key: AtomicU64,
     pub(crate) loading_track_key: AtomicU64,
     pub(crate) clock: Arc<PlaybackClock>,
     // Control-plane only (never touched on the real-time AudioSink thread).
@@ -102,6 +107,8 @@ impl SharedControl {
             volume_bits: AtomicU32::new(initial_vol.clamp(0.0, 1.0).to_bits()),
             output_sample_rate: AtomicU32::new(output_sample_rate.max(8_000)),
             sink_active_generation: AtomicU64::new(initial_gen),
+            sink_consumed_ring_frames: AtomicU64::new(0),
+            rejected_stitched_track_key: AtomicU64::new(0),
             loading_track_key: AtomicU64::new(0),
             clock,
             active_cancel: Mutex::new(ActiveCancelState::default()),
@@ -177,10 +184,20 @@ impl SharedControl {
         self.load_generation.load(Ordering::Acquire)
     }
 
-    pub(crate) fn bump_generation_for_load(&self) -> u64 {
+    pub(crate) fn bump_generation_for_load_track(&self, track_key: u64) -> u64 {
         let _ = self.load_generation.fetch_add(1, Ordering::AcqRel);
         let next_gen = self.target_generation.fetch_add(1, Ordering::AcqRel) + 1;
-        self.cancel_active_source();
+        {
+            let mut guard = self
+                .active_cancel
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            guard.seq = guard.seq.saturating_add(1);
+            guard.track_key = track_key;
+            if let Some(prev) = guard.flag.take() {
+                prev.store(true, Ordering::Release);
+            }
+        }
         self.cancel_preload_source();
         next_gen
     }
@@ -195,13 +212,24 @@ impl SharedControl {
         self.target_generation.fetch_add(1, Ordering::AcqRel) + 1
     }
 
-    pub(crate) fn install_active_cancel(&self, flag: Arc<AtomicBool>) {
+    pub(crate) fn install_active_cancel(&self, track_key: u64, flag: Arc<AtomicBool>) {
         let mut guard = self
             .active_cancel
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        guard.seq = guard.seq.saturating_add(1);
+        guard.track_key = track_key;
         if let Some(prev) = guard.flag.replace(flag) {
+            prev.store(true, Ordering::Release);
+        }
+    }
+
+    pub(crate) fn clear_active_cancel(&self) {
+        let mut guard = self
+            .active_cancel
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        guard.track_key = 0;
+        if let Some(prev) = guard.flag.take() {
             prev.store(true, Ordering::Release);
         }
     }
@@ -216,6 +244,23 @@ impl SharedControl {
             prev.store(true, Ordering::Release);
         }
         guard.seq
+    }
+
+    /// Cancel the active source only when the decoder is still on `expected_track_key`.
+    /// Returns `None` when the decoder already finished or stitched past `expected_track_key`.
+    pub(crate) fn cancel_active_source_for_track(&self, expected_track_key: u64) -> Option<u64> {
+        let mut guard = self
+            .active_cancel
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if guard.track_key != expected_track_key {
+            return None;
+        }
+        guard.seq = guard.seq.saturating_add(1);
+        if let Some(prev) = guard.flag.take() {
+            prev.store(true, Ordering::Release);
+        }
+        Some(guard.seq)
     }
 
     pub(crate) fn try_rearm_active_cancel(
@@ -263,7 +308,7 @@ impl SharedControl {
         }
     }
 
-    pub(crate) fn promote_preload_cancel(&self, preload_flag: Arc<AtomicBool>) {
+    pub(crate) fn promote_preload_cancel(&self, track_key: u64, preload_flag: Arc<AtomicBool>) {
         {
             let mut preload_guard = self
                 .preload_cancel
@@ -276,7 +321,7 @@ impl SharedControl {
                 let _ = preload_guard.take();
             }
         }
-        self.install_active_cancel(preload_flag);
+        self.install_active_cancel(track_key, preload_flag);
     }
 }
 

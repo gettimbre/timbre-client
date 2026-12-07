@@ -3,6 +3,7 @@
 //! genre tabs, and memoized search results.
 
 use crate::app::TimbreApp;
+use crate::app::layout::content_card_inner_width;
 use crate::app::motion_layer::cached_unless;
 use crate::app::search_results::ensure_cached_search;
 use crate::app::state::SearchFilter;
@@ -12,7 +13,7 @@ use crate::icons::{Icon, icon};
 use crate::theme::ThemeTokens;
 use crate::views::cached_fixed;
 use gpui::{
-    AnyElement, AnyView, Context, FontWeight, MouseButton, Window, div, hsla, prelude::*, px,
+    AnyElement, AnyView, Context, FontWeight, MouseButton, Window, div, hsla, point, prelude::*, px,
 };
 use timbre_client_kernel::ThemeMode;
 
@@ -34,7 +35,7 @@ impl TimbreApp {
         let body = if trimmed.is_empty() && !has_filter {
             self.render_search_idle_card(stage_fading, tokens)
         } else {
-            self.render_search_results(&trimmed, stage_fading, tokens, cx)
+            self.render_search_results(&trimmed, window, stage_fading, tokens, cx)
         };
 
         div()
@@ -48,6 +49,7 @@ impl TimbreApp {
             .child(
                 div()
                     .id("search-view-scroll")
+                    .track_scroll(&self.search_scroll)
                     .flex_1()
                     .min_h(px(0.0))
                     .overflow_y_scroll()
@@ -99,8 +101,10 @@ impl TimbreApp {
             .flex()
             .items_center()
             .gap(px(12.0))
-            .on_mouse_down(MouseButton::Left, move |_, window, _| {
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 focus_handle.focus(window);
+                window.prevent_default();
+                cx.stop_propagation();
             })
             .child(icon(Icon::Search, 16.0, tokens.ink_faint))
             .child(
@@ -204,6 +208,7 @@ impl TimbreApp {
                     move |this, _, _, cx| {
                         this.state.search_filter = target.clone();
                         this.state.catalog.cached_search = None;
+                        this.search_scroll.set_offset(point(px(0.0), px(0.0)));
                         cx.notify();
                     },
                 )),
@@ -264,6 +269,7 @@ impl TimbreApp {
     fn render_search_results(
         &mut self,
         trimmed: &str,
+        window: &Window,
         stage_fading: bool,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
@@ -278,14 +284,25 @@ impl TimbreApp {
             return self.render_search_no_match(stage_fading, tokens, cx);
         }
 
-        let top_card = if let Some(al) = matching_albums.first() {
+        let tracks_only = self.state.search_filter == SearchFilter::Tracks;
+        let top_card = if tracks_only {
+            None
+        } else if let Some(al) = matching_albums.first() {
             Some(self.render_search_top_album(al, tokens, cx))
         } else {
             hits.first()
                 .map(|top| self.render_search_top_track(top, tokens, cx))
         };
         let album_cards = self.render_search_albums(matching_albums, tokens, cx);
-        let track_rows = self.render_search_tracks(hits, tokens, cx);
+        let track_limit = if tracks_only { hits.len() } else { 5 };
+        let track_rows = self.render_search_tracks(hits, track_limit, tokens, cx);
+        let inner_w = content_card_inner_width(
+            window,
+            self.state.sidebar_open,
+            self.state.right_drawer_open,
+            self.measured_stage_width_px.get(),
+        );
+        let stack_top = inner_w < 680.0;
 
         div()
             .w_full()
@@ -297,13 +314,14 @@ impl TimbreApp {
                     div()
                         .w_full()
                         .flex()
-                        .items_start()
+                        .when(stack_top, gpui::Styled::flex_col)
+                        .when(!stack_top, gpui::Styled::items_start)
                         .gap(px(24.0))
                         .when_some(top_card, |row, card| {
                             row.child(
                                 div()
-                                    .w(px(310.0))
-                                    .flex_shrink_0()
+                                    .when(stack_top, gpui::Styled::w_full)
+                                    .when(!stack_top, |d| d.w(px(310.0)).flex_shrink_0())
                                     .flex()
                                     .flex_col()
                                     .gap(px(10.0))
@@ -314,8 +332,8 @@ impl TimbreApp {
                         .when(!hits.is_empty(), |row| {
                             row.child(
                                 div()
-                                    .flex_1()
-                                    .min_w(px(0.0))
+                                    .when(stack_top, gpui::Styled::w_full)
+                                    .when(!stack_top, |d| d.flex_1().min_w(px(0.0)))
                                     .flex()
                                     .flex_col()
                                     .gap(px(10.0))

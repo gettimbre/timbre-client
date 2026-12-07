@@ -3,18 +3,17 @@
 
 use crate::app::TimbreApp;
 use crate::app::actions_library_sort::{RefreshRequest, RefreshSnapshot, load_refresh_snapshot};
-use crate::app::state::{AlbumFilter, Route, TrackSort, compute_filtered_album_indices};
+use crate::app::art_cache::ArtSize;
+use crate::app::state::{AlbumFilter, TrackSort, compute_filtered_album_indices};
 use gpui::{Context, ScrollStrategy};
 use std::collections::HashSet;
-use std::time::Instant;
-use timbre_client_core::{RecoveryAction, RecoveryRouter, ToastRecovery};
-use timbre_client_kernel::{
-    AlbumId, AlbumSort, ArtistId, FolderEntry, FolderId, PlaylistId, RecoveryKind, SphereMode,
-    TrackId,
-};
+use timbre_client_core::RecoveryRouter;
+use timbre_client_kernel::{AlbumId, AlbumSort, ArtistId, PlaylistId, RecoveryKind, TrackId};
 
 impl TimbreApp {
     pub(crate) fn action_refresh_library(&mut self, cx: &mut Context<Self>) {
+        self.state.connection.refresh_seq = self.state.connection.refresh_seq.wrapping_add(1);
+        let req_seq = self.state.connection.refresh_seq;
         let req_album_sort = self.state.catalog.album_sort;
         let req_album_filter = self.state.catalog.album_filter;
         let expected_album = self.state.selected_album.id().cloned();
@@ -33,11 +32,15 @@ impl TimbreApp {
                 .map(|c| c.artist_id.clone()),
             cur_queue_id: self.playback.queue().current_track().cloned(),
             queue_ids: self.playback.queue().visible_tracks(),
+            fallback_albums: self.state.catalog.albums.clone(),
         };
 
         self.spawn_scoped(
             move |host| load_refresh_snapshot(host.as_ref(), req),
             move |app, snap, cx| {
+                if app.state.connection.refresh_seq != req_seq {
+                    return;
+                }
                 app.apply_refresh_snapshot(
                     snap,
                     req_album_sort,
@@ -50,6 +53,30 @@ impl TimbreApp {
             },
             cx,
         );
+
+        // Fetch network folder roots separately so a slow/hanging server never
+        // delays the instant local SQLite catalog refresh.
+        if !self.state.connection.offline_mode {
+            self.spawn_scoped(
+                move |host| host.list_folders().ok(),
+                |app, folders_opt, cx| {
+                    if app.state.connection.offline_mode {
+                        return;
+                    }
+                    if let Some(folders) = folders_opt {
+                        app.state.catalog.folder_roots = folders;
+                        if app.state.current_folder.id().is_none()
+                            && let Some(root) = app.state.catalog.folder_roots.first()
+                        {
+                            let fid = root.folder_id.clone();
+                            app.action_open_folder(fid, false, cx);
+                        }
+                        cx.notify();
+                    }
+                },
+                cx,
+            );
+        }
     }
 
     #[expect(
@@ -129,26 +156,38 @@ impl TimbreApp {
             self.state
                 .selected_album
                 .resolve_refresh(expected_album, id, detail);
+        } else if let Some(exp) = expected_album
+            && !self.state.catalog.albums.iter().any(|a| &a.id == exp)
+        {
+            self.state.selected_album.clear_if(exp);
         }
         if let Some(detail) = snap.first_artist {
             let id = detail.0.artist.id.clone();
             self.state
                 .selected_artist
-                .resolve_refresh(expected_artist, id, detail);
+                .resolve_refresh(expected_artist, id.clone(), detail);
+            if expected_artist.is_none()
+                && let Some(idx) = self.state.catalog.artists.iter().position(|a| a.id == id)
+            {
+                self.artists_scroll
+                    .scroll_to_item(idx, ScrollStrategy::Center);
+            }
+        } else if let Some(exp) = expected_artist
+            && !self.state.catalog.artists.iter().any(|a| &a.id == exp)
+        {
+            self.state.selected_artist.clear_if(exp);
         }
         if let Some(detail) = snap.first_playlist {
             let id = detail.0.summary.id.clone();
             self.state
                 .selected_playlist
                 .resolve_refresh(expected_playlist, id, detail);
+        } else if let Some(exp) = expected_playlist
+            && !self.state.catalog.playlists.iter().any(|p| &p.id == exp)
+        {
+            self.state.selected_playlist.clear_if(exp);
         }
         self.restore_active_track_from_queue(cx);
-        if self.state.current_folder.id().is_none()
-            && let Some(root) = self.state.catalog.folder_roots.first()
-        {
-            let fid = root.folder_id.clone();
-            self.action_open_folder(fid, false, cx);
-        }
         cx.notify();
     }
 
@@ -169,9 +208,13 @@ impl TimbreApp {
             let resume_ms = self.state.playback.pending_resume_ms.unwrap_or(0);
             let key = self.playback.allocate_track_key();
             let dur_ms = track.duration_ms;
+            let track_id = track.id.clone();
+            let art_id = track.cover_art_id.clone();
             self.playback.set_active_track(track, key, resume_ms);
             self.host.set_stopped_clock(dur_ms, resume_ms);
             self.state.playback.elapsed_secs = resume_ms / 1_000;
+            let _ = self.cover_image(art_id.as_ref(), ArtSize::Hero, cx);
+            self.load_lyrics_for_track(track_id, key, cx);
             self.sync_clock_labels(self.state.playback.elapsed_secs, dur_ms, cx);
             self.scrubber.update(cx, |_, cx| cx.notify());
             self.sync_leaf_views(cx);
@@ -179,38 +222,62 @@ impl TimbreApp {
     }
 
     pub(crate) fn action_poll_scan_status(&mut self, cx: &mut Context<Self>) {
+        if self.state.connection.scan_poll_in_flight || self.state.connection.offline_mode {
+            return;
+        }
+        self.state.connection.scan_poll_in_flight = true;
         self.spawn_scoped(
             move |host| host.scan_status(),
             move |app, res, cx| {
-                if let Ok(status) = res {
-                    let was_scanning = app.state.connection.busy_scanning;
-                    let prev_unreadable = app
-                        .state
-                        .connection
-                        .scan_status
-                        .as_ref()
-                        .map(|s| s.unreadable);
-                    let next_banner = RecoveryRouter::scan_unreadable_banner(status.unreadable);
-                    let banner_changed = app
-                        .state
-                        .recovery
-                        .folder_banner
-                        .as_ref()
-                        .map(|b| b.message.as_str())
-                        != next_banner.as_ref().map(|b| b.message.as_str());
-                    let state_changed = status.scanning != was_scanning
-                        || banner_changed
-                        || prev_unreadable != Some(status.unreadable);
+                app.state.connection.scan_poll_in_flight = false;
+                match res {
+                    Ok(status) => {
+                        app.state.connection.scan_poll_errors = 0;
+                        let was_scanning = app.state.connection.busy_scanning;
+                        let prev_unreadable = app
+                            .state
+                            .connection
+                            .scan_status
+                            .as_ref()
+                            .map(|s| s.unreadable);
+                        let next_banner = RecoveryRouter::scan_unreadable_banner(status.unreadable);
+                        let banner_changed = app
+                            .state
+                            .recovery
+                            .folder_banner
+                            .as_ref()
+                            .map(|b| b.message.as_str())
+                            != next_banner.as_ref().map(|b| b.message.as_str());
+                        let state_changed = status.scanning != was_scanning
+                            || banner_changed
+                            || prev_unreadable != Some(status.unreadable);
 
-                    app.state.connection.busy_scanning = status.scanning;
-                    app.state.recovery.folder_banner = next_banner;
-                    app.state.connection.scan_status = Some(status);
-                    if was_scanning && !app.state.connection.busy_scanning {
-                        app.action_sync_now(cx);
+                        app.state.connection.busy_scanning = status.scanning;
+                        app.state.recovery.folder_banner = next_banner;
+                        app.state.connection.scan_status = Some(status);
+                        if was_scanning && !app.state.connection.busy_scanning {
+                            app.art_cache.update(cx, |cache, _| cache.clear_missing());
+                            app.action_sync_now(cx);
+                        }
+                        if state_changed {
+                            app.sync_leaf_views(cx);
+                            cx.notify();
+                        }
                     }
-                    if state_changed {
-                        app.sync_leaf_views(cx);
-                        cx.notify();
+                    Err(err) => {
+                        app.state.connection.scan_poll_errors =
+                            app.state.connection.scan_poll_errors.saturating_add(1);
+                        if err.recovery == RecoveryKind::AuthRevoked
+                            || app.state.connection.scan_poll_errors >= 3
+                        {
+                            app.state.connection.busy_scanning = false;
+                            if err.recovery == RecoveryKind::AuthRevoked {
+                                app.route_failure(&err, cx);
+                            } else {
+                                app.sync_leaf_views(cx);
+                                cx.notify();
+                            }
+                        }
                     }
                 }
             },
@@ -223,151 +290,22 @@ impl TimbreApp {
             return;
         }
         self.state.catalog.album_sort = sort;
+        self.state.connection.album_sort_seq = self.state.connection.album_sort_seq.wrapping_add(1);
+        let req_seq = self.state.connection.album_sort_seq;
         self.album_grid_scroll
             .scroll_to_item(0, ScrollStrategy::Top);
         cx.notify();
         self.spawn_scoped(
             move |host| host.list_albums(sort),
             move |app, res, cx| {
-                if app.state.catalog.album_sort != sort {
+                if app.state.catalog.album_sort != sort
+                    || app.state.connection.album_sort_seq != req_seq
+                {
                     return;
                 }
                 match res {
                     Ok(albums) => {
                         app.state.catalog.set_albums(albums);
-                        cx.notify();
-                    }
-                    Err(err) => app.route_failure(&err, cx),
-                }
-            },
-            cx,
-        );
-    }
-
-    pub(crate) fn action_select_album(&mut self, album_id: AlbumId, cx: &mut Context<Self>) {
-        self.state.selected_album.request(album_id.clone());
-        let expected_id = album_id.clone();
-        self.spawn_scoped(
-            move |host| host.album_detail(&album_id),
-            move |app, res, cx| {
-                if !app.state.selected_album.is_current(&expected_id) {
-                    return;
-                }
-                match res {
-                    Ok(detail) => {
-                        if app.state.selected_album.resolve(&expected_id, detail)
-                            && app.state.route.is_album_detail()
-                        {
-                            app.state.motion.begin_detail(Instant::now());
-                        }
-                        cx.notify();
-                    }
-                    Err(err) => app.route_failure(&err, cx),
-                }
-            },
-            cx,
-        );
-    }
-
-    pub(crate) fn action_select_artist(&mut self, artist_id: ArtistId, cx: &mut Context<Self>) {
-        self.state.selected_artist.request(artist_id.clone());
-        cx.notify();
-        let expected_id = artist_id.clone();
-        self.spawn_scoped(
-            move |host| host.artist_detail(&artist_id),
-            move |app, res, cx| {
-                if !app.state.selected_artist.is_current(&expected_id) {
-                    return;
-                }
-                match res {
-                    Ok(detail) => {
-                        if app.state.selected_artist.resolve(&expected_id, detail)
-                            && app.state.route == Route::Artists
-                        {
-                            app.state.motion.begin_detail(Instant::now());
-                        }
-                        cx.notify();
-                    }
-                    Err(err) => app.route_failure(&err, cx),
-                }
-            },
-            cx,
-        );
-    }
-
-    pub(crate) fn action_open_folder(
-        &mut self,
-        folder_id: FolderId,
-        push_history: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if push_history && let Some(cur) = self.state.current_folder.value() {
-            self.state.folder_history.push(cur.id.clone());
-        }
-        self.state.current_folder.request(folder_id.clone());
-        cx.notify();
-        let expected_id = folder_id.clone();
-        self.spawn_scoped(
-            move |host| host.folder_detail(&folder_id),
-            move |app, res, cx| {
-                if !app.state.current_folder.is_current(&expected_id) {
-                    return;
-                }
-                match res {
-                    Ok(mut folder) => {
-                        folder.children.items.retain(|e| {
-                            matches!(e, FolderEntry::Folder { .. } | FolderEntry::Audio { .. })
-                        });
-                        app.state.current_folder.resolve(&expected_id, folder);
-                        app.folders_scroll.scroll_to_item(0, ScrollStrategy::Top);
-                        cx.notify();
-                    }
-                    Err(err) => app.route_failure(&err, cx),
-                }
-            },
-            cx,
-        );
-    }
-
-    pub(crate) fn action_select_playlist(
-        &mut self,
-        playlist_id: PlaylistId,
-        cx: &mut Context<Self>,
-    ) {
-        self.state.selected_playlist.request(playlist_id.clone());
-        cx.notify();
-        let expected_id = playlist_id.clone();
-        self.spawn_scoped(
-            move |host| host.playlist_detail(&playlist_id),
-            move |app, res, cx| {
-                if !app.state.selected_playlist.is_current(&expected_id) {
-                    return;
-                }
-                match res {
-                    Ok(detail) => {
-                        if app.state.selected_playlist.resolve(&expected_id, detail)
-                            && app.state.route == Route::Playlists
-                        {
-                            app.state.motion.begin_detail(Instant::now());
-                        }
-                        app.playlist_scroll.scroll_to_item(0, ScrollStrategy::Top);
-                        cx.notify();
-                    }
-                    Err(err)
-                        if app.state.connection.offline_mode
-                            && err.recovery == RecoveryKind::Offline =>
-                    {
-                        app.state.show_toast(
-                            ToastRecovery {
-                                sphere_mode: SphereMode::Offline,
-                                title: "Playlist not cached offline".to_owned(),
-                                detail: "Connect to the server to load this playlist's tracks."
-                                    .to_owned(),
-                                actions: vec![RecoveryAction::Dismiss],
-                            },
-                            Instant::now(),
-                        );
-                        app.sync_leaf_views(cx);
                         cx.notify();
                     }
                     Err(err) => app.route_failure(&err, cx),

@@ -155,9 +155,12 @@ impl AppViewState {
         self.motion.on_toast_cleared();
     }
 
-    /// Advance [`Self::session_epoch`] to invalidate all in-flight session tasks.
+    /// Advance [`Self::session_epoch`] to invalidate all in-flight session tasks
+    /// and clear transient sync/scan/download flags that belonged to dropped tasks.
     pub fn bump_session_epoch(&mut self) -> u64 {
         self.session_epoch = self.session_epoch.wrapping_add(1);
+        self.connection.reset_transient_jobs();
+        self.playback.scan_poll_ticks = 0;
         self.session_epoch
     }
 
@@ -175,8 +178,13 @@ impl AppViewState {
         playlist_focused: bool,
     ) -> bool {
         let connected = self.connection.connected_server.is_some();
-        let onboarding_mounted = !connected && self.recovery.full_page.is_none();
-        let workspace_mounted = connected && !self.expand_open && self.recovery.full_page.is_none();
+        let modal_open = self.recovery.tls_prompt.is_some();
+        let onboarding_mounted = !connected && self.recovery.full_page.is_none() && !modal_open;
+        let workspace_mounted = connected
+            && !self.expand_open
+            && !self.settings_open
+            && self.recovery.full_page.is_none()
+            && !modal_open;
         let search_mounted = workspace_mounted && self.route == Route::Search;
         let playlist_mounted = workspace_mounted && self.route == Route::Playlists;
 
@@ -271,6 +279,11 @@ impl AppViewState {
                     .is_none()
                     .then(|| self.route.section().sidebar_index())
                     .flatten();
+                self.expand_open = false;
+                self.settings_open = false;
+                self.motion.on_expand(false, now);
+                self.motion.on_settings(false, now);
+                self.needs_root_focus = true;
                 self.recovery.full_page = Some(full);
                 self.motion.retarget_indicator(before_idx, None, now);
             }
@@ -278,6 +291,17 @@ impl AppViewState {
                 self.show_toast(toast, now);
             }
             RecoverySurface::Banner(banner) => {
+                if self.route != Route::Folders {
+                    self.show_toast(
+                        ToastRecovery {
+                            sphere_mode: banner.sphere_mode,
+                            title: "Library scan issue".to_owned(),
+                            detail: banner.message.clone(),
+                            actions: banner.actions.clone(),
+                        },
+                        now,
+                    );
+                }
                 self.recovery.folder_banner = Some(banner);
             }
             RecoverySurface::TlsDialog(dialog) => {
@@ -304,6 +328,7 @@ impl AppViewState {
                     .as_ref()
                     .map(|s| s.server_id.clone())
                     .or_else(|| self.connection.recovery_server_id.clone());
+                self.needs_root_focus = true;
                 self.recovery.tls_prompt = Some(PendingTlsPrompt {
                     server_id,
                     base_url,

@@ -223,7 +223,7 @@ pub fn resolve_shortcut(
     if key == "escape" {
         return Some(ShortcutAction::Escape);
     }
-    if ctrl_or_cmd && key.eq_ignore_ascii_case("k") {
+    if ctrl_or_cmd && is_physical_k(key) {
         return Some(ShortcutAction::OpenSearch);
     }
     if input_focused || ctrl_or_cmd {
@@ -231,9 +231,19 @@ pub fn resolve_shortcut(
     }
     match key {
         "space" => Some(ShortcutAction::TogglePlay),
-        "f" | "F" => Some(ShortcutAction::ToggleExpand),
+        k if is_physical_f(k) => Some(ShortcutAction::ToggleExpand),
         "left" => Some(ShortcutAction::SeekBackward),
         "right" => Some(ShortcutAction::SeekForward),
         _ => None,
     }
+}
+
+/// Match physical `K` on Latin and Russian (JCUKEN) Windows layouts.
+fn is_physical_k(key: &str) -> bool {
+    key.eq_ignore_ascii_case("k") || key == "\u{043b}" || key == "\u{041b}"
+}
+
+/// Match physical `F` on Latin and Russian (JCUKEN) Windows layouts.
+fn is_physical_f(key: &str) -> bool {
+    key.eq_ignore_ascii_case("f") || key == "\u{0430}" || key == "\u{0410}"
 }

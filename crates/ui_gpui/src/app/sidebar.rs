@@ -22,7 +22,7 @@ impl TimbreApp {
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let header = self.render_sidebar_header(tokens);
+        let header = self.render_sidebar_header(tokens, cx);
         let search_trigger = self.render_sidebar_search_trigger(tokens, cx);
         let nav_list = self.render_sidebar_nav(indicator_frame, tokens, cx);
         let pinned = self.render_sidebar_pinned(tokens, cx);
@@ -41,16 +41,58 @@ impl TimbreApp {
             .into_any_element()
     }
 
-    fn render_sidebar_header(&self, tokens: &ThemeTokens) -> AnyElement {
+    fn render_sidebar_header(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
+        let offline_server_id = self
+            .state
+            .connection
+            .offline_mode
+            .then(|| {
+                self.state
+                    .connection
+                    .connected_server
+                    .as_ref()
+                    .map(|s| s.server_id.clone())
+            })
+            .flatten();
         let status_badge = match (
             self.state.connection.offline_mode,
             self.state.connection.busy_scanning,
             self.state.connection.busy_syncing,
         ) {
-            (true, _, _) => Some("Offline"),
+            (true, _, _) => None,
             (_, true, _) => Some("Scanning"),
             (_, _, true) => Some("Syncing"),
             _ => None,
+        };
+
+        let right_badge: Option<AnyElement> = if let Some(server_id) = offline_server_id {
+            Some(
+                div()
+                    .id("sidebar-reconnect-online")
+                    .px(px(8.0))
+                    .py(px(3.0))
+                    .rounded(px(6.0))
+                    .bg(tokens.control_fill)
+                    .hover(|s| s.bg(tokens.active_fill).text_color(tokens.ink_primary))
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(tokens.ink_secondary)
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.action_connect_saved(server_id.clone(), cx);
+                    }))
+                    .child("Reconnect")
+                    .into_any_element(),
+            )
+        } else {
+            status_badge.map(|label| {
+                div()
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(tokens.ink_faint)
+                    .child(label)
+                    .into_any_element()
+            })
         };
 
         div()
@@ -60,9 +102,13 @@ impl TimbreApp {
             .flex()
             .items_center()
             .justify_between()
-            .window_control_area(WindowControlArea::Drag)
+            .gap(px(8.0))
             .child(
                 div()
+                    .flex_1()
+                    .h_full()
+                    .occlude()
+                    .window_control_area(WindowControlArea::Drag)
                     .flex()
                     .items_center()
                     .gap(px(10.0))
@@ -77,15 +123,7 @@ impl TimbreApp {
                             .child("Timbre"),
                     ),
             )
-            .when_some(status_badge, |row, label| {
-                row.child(
-                    div()
-                        .text_size(px(11.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(tokens.ink_faint)
-                        .child(label),
-                )
-            })
+            .when_some(right_badge, gpui::ParentElement::child)
             .into_any_element()
     }
 
@@ -203,7 +241,33 @@ impl TimbreApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut row = div().flex_shrink_0().flex().items_center().gap(px(2.0));
-        if !self.state.connection.offline_mode {
+        if let Some(server_id) = self
+            .state
+            .connection
+            .offline_mode
+            .then(|| {
+                self.state
+                    .connection
+                    .connected_server
+                    .as_ref()
+                    .map(|s| s.server_id.clone())
+            })
+            .flatten()
+        {
+            row = row.child(
+                borderless_icon_button(
+                    "sidebar-go-online",
+                    Icon::Refresh,
+                    14.0,
+                    28.0,
+                    self.state.connection.busy_connecting,
+                    tokens,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.action_connect_saved(server_id.clone(), cx);
+                })),
+            );
+        } else if !self.state.connection.offline_mode {
             row = row
                 .child(
                     borderless_icon_button(

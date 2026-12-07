@@ -3,7 +3,7 @@
 
 use crate::theme::tokens_for;
 use gpui::{
-    App, Bounds, Corners, DispatchPhase, Element, ElementId, GlobalElementId, Hitbox,
+    App, Bounds, Corners, DispatchPhase, Element, ElementId, EntityId, GlobalElementId, Hitbox,
     HitboxBehavior, InspectorElementId, IntoElement, LayoutId, Length, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, Style, Window, fill, point, px, size,
 };
@@ -185,12 +185,12 @@ impl Element for VolumeSliderElement {
             );
         }
 
-        if drag_state.dragging.load(Ordering::Acquire) {
-            window.request_animation_frame();
-        }
-
+        // Capture the owning leaf view during paint so pointer events notify it
+        // directly instead of calling `window.request_animation_frame()` outside paint.
+        let view_id = window.current_view();
         register_volume_listeners(
             window,
+            view_id,
             hitbox.clone(),
             drag_state,
             Arc::clone(&self.on_preview),
@@ -201,8 +201,13 @@ impl Element for VolumeSliderElement {
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "volume pointer listeners need owning view id, hitbox, drag state, callbacks, and geometry"
+)]
 fn register_volume_listeners(
     window: &mut Window,
+    view_id: EntityId,
     hitbox: Hitbox,
     drag_state: Arc<VolumeDragState>,
     on_preview: VolumeCallback,
@@ -226,12 +231,12 @@ fn register_volume_listeners(
         down_state.has_preview.store(true, Ordering::Release);
         down_state.dragging.store(true, Ordering::Release);
         down_preview(next, cx);
-        window.request_animation_frame();
+        cx.notify(view_id);
     });
 
     let move_state = Arc::clone(&drag_state);
     let move_commit = Arc::clone(&on_commit);
-    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _window, cx| {
         if phase != DispatchPhase::Bubble || !move_state.dragging.load(Ordering::Acquire) {
             return;
         }
@@ -245,7 +250,7 @@ fn register_volume_listeners(
                 volume_from_x(origin_x, width_px, f32::from(event.position.x))
             };
             move_commit(final_vol, cx);
-            window.request_animation_frame();
+            cx.notify(view_id);
             return;
         }
         let next = volume_from_x(origin_x, width_px, f32::from(event.position.x));
@@ -254,10 +259,10 @@ fn register_volume_listeners(
             .store(next.to_bits(), Ordering::Release);
         move_state.has_preview.store(true, Ordering::Release);
         on_preview(next, cx);
-        window.request_animation_frame();
+        cx.notify(view_id);
     });
 
-    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, _window, cx| {
         if phase == DispatchPhase::Bubble
             && event.button == MouseButton::Left
             && drag_state.dragging.swap(false, Ordering::AcqRel)
@@ -265,7 +270,7 @@ fn register_volume_listeners(
             drag_state.has_preview.store(false, Ordering::Release);
             let next = volume_from_x(origin_x, width_px, f32::from(event.position.x));
             on_commit(next, cx);
-            window.request_animation_frame();
+            cx.notify(view_id);
         }
     });
 }

@@ -2,10 +2,12 @@
 //! updates. Track/album loading lives in `actions_playback_load.rs`.
 
 use crate::app::TimbreApp;
-use gpui::Context;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use gpui::{Context, ScrollStrategy};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use timbre_client_core::StepPrevious;
 use timbre_client_kernel::{ClockSnapshot, PlaybackState, Track, TrackId};
+
+const PENDING_SEEK_TTL: Duration = Duration::from_millis(1_500);
 
 /// Identifies a live track list inside `AppViewState` so row/button click
 /// handlers avoid cloning full track vectors during `render`.
@@ -61,18 +63,29 @@ impl TimbreApp {
         }
         let ids: Vec<TrackId> = tracks.iter().map(|t| t.id.clone()).collect();
         let seed = unix_now_ms().max(1);
-        self.playback.queue_mut().set_shuffle(false, seed);
-        self.playback
-            .queue_mut()
-            .set_queue(ids, Some(start_index.min(tracks.len() - 1)), seed);
+        let len_u64 = u64::try_from(tracks.len()).unwrap_or(1).max(1);
+        let effective_start = if shuffle {
+            usize::try_from(seed % len_u64).unwrap_or(0)
+        } else {
+            start_index.min(tracks.len() - 1)
+        };
         if shuffle {
+            self.playback.queue_mut().set_shuffle(false, seed);
+            self.playback
+                .queue_mut()
+                .set_queue(ids, Some(effective_start), seed);
             self.playback.queue_mut().set_shuffle(true, seed);
+        } else {
+            self.playback
+                .queue_mut()
+                .set_queue(ids, Some(effective_start), seed);
         }
         self.playback.clear_pending_preload();
         self.host
             .set_queue_generation(self.playback.queue().generation_id());
         self.state.catalog.queue_tracks = tracks;
         self.state.catalog.cached_queue_rows = None;
+        self.queue_scroll.scroll_to_item(0, ScrollStrategy::Top);
 
         if let Some(active_id) = self.playback.queue().current_track().cloned() {
             self.play_or_hydrate_track_id(active_id, 0, cx);
@@ -85,13 +98,17 @@ impl TimbreApp {
     pub(crate) fn action_toggle_play(&mut self, cx: &mut Context<Self>) {
         let clock_state = self.host.clock().state();
         let loading = self.state.playback.loading_track_key.is_some();
-        if self.state.playback.playback_state == PlaybackState::Playing
-            || clock_state == PlaybackState::Playing
-            || (self.state.playback.playback_state == PlaybackState::Buffering && loading)
-        {
+        if matches!(
+            self.state.playback.playback_state,
+            PlaybackState::Playing | PlaybackState::Buffering
+        ) || matches!(
+            clock_state,
+            PlaybackState::Playing | PlaybackState::Buffering
+        ) {
             self.host.pause();
             self.state.playback.playback_state = PlaybackState::Paused;
             self.state.playback.pending_toggle = Some((PlaybackState::Paused, Instant::now()));
+            self.persist_ui_prefs();
         } else if loading {
             self.host.play();
             self.state.playback.playback_state = PlaybackState::Buffering;
@@ -119,10 +136,19 @@ impl TimbreApp {
         self.state.playback.awaiting_gapless_key = None;
         let Some(next_id) = self.playback.advance_next(auto) else {
             let _ = self.host.stop();
+            self.host.set_stopped_clock(0, 0);
+            self.playback.clear_active_track();
+            self.clear_lyrics_leaves(0, cx);
             self.state.playback.loading_track_key = None;
             self.state.playback.engine_has_track = false;
             self.state.playback.pending_toggle = None;
+            self.state.playback.pending_seek = None;
+            self.state.playback.elapsed_secs = 0;
             self.state.playback.playback_state = PlaybackState::Stopped;
+            self.scrubber
+                .update(cx, |v, cx| v.set_pending_position_ms(None, cx));
+            self.sync_clock_labels(0, 0, cx);
+            self.persist_ui_prefs();
             self.sync_leaf_views(cx);
             cx.notify();
             return;
@@ -131,20 +157,26 @@ impl TimbreApp {
             .set_queue_generation(self.playback.queue().generation_id());
         self.play_or_hydrate_track_id(next_id, 0, cx);
         self.sync_play_queue_remote(cx);
+        self.persist_ui_prefs();
         cx.notify();
     }
 
     pub(crate) fn action_prev_track(&mut self, cx: &mut Context<Self>) {
         self.state.playback.awaiting_gapless_key = None;
-        let pos_ms = self.host.clock().position_ms();
+        let pos_ms = self.effective_seek_base_ms();
         match self.playback.step_previous(pos_ms) {
             StepPrevious::Empty => {}
-            StepPrevious::RestartTrack(_) => self.action_seek_ms(0, cx),
+            StepPrevious::RestartTrack(_) => {
+                self.host
+                    .set_queue_generation(self.playback.queue().generation_id());
+                self.action_seek_ms(0, cx);
+            }
             StepPrevious::Changed(prev_id) => {
                 self.host
                     .set_queue_generation(self.playback.queue().generation_id());
                 self.play_or_hydrate_track_id(prev_id, 0, cx);
                 self.sync_play_queue_remote(cx);
+                self.persist_ui_prefs();
             }
         }
         cx.notify();
@@ -172,18 +204,45 @@ impl TimbreApp {
         cx.notify();
     }
 
+    pub(crate) fn effective_seek_base_ms(&self) -> u64 {
+        let snap = self.host.clock().snapshot();
+        if let Some((target_ms, base_gen, since)) = self.state.playback.pending_seek
+            && snap.generation_id == base_gen
+            && since.elapsed() < PENDING_SEEK_TTL
+        {
+            return target_ms;
+        }
+        self.state
+            .playback
+            .pending_resume_ms
+            .unwrap_or(snap.position_ms)
+    }
+
     pub(crate) fn action_seek_ms(&mut self, target_ms: u64, cx: &mut Context<Self>) {
+        if self.playback.active_track().is_none() {
+            return;
+        }
         let dur_ms = self.active_duration_ms();
-        let clamped_ms = if dur_ms > 0 {
-            target_ms.min(dur_ms)
+        let clamped_ms = if dur_ms > 250 {
+            target_ms.min(dur_ms.saturating_sub(250))
+        } else if dur_ms > 0 {
+            target_ms.min(dur_ms.saturating_sub(1))
         } else {
-            target_ms
+            0
         };
+        let snap = self.host.clock().snapshot();
         self.playback.notify_seek(clamped_ms);
-        if self.host.clock().state() == PlaybackState::Stopped {
+        if snap.state == PlaybackState::Stopped || !self.state.playback.engine_has_track {
             self.state.playback.pending_resume_ms = Some(clamped_ms);
+            self.state.playback.pending_seek = None;
+            self.scrubber
+                .update(cx, |v, cx| v.set_pending_position_ms(None, cx));
             self.host.set_stopped_clock(dur_ms, clamped_ms);
         } else {
+            self.state.playback.pending_seek =
+                Some((clamped_ms, snap.generation_id, Instant::now()));
+            self.scrubber
+                .update(cx, |v, cx| v.set_pending_position_ms(Some(clamped_ms), cx));
             let seek_seq = self.host.claim_seek();
             let track_key = self.playback.active_track_key();
             self.spawn_scoped(
@@ -192,6 +251,9 @@ impl TimbreApp {
                     if let Err(err) = res
                         && app.playback.active_track_key() == track_key
                     {
+                        app.state.playback.pending_seek = None;
+                        app.scrubber
+                            .update(cx, |v, cx| v.set_pending_position_ms(None, cx));
                         app.route_failure(&err, cx);
                     }
                 },
@@ -203,6 +265,7 @@ impl TimbreApp {
         self.drawer_lyrics.update(cx, |_, cx| cx.notify());
         self.expand_lyrics.update(cx, |_, cx| cx.notify());
         self.scrubber.update(cx, |_, cx| cx.notify());
+        self.persist_ui_prefs();
     }
 
     pub(crate) fn action_preview_volume(&mut self, volume: f32) {
@@ -244,6 +307,13 @@ impl TimbreApp {
     pub(crate) fn action_set_volume(&mut self, volume: f32, cx: &mut Context<Self>) {
         let clamped = self.playback.set_volume(volume);
         self.host.set_volume(clamped);
+        let bar_theme = if self.state.expand_open {
+            self.expand_theme_and_palette(cx).0
+        } else {
+            self.state.theme
+        };
+        self.volume_slider
+            .update(cx, |v, cx| v.set_state(clamped, bar_theme, cx));
         self.persist_ui_prefs();
         cx.notify();
     }

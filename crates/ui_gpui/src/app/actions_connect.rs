@@ -290,6 +290,8 @@ impl TimbreApp {
         } else {
             self.art_cache.update(cx, |cache, _| cache.clear_missing());
         }
+        self.state.connection.reset_transient_jobs();
+        self.state.playback.scan_poll_ticks = 0;
         self.state.connection.last_art_server_id = Some(session.server.server_id.clone());
         self.credential_input
             .update(cx, |input, cx| input.set_value("", cx));
@@ -297,9 +299,15 @@ impl TimbreApp {
         self.state.connection.recovery_server_id = None;
         self.state.connection.recovery_offline_count = 0;
         self.state.connection.offline_mode = session.offline;
+        if session.offline {
+            self.state.catalog.folder_roots.clear();
+            self.state.current_folder.clear();
+            self.state.folder_history.clear();
+        }
         self.state.connection.last_sync = session.sync;
         self.state.connection.saved_servers = self.host.saved_servers();
         self.state.recovery.full_page = None;
+        self.state.clear_toast();
         self.state.connection.onboarding_status = None;
         self.state.needs_root_focus = true;
         self.action_refresh_library(cx);
@@ -321,6 +329,7 @@ impl TimbreApp {
                 ..RecoveryContext::default()
             };
             if let RecoverySurface::TlsDialog(dialog) = RecoveryRouter::route(err, &ctx) {
+                self.state.needs_root_focus = true;
                 self.state.recovery.tls_prompt = Some(PendingTlsPrompt {
                     server_id: derive_server_id(base_url),
                     base_url: base_url.to_owned(),

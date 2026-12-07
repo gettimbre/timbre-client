@@ -151,14 +151,17 @@ pub(crate) fn render_secondary_track_row(
             tokens,
             cx,
         ))
-        .child(
-            div()
-                .w(px(180.0))
-                .flex_shrink_0()
-                .text_size(px(12.5))
-                .text_color(tokens.ink_secondary)
-                .child_ellipsis(context_col),
-        )
+        .when(!context_col.trim().is_empty(), |row| {
+            row.child(
+                div()
+                    .max_w(px(180.0))
+                    .min_w(px(0.0))
+                    .flex_shrink()
+                    .text_size(px(12.5))
+                    .text_color(tokens.ink_secondary)
+                    .child_ellipsis(context_col),
+            )
+        })
         .child(track_queue_add_btn((ids.queue, idx), &track.id, tokens, cx))
         .child(track_row_duration(track.duration_ms, 12.5, tokens))
         .into_any_element()

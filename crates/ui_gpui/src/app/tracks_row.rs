@@ -7,7 +7,7 @@ use crate::app::cover_art::render_cover_box;
 use crate::app::ellipsis::EllipsisExt;
 use crate::app::state::format_duration_ms;
 use crate::app::widgets::{
-    borderless_icon_button, favorite_icon_button, flex_grow_weight, render_equalizer_bars,
+    borderless_icon_button, favorite_icon_button, flex_grow_weight, render_equalizer_bars_colored,
     with_tnum,
 };
 use crate::icons::{Icon, icon};
@@ -121,6 +121,11 @@ fn render_row_cover(
         tokens,
     );
 
+    let scrim_fg = if theme == ThemeMode::Light {
+        gpui::white()
+    } else {
+        tokens.accent
+    };
     let overlay = if is_active {
         div()
             .absolute()
@@ -130,7 +135,7 @@ fn render_row_cover(
             .flex()
             .items_center()
             .justify_center()
-            .child(render_equalizer_bars(playing, tokens))
+            .child(render_equalizer_bars_colored(playing, scrim_fg))
     } else {
         div()
             .absolute()

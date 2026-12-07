@@ -4,7 +4,7 @@
 use crate::app::TimbreApp;
 use crate::app::state::Route;
 use crate::host::AppHost;
-use gpui::{Context, Window};
+use gpui::{Context, ScrollStrategy, Window, point, px};
 use std::sync::Arc;
 use std::time::Instant;
 use timbre_client_core::RightTab;
@@ -196,6 +196,11 @@ impl TimbreApp {
         }
         self.state.settings_open = next;
         if next {
+            if let Some(win) = window {
+                self.focus.focus(win);
+            } else {
+                self.state.needs_root_focus = true;
+            }
             self.spawn_device_enum(true, cx);
         } else if let Some(win) = window {
             self.focus.focus(win);
@@ -238,9 +243,31 @@ impl TimbreApp {
         self.playback.clear_active_track();
         self.clear_lyrics_leaves(0, cx);
         self.state.reset_server_data();
+        self.scrubber
+            .update(cx, |v, cx| v.set_pending_position_ms(None, cx));
         self.sync_clock_labels(0, 0, cx);
-        self.credential_input
+        self.credential_input.update(cx, |input, cx| {
+            input.set_value("", cx);
+            input.configure("Device key (tbk_...)", true, cx);
+        });
+        self.search_input
             .update(cx, |input, cx| input.set_value("", cx));
+        self.new_playlist_input
+            .update(cx, |input, cx| input.set_value("", cx));
+        for handle in [
+            &self.album_grid_scroll,
+            &self.artists_scroll,
+            &self.tracks_scroll,
+            &self.playlist_scroll,
+            &self.folders_scroll,
+            &self.queue_scroll,
+        ] {
+            handle.scroll_to_item(0, ScrollStrategy::Top);
+        }
+        let zero = point(px(0.0), px(0.0));
+        self.album_detail_scroll.set_offset(zero);
+        self.artist_detail_scroll.set_offset(zero);
+        self.search_scroll.set_offset(zero);
         self.art_cache.update(cx, |cache, cx| {
             cache.clear_and_drop_in(window.as_deref_mut(), cx);
         });

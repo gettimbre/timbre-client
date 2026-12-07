@@ -5,10 +5,13 @@ mod buffer;
 pub use buffer::{TextInputAction, TextInputState};
 
 use crate::theme::tokens_for_with_palette;
+use buffer::{is_handled_input_key, is_key_c, is_key_k, is_key_v, is_key_x};
 use gpui::{
-    Context, FocusHandle, KeyDownEvent, MouseDownEvent, Render, SharedString, Subscription, Window,
-    div, prelude::*, px,
+    ClipboardItem, Context, FocusHandle, Hsla, KeyDownEvent, MouseDownEvent, Render, SharedString,
+    Subscription, TextRun, Window, canvas, div, prelude::*, px,
 };
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 use timbre_client_kernel::{SmokedPalette, ThemeMode};
 
@@ -26,6 +29,9 @@ pub struct TextInput {
     song_palette: Option<SmokedPalette>,
     radius_px: f32,
     embedded: bool,
+    scroll_x: f32,
+    text_origin_x: Rc<Cell<f32>>,
+    viewport_width: Rc<Cell<f32>>,
     on_change: Option<TextCallback>,
     on_submit: Option<TextCallback>,
     on_escape: Option<EscapeCallback>,
@@ -50,7 +56,10 @@ impl TextInput {
     ) -> Self {
         let focus = cx.focus_handle();
         let on_focus = cx.on_focus(&focus, window, |_, _, cx| cx.notify());
-        let on_blur = cx.on_blur(&focus, window, |_, _, cx| cx.notify());
+        let on_blur = cx.on_blur(&focus, window, |this, _, cx| {
+            this.state.clear_selection();
+            cx.notify();
+        });
         Self {
             id: id.into(),
             focus,
@@ -59,6 +68,9 @@ impl TextInput {
             song_palette: None,
             radius_px,
             embedded: false,
+            scroll_x: 0.0,
+            text_origin_x: Rc::new(Cell::new(0.0)),
+            viewport_width: Rc::new(Cell::new(0.0)),
             on_change: None,
             on_submit: None,
             on_escape: None,
@@ -140,40 +152,58 @@ impl TextInput {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let ctrl_or_cmd = event.keystroke.modifiers.control || event.keystroke.modifiers.platform;
-        if ctrl_or_cmd && event.keystroke.key.eq_ignore_ascii_case("k") {
+        let mods = event.keystroke.modifiers;
+        let key = event.keystroke.key.as_str();
+        let key_char = event.keystroke.key_char.as_deref();
+        // On European Windows layouts, AltGr arrives as Ctrl+Alt with a printable `key_char`.
+        let alt_gr = mods.control && mods.alt && key_char.is_some();
+        if mods.alt && !alt_gr {
+            // Let system combos like Alt+F4 / Alt+Space propagate to the OS handler.
             return;
         }
-        let clipboard = if ctrl_or_cmd && event.keystroke.key.eq_ignore_ascii_case("v") {
+        let ctrl_or_cmd = (mods.control && !alt_gr) || mods.platform;
+        if ctrl_or_cmd && is_key_k(key) {
+            return;
+        }
+        if ctrl_or_cmd && is_key_c(key) {
+            if let Some(text) = self.state.copy_text() {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
+            cx.stop_propagation();
+            return;
+        }
+        if ctrl_or_cmd && is_key_x(key) {
+            if let Some(text) = self.state.cut_text() {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                cx.notify();
+                if let Some(cb) = self.on_change.clone() {
+                    let val = self.state.value().to_owned();
+                    window.defer(cx, move |window, cx| cb(&val, window, cx));
+                }
+            }
+            cx.stop_propagation();
+            return;
+        }
+        let clipboard = if ctrl_or_cmd && is_key_v(key) {
             cx.read_from_clipboard().and_then(|item| item.text())
         } else {
             None
         };
 
-        let action = self.state.handle_key(
-            &event.keystroke.key,
-            event.keystroke.key_char.as_deref(),
-            ctrl_or_cmd,
-            clipboard.as_deref(),
-        );
+        if !is_handled_input_key(key, key_char, ctrl_or_cmd) {
+            return;
+        }
+        let action = self
+            .state
+            .handle_key(key, key_char, ctrl_or_cmd, clipboard.as_deref());
         cx.stop_propagation();
         cx.notify();
 
         // Defer callbacks until after GPUI releases this `TextInput` entity lease so
         // parent handlers can safely read or update inputs via `sync_leaf_views`.
         match action {
-            TextInputAction::Changed => {
-                if let Some(cb) = self.on_change.clone() {
-                    let val = self.state.value().to_owned();
-                    window.defer(cx, move |window, cx| cb(&val, window, cx));
-                }
-            }
-            TextInputAction::Submit => {
-                if let Some(cb) = self.on_submit.clone() {
-                    let val = self.state.value().to_owned();
-                    window.defer(cx, move |window, cx| cb(&val, window, cx));
-                }
-            }
+            TextInputAction::Changed => self.defer_text_cb(self.on_change.as_ref(), window, cx),
+            TextInputAction::Submit => self.defer_text_cb(self.on_submit.as_ref(), window, cx),
             TextInputAction::Escape => {
                 if let Some(cb) = self.on_escape.clone() {
                     window.defer(cx, move |window, cx| cb(window, cx));
@@ -184,6 +214,79 @@ impl TextInput {
             TextInputAction::None => {}
         }
     }
+
+    fn defer_text_cb(
+        &self,
+        slot: Option<&TextCallback>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(cb) = slot.cloned() {
+            let val = self.state.value().to_owned();
+            window.defer(cx, move |window, cx| cb(&val, window, cx));
+        }
+    }
+
+    fn on_mouse_down_click(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.focus.focus(window);
+        self.state.clear_selection();
+        let (before, after) = self.state.display_segments();
+        let full = format!("{before}{after}");
+        if !full.is_empty() {
+            let rel_x =
+                (f32::from(event.position.x) - self.text_origin_x.get() + self.scroll_x).max(0.0);
+            let shaped = shape_input_text(&full, window);
+            let byte_idx = shaped.closest_index_for_x(px(rel_x));
+            let char_idx = full
+                .get(..byte_idx)
+                .map_or_else(|| full.chars().count(), |prefix| prefix.chars().count());
+            self.state.set_cursor(char_idx);
+        }
+        window.prevent_default();
+        cx.stop_propagation();
+        cx.notify();
+    }
+    fn update_horizontal_scroll(&mut self, before: &str, after: &str, window: &Window) {
+        let viewport_w = self.viewport_width.get();
+        if self.state.value().is_empty() || viewport_w <= 16.0 {
+            self.scroll_x = 0.0;
+            return;
+        }
+        let caret_x = if before.is_empty() {
+            0.0
+        } else {
+            f32::from(shape_input_text(before, window).width)
+        };
+        let full = format!("{before}{after}");
+        let total_w = f32::from(shape_input_text(&full, window).width);
+        let max_scroll = (total_w - viewport_w + 10.0).max(0.0);
+        if caret_x - self.scroll_x > viewport_w - 8.0 {
+            self.scroll_x = caret_x - viewport_w + 10.0;
+        } else if caret_x < self.scroll_x {
+            self.scroll_x = (caret_x - 8.0).max(0.0);
+        }
+        self.scroll_x = self.scroll_x.clamp(0.0, max_scroll);
+    }
+}
+
+fn shape_input_text(text: &str, window: &Window) -> gpui::ShapedLine {
+    let font = window.text_style().font();
+    let run = TextRun {
+        len: text.len(),
+        font,
+        color: Hsla::white(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    window
+        .text_system()
+        .shape_line(SharedString::from(text.to_owned()), px(14.0), &[run], None)
 }
 
 impl Render for TextInput {
@@ -194,7 +297,20 @@ impl Render for TextInput {
         let (before, after) = self.state.display_segments();
         let all_selected = self.state.is_all_selected();
         let placeholder = self.state.placeholder().to_owned();
-        let focus_clone = self.focus.clone();
+
+        self.update_horizontal_scroll(&before, &after, window);
+        let scroll_x = self.scroll_x;
+        let origin_slot = Rc::clone(&self.text_origin_x);
+        let width_slot = Rc::clone(&self.viewport_width);
+        let bounds_probe = canvas(
+            move |bounds, _, _| {
+                origin_slot.set(f32::from(bounds.origin.x));
+                width_slot.set(f32::from(bounds.size.width));
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .inset_0();
 
         let base = div()
             .id(self.id.clone())
@@ -207,10 +323,7 @@ impl Render for TextInput {
             .cursor_text()
             .on_mouse_down(
                 gpui::MouseButton::Left,
-                move |_: &MouseDownEvent, window, cx| {
-                    focus_clone.focus(window);
-                    cx.stop_propagation();
-                },
+                cx.listener(Self::on_mouse_down_click),
             )
             .on_key_down(cx.listener(Self::on_key_down));
 
@@ -227,7 +340,7 @@ impl Render for TextInput {
             box_el
         };
 
-        framed.child(if empty {
+        let content = if empty {
             div()
                 .flex()
                 .items_center()
@@ -247,6 +360,7 @@ impl Render for TextInput {
                 .child(placeholder)
         } else {
             div()
+                .ml(px(-scroll_x))
                 .flex()
                 .items_center()
                 .whitespace_nowrap()
@@ -264,6 +378,19 @@ impl Render for TextInput {
                     )
                 })
                 .child(after)
-        })
+        };
+
+        framed.child(
+            div()
+                .relative()
+                .flex_1()
+                .min_w(px(0.0))
+                .h_full()
+                .overflow_hidden()
+                .flex()
+                .items_center()
+                .child(bounds_probe)
+                .child(content),
+        )
     }
 }

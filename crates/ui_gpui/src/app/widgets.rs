@@ -36,6 +36,12 @@ pub(crate) fn flex_grow_weight<E: Styled>(mut el: E, weight: f32) -> E {
 /// 3-bar micro-equalizer shown on active track rows and Queue Now Playing row.
 /// Displays a crisp accent Play glyph while paused.
 pub(crate) fn render_equalizer_bars(playing: bool, tokens: &ThemeTokens) -> Div {
+    render_equalizer_bars_colored(playing, tokens.accent)
+}
+
+/// 3-bar micro-equalizer painted with an explicit foreground color (used over
+/// dark artwork scrims so Light mode never paints dark ink over black).
+pub(crate) fn render_equalizer_bars_colored(playing: bool, color: gpui::Hsla) -> Div {
     if !playing {
         return div()
             .w(px(12.0))
@@ -44,7 +50,7 @@ pub(crate) fn render_equalizer_bars(playing: bool, tokens: &ThemeTokens) -> Div 
             .flex()
             .items_center()
             .justify_center()
-            .child(icon(Icon::Play, 11.0, tokens.accent));
+            .child(icon(Icon::Play, 11.0, color));
     }
     div()
         .w(px(12.0))
@@ -53,27 +59,9 @@ pub(crate) fn render_equalizer_bars(playing: bool, tokens: &ThemeTokens) -> Div 
         .flex()
         .items_end()
         .justify_between()
-        .child(
-            div()
-                .w(px(2.5))
-                .h(px(9.0))
-                .rounded(px(1.5))
-                .bg(tokens.accent),
-        )
-        .child(
-            div()
-                .w(px(2.5))
-                .h(px(13.0))
-                .rounded(px(1.5))
-                .bg(tokens.accent),
-        )
-        .child(
-            div()
-                .w(px(2.5))
-                .h(px(7.0))
-                .rounded(px(1.5))
-                .bg(tokens.accent),
-        )
+        .child(div().w(px(2.5)).h(px(9.0)).rounded(px(1.5)).bg(color))
+        .child(div().w(px(2.5)).h(px(13.0)).rounded(px(1.5)).bg(color))
+        .child(div().w(px(2.5)).h(px(7.0)).rounded(px(1.5)).bg(color))
 }
 
 /// Borderless text tab (`13px`) with a `16px x 2px` accent underline `4px` below when active.

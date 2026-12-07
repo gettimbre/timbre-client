@@ -1,14 +1,15 @@
 //! Offline-safe mutations, playlist updates, scrobbling, and outbox delivery for `DesktopHost`.
 
 use crate::events::log_events;
-use crate::host::{DesktopHost, now_ms};
-use std::sync::PoisonError;
-use timbre_client_core::{DeliveryOutcome, OutboxOpKind, OutboxTargetKind};
+use crate::host::{ActiveServer, DesktopHost, now_ms};
+use std::sync::{PoisonError, RwLock};
+use timbre_client_core::{DeliveryOutcome, OutboxOpKind, OutboxQueue, OutboxTargetKind};
 use timbre_client_kernel::{
-    Backend, CacheStore, Fallible, FavoriteKind, Level, LogValue, NowPlayingReport, PlayQueue,
-    Playlist, PlaylistCreate, PlaylistId, PlaylistSummary, PlaylistUpdate, RecoveryKind,
-    SavePlayQueue, ScrobbleReport, TrackId,
+    Backend, CacheStore, Fallible, FavoriteKind, Level, LogValue, Logger, NowPlayingReport,
+    PlayQueue, Playlist, PlaylistCreate, PlaylistId, PlaylistSummary, PlaylistUpdate, RecoveryKind,
+    SavePlayQueue, ScrobbleReport, ServerId, TrackId,
 };
+use timbre_edge_storage::SqliteStorage;
 
 impl DesktopHost {
     pub(crate) fn toggle_favorite_impl(
@@ -17,7 +18,7 @@ impl DesktopHost {
         entity_id: &str,
         starred: bool,
     ) -> Fallible {
-        {
+        let online_server = {
             let guard = self.session.read().unwrap_or_else(PoisonError::into_inner);
             let active = guard
                 .as_ref()
@@ -28,8 +29,11 @@ impl DesktopHost {
                 .set_local_favorite(server_id, kind, entity_id, starred, now_ms())?;
             let _ = outbox.enqueue_favorite(to_outbox_target(kind), entity_id, starred);
             self.storage.save_outbox(server_id, &outbox.snapshot())?;
+            active.backend.as_ref().map(|_| server_id.clone())
+        };
+        if let Some(server_id) = online_server {
+            self.outbox_flusher.enqueue(server_id);
         }
-        self.flush_outbox_best_effort();
         Ok(())
     }
 
@@ -39,7 +43,7 @@ impl DesktopHost {
         entity_id: &str,
         rating: Option<u8>,
     ) -> Fallible {
-        {
+        let online_server = {
             let guard = self.session.read().unwrap_or_else(PoisonError::into_inner);
             let active = guard
                 .as_ref()
@@ -50,8 +54,11 @@ impl DesktopHost {
                 .set_local_rating(server_id, kind, entity_id, rating, now_ms())?;
             let _ = outbox.enqueue_rating(to_outbox_target(kind), entity_id, rating);
             self.storage.save_outbox(server_id, &outbox.snapshot())?;
+            active.backend.as_ref().map(|_| server_id.clone())
+        };
+        if let Some(server_id) = online_server {
+            self.outbox_flusher.enqueue(server_id);
         }
-        self.flush_outbox_best_effort();
         Ok(())
     }
 
@@ -132,7 +139,7 @@ impl DesktopHost {
     }
 
     pub(crate) fn submit_scrobble_impl(&self, track_id: &TrackId, played_at_ms: u64) -> Fallible {
-        {
+        let online_server = {
             let guard = self.session.read().unwrap_or_else(PoisonError::into_inner);
             let active = guard
                 .as_ref()
@@ -141,49 +148,36 @@ impl DesktopHost {
             let mut outbox = active.outbox.lock().unwrap_or_else(PoisonError::into_inner);
             let _ = outbox.enqueue_scrobble(track_id.clone(), played_at_ms);
             self.storage.save_outbox(server_id, &outbox.snapshot())?;
+            active.backend.as_ref().map(|_| server_id.clone())
+        };
+        if let Some(server_id) = online_server {
+            self.outbox_flusher.enqueue(server_id);
         }
-        self.flush_outbox_best_effort();
         Ok(())
     }
 
     pub(crate) fn flush_outbox_best_effort(&self) {
-        let Ok((server_id, backend)) = self.require_online_backend() else {
+        let Ok((server_id, _)) = self.require_online_backend() else {
             return;
         };
+        // Serialize synchronous flushes behind any in-flight background outbox drain.
+        self.outbox_flusher.write_sync_override(server_id);
+    }
+
+    pub(crate) fn flush_outbox_with(
+        &self,
+        server_id: &ServerId,
+        backend: &dyn Backend,
+        outbox: &mut OutboxQueue,
+    ) {
         for _ in 0..10_000 {
-            let next_op = {
-                let guard = self.session.read().unwrap_or_else(PoisonError::into_inner);
-                let Some(active) = guard.as_ref() else {
-                    return;
-                };
-                if active.server.server_id != server_id {
-                    return;
-                }
-                active
-                    .outbox
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .take_next_for_delivery()
-            };
-            let Some(op) = next_op else {
+            let Some(op) = outbox.take_next_for_delivery() else {
                 break;
             };
-
-            let outcome = deliver_outbox_op(backend.as_ref(), &op.kind);
+            let outcome = deliver_outbox_op(backend, &op.kind);
             let retryable = matches!(outcome, DeliveryOutcome::Retryable { .. });
-            let dead = {
-                let guard = self.session.read().unwrap_or_else(PoisonError::into_inner);
-                let Some(active) = guard.as_ref() else {
-                    return;
-                };
-                if active.server.server_id != server_id {
-                    return;
-                }
-                let mut outbox = active.outbox.lock().unwrap_or_else(PoisonError::into_inner);
-                let dead = outbox.record_outcome(op.seq, outcome);
-                let _ = self.storage.save_outbox(&server_id, &outbox.snapshot());
-                dead
-            };
+            let dead = outbox.record_outcome(op.seq, outcome);
+            let _ = self.storage.save_outbox(server_id, &outbox.snapshot());
             if let Some(entry) = dead {
                 self.logger.emit(
                     Level::Warn,
@@ -197,6 +191,76 @@ impl DesktopHost {
             if retryable {
                 break;
             }
+        }
+    }
+}
+
+pub(crate) fn flush_outbox_for_session(
+    session: &RwLock<Option<ActiveServer>>,
+    storage: &SqliteStorage,
+    logger: &dyn Logger,
+    server_id: &ServerId,
+) {
+    let backend = {
+        let guard = session.read().unwrap_or_else(PoisonError::into_inner);
+        let Some(active) = guard.as_ref() else {
+            return;
+        };
+        if active.server.server_id != *server_id {
+            return;
+        }
+        let Some(backend) = active.backend.clone() else {
+            return;
+        };
+        backend
+    };
+
+    for _ in 0..10_000 {
+        let next_op = {
+            let guard = session.read().unwrap_or_else(PoisonError::into_inner);
+            let Some(active) = guard.as_ref() else {
+                return;
+            };
+            if active.server.server_id != *server_id {
+                return;
+            }
+            active
+                .outbox
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take_next_for_delivery()
+        };
+        let Some(op) = next_op else {
+            break;
+        };
+
+        let outcome = deliver_outbox_op(backend.as_ref(), &op.kind);
+        let retryable = matches!(outcome, DeliveryOutcome::Retryable { .. });
+        let dead = {
+            let guard = session.read().unwrap_or_else(PoisonError::into_inner);
+            let Some(active) = guard.as_ref() else {
+                return;
+            };
+            if active.server.server_id != *server_id {
+                return;
+            }
+            let mut outbox = active.outbox.lock().unwrap_or_else(PoisonError::into_inner);
+            let dead = outbox.record_outcome(op.seq, outcome);
+            let _ = storage.save_outbox(server_id, &outbox.snapshot());
+            dead
+        };
+        if let Some(entry) = dead {
+            logger.emit(
+                Level::Warn,
+                log_events::OUTBOX_DEAD_LETTER,
+                &[
+                    ("seq", entry.op.seq.log_value()),
+                    ("reason", entry.reason.as_str().log_value()),
+                ],
+            );
+        }
+        if retryable {
+            break;
         }
     }
 }

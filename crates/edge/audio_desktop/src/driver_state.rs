@@ -1,8 +1,8 @@
 //! Internal driver thread state, stream lifecycle, rollback on failed live
 //! device swap, and disconnect recovery.
 
-use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
+use std::sync::{Arc, PoisonError, RwLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -19,7 +19,7 @@ use crate::stream::{CallbackSink, build_typed_stream};
 
 const SWAP_FADE_TIMEOUT: Duration = Duration::from_millis(25);
 const SWAP_FADE_POLL: Duration = Duration::from_millis(2);
-const SINK_RETURN_TIMEOUT: Duration = Duration::from_millis(500);
+const SINK_RETURN_TIMEOUT: Duration = Duration::from_millis(2_500);
 
 pub(crate) struct ActiveStream {
     pub(crate) stream_id: u64,
@@ -34,11 +34,12 @@ pub(crate) struct DriverState {
     pub(crate) control: Arc<SharedControl>,
     pub(crate) on_disconnect: Arc<dyn Fn(DisconnectReason) + Send + Sync>,
     pub(crate) logger: Arc<dyn Logger>,
-    pub(crate) active_info: Arc<Mutex<Option<AudioDeviceInfo>>>,
+    pub(crate) active_info: Arc<RwLock<Option<AudioDeviceInfo>>>,
     pub(crate) internal_tx: SyncSender<DriverCmd>,
     pub(crate) next_stream_id: u64,
     pub(crate) active: Option<ActiveStream>,
     pub(crate) parked_sink: Option<AudioSink>,
+    pub(crate) pending_sink_return: Option<Receiver<AudioSink>>,
 }
 
 impl DriverState {
@@ -104,9 +105,7 @@ impl DriverState {
         ) {
             Ok(s) => s,
             Err(err) => {
-                if let Ok(recovered) = return_rx.recv_timeout(SINK_RETURN_TIMEOUT) {
-                    self.parked_sink = Some(recovered);
-                }
+                self.park_returned_sink(return_rx, SINK_RETURN_TIMEOUT);
                 self.control.end_device_swap(prev_rate);
                 return Err(err);
             }
@@ -117,18 +116,13 @@ impl DriverState {
         if let Err(err) = stream.play() {
             self.control.end_device_swap(prev_rate);
             drop(stream);
-            if let Ok(recovered) = return_rx.recv_timeout(SINK_RETURN_TIMEOUT) {
-                self.parked_sink = Some(recovered);
-            }
+            self.park_returned_sink(return_rx, SINK_RETURN_TIMEOUT);
             return Err(failures::stream_play_failed(format!("cpal play: {err}")));
         }
 
         let mut info = selected.info;
         info.default_sample_rate = sample_rate;
-        *self
-            .active_info
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(info.clone());
+        self.set_active_info(Some(info.clone()));
         self.active = Some(ActiveStream {
             stream_id,
             stream,
@@ -152,10 +146,18 @@ impl DriverState {
     }
 
     pub(crate) fn reclaim_sink(&mut self) -> Fallible<AudioSink> {
+        self.reclaim_sink_with_timeout(SINK_RETURN_TIMEOUT)
+    }
+
+    pub(crate) fn reclaim_sink_with_timeout(&mut self, timeout: Duration) -> Fallible<AudioSink> {
         if let Some(sink) = self.parked_sink.take() {
             return Ok(sink);
         }
+        if let Some(pending_rx) = self.pending_sink_return.take() {
+            return self.await_sink_receiver(pending_rx, timeout);
+        }
         if let Some(active) = self.active.take() {
+            self.set_active_info(None);
             self.control.begin_device_swap();
             let deadline = Instant::now() + SWAP_FADE_TIMEOUT;
             while !self.control.is_faded_out() && Instant::now() < deadline {
@@ -163,12 +165,65 @@ impl DriverState {
             }
             let _ = active.stream.pause();
             drop(active.stream);
-            return active
-                .sink_return_rx
-                .recv_timeout(SINK_RETURN_TIMEOUT)
-                .map_err(|_| failures::driver_closed());
+            return self.await_sink_receiver(active.sink_return_rx, timeout);
         }
         Err(failures::driver_closed())
+    }
+
+    fn await_sink_receiver(
+        &mut self,
+        rx: Receiver<AudioSink>,
+        timeout: Duration,
+    ) -> Fallible<AudioSink> {
+        match rx.recv_timeout(timeout) {
+            Ok(sink) => Ok(sink),
+            Err(RecvTimeoutError::Timeout) => {
+                // Keep the receiver alive so a slow OS driver callback returning the
+                // sink after the timeout can still be recovered on a later switch.
+                self.pending_sink_return = Some(rx);
+                emit(
+                    self.logger.as_ref(),
+                    Level::Warn,
+                    log_events::SINK_RECLAIM_TIMEOUT,
+                    &[(
+                        "timeout_ms",
+                        u64::try_from(timeout.as_millis())
+                            .unwrap_or(u64::MAX)
+                            .log_value(),
+                    )],
+                );
+                Err(failures::driver_closed())
+            }
+            Err(RecvTimeoutError::Disconnected) => Err(failures::driver_closed()),
+        }
+    }
+
+    fn park_returned_sink(&mut self, rx: Receiver<AudioSink>, timeout: Duration) {
+        match rx.recv_timeout(timeout) {
+            Ok(recovered) => self.parked_sink = Some(recovered),
+            Err(RecvTimeoutError::Timeout) => {
+                self.pending_sink_return = Some(rx);
+                emit(
+                    self.logger.as_ref(),
+                    Level::Warn,
+                    log_events::SINK_RECLAIM_TIMEOUT,
+                    &[(
+                        "timeout_ms",
+                        u64::try_from(timeout.as_millis())
+                            .unwrap_or(u64::MAX)
+                            .log_value(),
+                    )],
+                );
+            }
+            Err(RecvTimeoutError::Disconnected) => {}
+        }
+    }
+
+    fn set_active_info(&self, info: Option<AudioDeviceInfo>) {
+        *self
+            .active_info
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = info;
     }
 
     pub(crate) fn drop_dead_stream(&mut self, stream_id: u64, reason: DisconnectReason) {
@@ -191,17 +246,65 @@ impl DriverState {
                 ],
             );
             drop(dead.stream);
-            *self
-                .active_info
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner) = None;
-            if let Ok(recovered) = dead.sink_return_rx.recv_timeout(SINK_RETURN_TIMEOUT) {
-                self.parked_sink = Some(recovered);
-            }
+            self.set_active_info(None);
+            self.park_returned_sink(dead.sink_return_rx, SINK_RETURN_TIMEOUT);
             if !self.control.is_stopped() {
                 self.control.clock().set_state(PlaybackState::Paused);
             }
             let _ = dead.dispatcher.dispatch(reason);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DriverState;
+    use std::sync::mpsc;
+    use std::sync::{Arc, RwLock};
+    use std::time::Duration;
+    use timbre_client_kernel::{NoopLogger, PlaybackClock};
+    use timbre_edge_audio_dsp::AudioEngine;
+
+    #[test]
+    fn delayed_sink_return_after_timeout_is_recovered_on_subsequent_reclaim() {
+        let clock = Arc::new(PlaybackClock::new());
+        let logger: Arc<dyn timbre_client_kernel::Logger> = Arc::new(NoopLogger);
+        let (_engine, sink) = AudioEngine::new(48_000, clock, Arc::clone(&logger)).expect("engine");
+        let control = sink.control();
+        let (internal_tx, _internal_rx) = mpsc::sync_channel(4);
+        let (return_tx, return_rx) = mpsc::sync_channel(1);
+
+        let mut state = DriverState {
+            control,
+            on_disconnect: Arc::new(|_| {}),
+            logger,
+            active_info: Arc::new(RwLock::new(None)),
+            internal_tx,
+            next_stream_id: 1,
+            active: None,
+            parked_sink: None,
+            pending_sink_return: Some(return_rx),
+        };
+
+        // First reclaim times out while the slow OS driver callback still owns the sink.
+        let err = state
+            .reclaim_sink_with_timeout(Duration::from_millis(15))
+            .err()
+            .expect("first reclaim should time out");
+        assert_eq!(err.code, crate::events::failures::DRIVER_CLOSED);
+        assert!(
+            state.pending_sink_return.is_some(),
+            "receiver must be preserved after timeout so sink is not permanently lost"
+        );
+
+        // Slow driver callback finishes and returns the sink on the preserved channel.
+        return_tx.send(sink).expect("send delayed sink");
+
+        // Subsequent reclaim recovers the exact AudioSink cleanly.
+        let recovered = state
+            .reclaim_sink_with_timeout(Duration::from_millis(50))
+            .expect("subsequent reclaim must recover delayed sink");
+        assert_eq!(recovered.output_sample_rate(), 48_000);
+        assert!(state.pending_sink_return.is_none());
     }
 }

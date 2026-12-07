@@ -45,6 +45,28 @@ impl DesktopHost {
             self.build_backend(&server_id, &params.base_url, params.credential.clone())?;
         let auth_me = backend.auth_me()?;
 
+        let server = SavedServer {
+            server_id: server_id.clone(),
+            name: params
+                .name
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or_else(|| default_server_label(&params.base_url)),
+            base_url: params.base_url.trim().to_owned(),
+            auth_mode: params.auth_mode,
+            username: Some(auth_me.user.clone()),
+        };
+
+        // Run initial outbox flush and catalog sync BEFORE committing the server into
+        // `self.session`, saved prefs, or OS keychain so a failed connect leaves no broken profile.
+        let mut outbox = self.restore_outbox(&server_id);
+        self.flush_outbox_with(&server_id, backend.as_ref(), &mut outbox);
+        let report = SyncCoordinator::default().sync_all(
+            &server_id,
+            backend.as_ref(),
+            self.storage.as_ref(),
+            self.logger.as_ref(),
+        )?;
+
         let secret_to_store = match &params.credential {
             AuthCredential::ApiKey(secret) | AuthCredential::Bearer(secret) => Some(secret),
             AuthCredential::None => None,
@@ -59,18 +81,6 @@ impl DesktopHost {
             );
         }
 
-        let server = SavedServer {
-            server_id: server_id.clone(),
-            name: params
-                .name
-                .filter(|n| !n.trim().is_empty())
-                .unwrap_or_else(|| default_server_label(&params.base_url)),
-            base_url: params.base_url.trim().to_owned(),
-            auth_mode: params.auth_mode,
-            username: Some(auth_me.user.clone()),
-        };
-
-        let outbox = self.restore_outbox(&server_id);
         {
             let mut guard = self.session.write().unwrap_or_else(PoisonError::into_inner);
             *guard = Some(ActiveServer {
@@ -81,13 +91,6 @@ impl DesktopHost {
         }
         self.upsert_saved_server(&server);
 
-        self.flush_outbox_best_effort();
-        let report = SyncCoordinator::default().sync_all(
-            &server_id,
-            backend.as_ref(),
-            self.storage.as_ref(),
-            self.logger.as_ref(),
-        )?;
         let sync = Some(SyncSummary {
             catalog_pages: report.catalog_pages,
             playlist_pages: report.playlist_pages,
@@ -186,7 +189,7 @@ impl DesktopHost {
         // Invalidate any in-flight track loads or seeks before clearing the session
         // so background stream tasks cannot resurrect audio after sign-out.
         let _ = self.stop_playback_and_invalidate();
-        let active_backend = {
+        let detached_backend = {
             let mut guard = self.session.write().unwrap_or_else(PoisonError::into_inner);
             let matching = guard
                 .as_ref()
@@ -197,11 +200,8 @@ impl DesktopHost {
                 None
             }
         };
-        if let Some(backend) = active_backend {
-            let _ = backend.logout();
-        }
-        // Clear auto-reconnect profile synchronously so relaunching immediately
-        // after sign out never attempts to auto-connect the signed-out server.
+        // Complete all local prefs and keychain cleanup synchronously BEFORE spawning
+        // the remote HTTP revoke so an immediate re-login can never be clobbered.
         let mut ui_prefs = self.load_ui_prefs();
         if ui_prefs.last_server_id.as_ref() == Some(server_id) {
             ui_prefs.last_server_id = None;
@@ -215,6 +215,13 @@ impl DesktopHost {
         self.save_ui_prefs_sync(&ui_prefs);
 
         self.keychain.delete(server_id)?;
+        if let Some(backend) = detached_backend {
+            let _ = std::thread::Builder::new()
+                .name("timbre-logout".to_owned())
+                .spawn(move || {
+                    let _ = backend.logout();
+                });
+        }
         self.logger.emit(
             Level::Info,
             log_events::SERVER_LOGOUT,

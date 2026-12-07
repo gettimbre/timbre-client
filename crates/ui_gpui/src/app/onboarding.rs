@@ -78,7 +78,7 @@ impl TimbreApp {
             .size_full()
             .flex()
             .flex_col()
-            .child(render_frameless_topbar(None, tokens))
+            .child(render_frameless_topbar(None, tokens, cx))
             .child(
                 div()
                     .flex_1()
@@ -205,8 +205,10 @@ fn labeled_field(
         .bg(tokens.control_fill)
         .flex()
         .items_center()
-        .on_mouse_down(MouseButton::Left, move |_, window, _| {
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             focus_handle.focus(window);
+            window.prevent_default();
+            cx.stop_propagation();
         })
         .child(div().flex_1().min_w(px(0.0)).child(input_el));
 

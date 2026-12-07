@@ -1,5 +1,6 @@
 //! Monotonic playback/seek gate and active offset-sliced stream metadata.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use timbre_client_kernel::{ServerId, Track, TranscodeCodec};
 use timbre_edge_audio_dsp::AudioEngine;
@@ -32,11 +33,23 @@ struct GateInner {
 #[derive(Default)]
 pub(crate) struct PlaybackGate {
     inner: Mutex<GateInner>,
+    desired_paused: AtomicBool,
 }
 
 impl PlaybackGate {
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    /// Record explicit user play/pause intent so a track finishing async load
+    /// honors a pause pressed while buffering without producing an audible blip.
+    pub(crate) fn set_paused(&self, paused: bool) {
+        self.desired_paused.store(paused, Ordering::Release);
+    }
+
+    /// Whether the user requested playback to stay paused.
+    pub(crate) fn is_paused(&self) -> bool {
+        self.desired_paused.load(Ordering::Acquire)
     }
 
     /// Claim `track_key` synchronously on the UI thread before spawning async
@@ -47,6 +60,7 @@ impl PlaybackGate {
             g.high_water_key = track_key;
             g.desired_key = Some(track_key);
             g.seek_seq = g.seek_seq.saturating_add(1);
+            self.desired_paused.store(false, Ordering::Release);
         }
     }
 
@@ -73,6 +87,7 @@ impl PlaybackGate {
             g.high_water_key = track_key;
             g.desired_key = Some(track_key);
             g.seek_seq = g.seek_seq.saturating_add(1);
+            self.desired_paused.store(false, Ordering::Release);
             return Some(LoadTicket {
                 track_key,
                 stop_epoch: g.stop_epoch,
@@ -100,6 +115,7 @@ impl PlaybackGate {
         g.desired_key = None;
         g.stop_epoch = g.stop_epoch.saturating_add(1);
         g.seek_seq = g.seek_seq.saturating_add(1);
+        self.desired_paused.store(false, Ordering::Release);
     }
 
     /// Claim a monotonic latest-wins seek sequence synchronously on the UI thread.
@@ -168,6 +184,7 @@ impl ActiveStreamMeta {
 pub(crate) struct AudioEngineState {
     pub(crate) engine: AudioEngine,
     pub(crate) active_stream: Option<ActiveStreamMeta>,
+    pub(crate) preloaded_stream: Option<ActiveStreamMeta>,
 }
 
 #[cfg(test)]
@@ -289,5 +306,29 @@ mod tests {
         assert!(meta.needs_backward_reload(44_999).is_some());
         assert!(meta.needs_backward_reload(45_000).is_none());
         assert!(meta.needs_backward_reload(120_000).is_none());
+    }
+
+    #[test]
+    fn desired_paused_tracks_pause_during_load_and_resets_on_new_track() {
+        let gate = PlaybackGate::new();
+        assert!(!gate.is_paused());
+
+        gate.claim_track(1);
+        assert!(!gate.is_paused());
+
+        gate.set_paused(true);
+        assert!(gate.is_paused(), "pause while loading must remain recorded");
+
+        // Stale lower track claim must not clear desired_paused.
+        gate.claim_track(1);
+        assert!(gate.is_paused());
+
+        // Selecting a fresh track resets desired_paused back to false.
+        gate.claim_track(2);
+        assert!(!gate.is_paused());
+
+        gate.set_paused(true);
+        gate.on_stop();
+        assert!(!gate.is_paused());
     }
 }

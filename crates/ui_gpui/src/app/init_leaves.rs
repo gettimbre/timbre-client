@@ -4,10 +4,12 @@
 
 use crate::app::TimbreApp;
 use crate::app::text_input::TextInput;
+use crate::app::volume_slider::VolumeCallback;
 use crate::host::AppHost;
 use crate::scrubber_element::SeekCallback;
 use crate::views::{
-    AmbientView, ClockLabelView, LyricsView, ScrubberView, SphereView, empty_lyrics_engine,
+    AmbientView, ClockLabelView, LyricsView, ScrubberView, SphereView, VolumeSliderView,
+    empty_lyrics_engine,
 };
 use gpui::{Context, Entity, Window, prelude::*};
 use std::sync::Arc;
@@ -46,6 +48,7 @@ pub(crate) struct LeafViews {
     pub(crate) drawer_lyrics: Entity<LyricsView>,
     pub(crate) expand_lyrics: Entity<LyricsView>,
     pub(crate) scrubber: Entity<ScrubberView>,
+    pub(crate) volume_slider: Entity<VolumeSliderView>,
     pub(crate) bar_elapsed_label: Entity<ClockLabelView>,
     pub(crate) bar_duration_label: Entity<ClockLabelView>,
 }
@@ -62,6 +65,7 @@ pub(crate) fn create_leaf_views(
     theme: ThemeMode,
     sphere_mode: SphereMode,
     initial_elapsed_secs: u64,
+    initial_volume: f32,
     cx: &mut Context<TimbreApp>,
 ) -> LeafViews {
     let clock = host.clock();
@@ -69,11 +73,28 @@ pub(crate) fn create_leaf_views(
     let seek_cb: SeekCallback = Arc::new(move |ms, cx| {
         let _ = weak_seek.update(cx, |app, cx| app.action_seek_ms(ms, cx));
     });
+    let weak_vol_prev = cx.weak_entity();
+    let vol_preview: VolumeCallback = Arc::new(move |next: f32, cx| {
+        let _ = weak_vol_prev.update(cx, |app, _| app.action_preview_volume(next));
+    });
+    let weak_vol_commit = cx.weak_entity();
+    let vol_commit: VolumeCallback = Arc::new(move |next: f32, cx| {
+        let _ = weak_vol_commit.update(cx, |app, cx| app.action_set_volume(next, cx));
+    });
     let (drawer_lyrics, expand_lyrics) = create_lyrics_leaves(&clock, theme, &seek_cb, cx);
     let bar_elapsed_label = cx.new(|cx| {
         let mut v = ClockLabelView::new(theme, false);
         v.set_secs(initial_elapsed_secs, cx);
         v
+    });
+    let volume_slider = cx.new(|_| {
+        VolumeSliderView::new(
+            "bar-vol-slider",
+            initial_volume,
+            theme,
+            vol_preview,
+            vol_commit,
+        )
     });
 
     LeafViews {
@@ -137,6 +158,7 @@ pub(crate) fn create_leaf_views(
         drawer_lyrics,
         expand_lyrics,
         scrubber: cx.new(|_| ScrubberView::with_on_seek("bar-scrubber", clock, theme, seek_cb)),
+        volume_slider,
         bar_elapsed_label,
         bar_duration_label: cx.new(|_| ClockLabelView::new(theme, true)),
     }
@@ -176,33 +198,27 @@ fn create_lyrics_leaves(
     (drawer, expand)
 }
 
-struct InputSpec {
-    id: &'static str,
-    placeholder: &'static str,
-    initial: String,
-    masked: bool,
-    embedded: bool,
-    radius_px: f32,
-}
+type InputSpec = (&'static str, &'static str, bool, bool, f32);
 
 fn new_input(
-    spec: InputSpec,
+    (id, placeholder, masked, embedded, radius_px): InputSpec,
+    initial: String,
     theme: ThemeMode,
     window: &mut Window,
     cx: &mut Context<TimbreApp>,
 ) -> Entity<TextInput> {
     cx.new(|cx| {
         let mut input = TextInput::new(
-            spec.id,
-            spec.placeholder,
-            spec.initial,
-            spec.masked,
+            id,
+            placeholder,
+            initial,
+            masked,
             theme,
-            spec.radius_px,
+            radius_px,
             window,
             cx,
         );
-        if spec.embedded {
+        if embedded {
             input.set_embedded(true);
         }
         input
@@ -215,55 +231,44 @@ pub(crate) fn create_inputs(
     window: &mut Window,
     cx: &mut Context<TimbreApp>,
 ) -> InputEntities {
+    let empty = String::new;
     InputEntities {
         server_url: new_input(
-            InputSpec {
-                id: "onboarding-url",
-                placeholder: "https://127.0.0.1:4533",
-                initial: initial_url,
-                masked: false,
-                embedded: true,
-                radius_px: 10.0,
-            },
+            (
+                "onboarding-url",
+                "https://127.0.0.1:4533",
+                false,
+                true,
+                10.0,
+            ),
+            initial_url,
             theme,
             window,
             cx,
         ),
         credential: new_input(
-            InputSpec {
-                id: "onboarding-cred",
-                placeholder: "Device key (tbk_...)",
-                initial: String::new(),
-                masked: true,
-                embedded: true,
-                radius_px: 10.0,
-            },
+            ("onboarding-cred", "Device key (tbk_...)", true, true, 10.0),
+            empty(),
             theme,
             window,
             cx,
         ),
         search: new_input(
-            InputSpec {
-                id: "global-search-input",
-                placeholder: "Search albums, artists, tracks, folders...",
-                initial: String::new(),
-                masked: false,
-                embedded: true,
-                radius_px: 9.0,
-            },
+            (
+                "global-search-input",
+                "Search albums, artists, tracks, folders...",
+                false,
+                true,
+                9.0,
+            ),
+            empty(),
             theme,
             window,
             cx,
         ),
         new_playlist: new_input(
-            InputSpec {
-                id: "new-playlist-input",
-                placeholder: "New playlist name",
-                initial: String::new(),
-                masked: false,
-                embedded: false,
-                radius_px: 8.0,
-            },
+            ("new-playlist-input", "New playlist name", false, false, 8.0),
+            empty(),
             theme,
             window,
             cx,
@@ -368,6 +373,9 @@ impl TimbreApp {
             .update(cx, |v, cx| v.set_theme(ambient_theme, cx));
         self.scrubber
             .update(cx, |v, cx| v.set_theme_and_palette(bar_theme, bar_pal, cx));
+        let volume = self.playback.volume();
+        self.volume_slider
+            .update(cx, |v, cx| v.set_state(volume, bar_theme, cx));
         for v in [&self.bar_elapsed_label, &self.bar_duration_label] {
             v.update(cx, |v, cx| v.set_theme_and_palette(bar_theme, bar_pal, cx));
         }

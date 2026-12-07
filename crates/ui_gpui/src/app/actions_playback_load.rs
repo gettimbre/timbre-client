@@ -6,7 +6,9 @@ use crate::app::art_cache::ArtSize;
 use crate::host::PlayTrackOutcome;
 use crate::log_events::STREAM_FALLBACK_STATE;
 use gpui::Context;
-use timbre_client_kernel::{AlbumId, Fallible, Level, LogValue, PlaybackState, Track};
+use std::time::Instant;
+use timbre_client_core::{RecoveryAction, ToastRecovery};
+use timbre_client_kernel::{AlbumId, Fallible, Level, LogValue, PlaybackState, SphereMode, Track};
 
 impl TimbreApp {
     pub(crate) fn action_retry_lossless(&mut self, cx: &mut Context<Self>) {
@@ -31,6 +33,27 @@ impl TimbreApp {
         start_ms: u64,
         cx: &mut Context<Self>,
     ) {
+        if self.state.connection.offline_mode
+            && !self.state.catalog.offline_track_ids.contains(&track.id)
+        {
+            self.state.show_toast(
+                ToastRecovery {
+                    sphere_mode: SphereMode::Offline,
+                    title: "Track not downloaded".to_owned(),
+                    detail: "Reconnect online or play a downloaded album while offline.".to_owned(),
+                    actions: vec![RecoveryAction::Dismiss],
+                },
+                Instant::now(),
+            );
+            self.sync_leaf_views(cx);
+            cx.notify();
+            return;
+        }
+        // Stop outgoing audio and reset the clock before claiming the new key
+        // so the previous track never bleeds sound, clock ticks, or scrobbles.
+        let _ = self.host.stop();
+        self.host.set_stopped_clock(track.duration_ms, start_ms);
+
         let track_key = self.playback.allocate_track_key();
         // Claim `track_key` synchronously on the UI thread before spawning so
         // concurrent background tasks cannot race or overwrite a newer selection.
@@ -38,6 +61,7 @@ impl TimbreApp {
         self.playback
             .set_active_track(track.clone(), track_key, start_ms);
         self.state.playback.pending_resume_ms = None;
+        self.state.playback.pending_seek = None;
         self.state.playback.awaiting_gapless_key = None;
         self.state.playback.fallback_in_flight_key = None;
         self.state.playback.loading_track_key = Some(track_key);
@@ -51,6 +75,8 @@ impl TimbreApp {
         self.clear_lyrics_leaves(track_key, cx);
         let art_id = track.cover_art_id.clone();
         let _ = self.cover_image(art_id.as_ref(), ArtSize::Hero, cx);
+        self.scrubber
+            .update(cx, |v, cx| v.set_pending_position_ms(None, cx));
         self.sync_clock_labels(self.state.playback.elapsed_secs, track.duration_ms, cx);
         self.sync_leaf_views(cx);
 
@@ -70,14 +96,18 @@ impl TimbreApp {
                 app.state.playback.loading_track_key = None;
                 match res {
                     Err(err) => {
+                        let _ = app.host.stop();
                         app.state.playback.engine_has_track = false;
                         app.state.playback.pending_toggle = None;
+                        app.state.playback.playback_state = PlaybackState::Stopped;
                         app.route_failure(&err, cx);
                     }
                     Ok(PlayTrackOutcome::Started { .. }) => {
                         app.state.playback.engine_has_track = true;
                         if app.state.playback.playback_state == PlaybackState::Paused {
                             app.host.pause();
+                            app.state.playback.pending_toggle =
+                                Some((PlaybackState::Paused, Instant::now()));
                         } else {
                             app.state.playback.playback_state = PlaybackState::Playing;
                         }
@@ -94,6 +124,8 @@ impl TimbreApp {
     }
 
     pub(crate) fn action_play_album(&mut self, album_id: AlbumId, cx: &mut Context<Self>) {
+        self.state.playback.play_request_seq = self.state.playback.play_request_seq.wrapping_add(1);
+        let req_seq = self.state.playback.play_request_seq;
         if let Some(detail) = self.state.selected_album.value()
             && detail.album.id == album_id
             && !detail.tracks.items.is_empty()
@@ -104,13 +136,18 @@ impl TimbreApp {
         }
         self.spawn_scoped(
             move |host| host.album_detail(&album_id),
-            |app, res, cx| match res {
-                Ok(detail) => {
-                    if !detail.tracks.items.is_empty() {
-                        app.action_play_tracks(detail.tracks.items, 0, false, cx);
-                    }
+            move |app, res, cx| {
+                if app.state.playback.play_request_seq != req_seq {
+                    return;
                 }
-                Err(err) => app.route_failure(&err, cx),
+                match res {
+                    Ok(detail) => {
+                        if !detail.tracks.items.is_empty() {
+                            app.action_play_tracks(detail.tracks.items, 0, false, cx);
+                        }
+                    }
+                    Err(err) => app.route_failure(&err, cx),
+                }
             },
             cx,
         );

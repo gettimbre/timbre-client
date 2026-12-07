@@ -1,7 +1,7 @@
 //! Serialized latest-wins background writer with synchronous override barrier.
 
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::thread;
+use std::thread::{self, JoinHandle};
 
 type Handler<T> = Arc<dyn Fn(T) + Send + Sync + 'static>;
 
@@ -13,6 +13,7 @@ pub(crate) struct CoalescingSlot<T> {
     write_lock: Mutex<()>,
     wake: Condvar,
     handler: Handler<T>,
+    worker: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl<T: Send + 'static> CoalescingSlot<T> {
@@ -24,9 +25,10 @@ impl<T: Send + 'static> CoalescingSlot<T> {
             write_lock: Mutex::new(()),
             wake: Condvar::new(),
             handler: Arc::new(handler),
+            worker: Mutex::new(None),
         });
         let worker_slot = Arc::clone(&slot);
-        let _ = thread::Builder::new().name(name.to_owned()).spawn(move || {
+        if let Ok(handle) = thread::Builder::new().name(name.to_owned()).spawn(move || {
             loop {
                 {
                     let mut guard = worker_slot
@@ -59,7 +61,9 @@ impl<T: Send + 'static> CoalescingSlot<T> {
                     (worker_slot.handler)(val);
                 }
             }
-        });
+        }) {
+            *slot.worker.lock().unwrap_or_else(PoisonError::into_inner) = Some(handle);
+        }
         slot
     }
 
@@ -85,11 +89,26 @@ impl<T: Send + 'static> CoalescingSlot<T> {
         (self.handler)(value);
     }
 
-    /// Signal the worker thread to exit once pending work drains.
-    pub(crate) fn shutdown(&self) {
+    /// Signal the worker thread to exit once pending work drains, without blocking.
+    pub(crate) fn signal_shutdown(&self) {
         let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         guard.1 = true;
         self.wake.notify_one();
+    }
+
+    /// Signal the worker thread to drain its final pending item and join until exited.
+    pub(crate) fn shutdown(&self) {
+        self.signal_shutdown();
+        let handle = self
+            .worker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(handle) = handle
+            && handle.thread().id() != thread::current().id()
+        {
+            let _ = handle.join();
+        }
     }
 }
 
@@ -171,6 +190,29 @@ mod tests {
             !history.contains(&2)
                 || history.iter().position(|&v| v == 2) < history.iter().position(|&v| v == 99),
             "stale queued value must never overwrite sync override (got {history:?})"
+        );
+    }
+
+    #[test]
+    fn shutdown_joins_worker_and_guarantees_final_enqueued_item_committed() {
+        let committed: Arc<Mutex<Vec<u32>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&committed);
+        let slot = CoalescingSlot::spawn("test-coalescing-join", move |val: u32| {
+            // Simulate a local SQLite commit taking measurable time before app exit.
+            std::thread::sleep(Duration::from_millis(45));
+            sink.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(val);
+        });
+
+        slot.enqueue(42);
+        slot.shutdown();
+
+        let items = committed.lock().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(
+            *items,
+            vec![42],
+            "shutdown() must join the worker so the final queued write is committed"
         );
     }
 }

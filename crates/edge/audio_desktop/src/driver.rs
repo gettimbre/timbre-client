@@ -2,7 +2,7 @@
 //! `cpal::Stream` lifetimes with click-free device switching and auto-pause on disconnect.
 
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, PoisonError, RwLock};
 use std::thread::{self, JoinHandle};
 
 use cpal::ErrorKind;
@@ -35,7 +35,7 @@ pub(crate) enum DriverCmd {
 /// Handle to the desktop `cpal` audio output driver running on its own non-UI OS thread.
 pub struct DesktopAudioOutput {
     cmd_tx: SyncSender<DriverCmd>,
-    active_info: Arc<Mutex<Option<AudioDeviceInfo>>>,
+    active_info: Arc<RwLock<Option<AudioDeviceInfo>>>,
     fallback_sample_rate: u32,
     worker: Option<JoinHandle<()>>,
 }
@@ -82,7 +82,7 @@ impl DesktopAudioOutput {
     ) -> Fallible<Self> {
         let preferred = preferred_device_id.map(str::to_owned);
         let initial_rate = sink.output_sample_rate();
-        let active_info = Arc::new(Mutex::new(None));
+        let active_info = Arc::new(RwLock::new(None));
         let active_info_bg = Arc::clone(&active_info);
         let (cmd_tx, cmd_rx) = mpsc::sync_channel(DRIVER_CMD_CAPACITY);
         let (init_tx, init_rx) = mpsc::channel::<Fallible<()>>();
@@ -117,10 +117,15 @@ impl DesktopAudioOutput {
         })
     }
 
+    /// Shared read handle tracking the active output device without locking the driver handle.
+    pub fn active_device_handle(&self) -> Arc<RwLock<Option<AudioDeviceInfo>>> {
+        Arc::clone(&self.active_info)
+    }
+
     /// Currently active output device descriptor (`None` when parked without audio hardware).
     pub fn active_device(&self) -> Option<AudioDeviceInfo> {
         self.active_info
-            .lock()
+            .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
@@ -180,7 +185,7 @@ fn run_driver_thread(
     sink: AudioSink,
     on_disconnect: Arc<dyn Fn(DisconnectReason) + Send + Sync>,
     logger: Arc<dyn Logger>,
-    active_info: Arc<Mutex<Option<AudioDeviceInfo>>>,
+    active_info: Arc<RwLock<Option<AudioDeviceInfo>>>,
     cmd_rx: &Receiver<DriverCmd>,
     internal_tx: SyncSender<DriverCmd>,
     init_tx: &Sender<Fallible<()>>,
@@ -196,6 +201,7 @@ fn run_driver_thread(
         next_stream_id: 1,
         active: None,
         parked_sink: Some(sink),
+        pending_sink_return: None,
     };
 
     emit(

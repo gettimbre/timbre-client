@@ -1,10 +1,12 @@
 //! Grouped sub-state containers owned by [`super::AppViewState`].
 
 use crate::host::{SavedServer, SyncSummary};
+use std::collections::HashSet;
 use std::time::Instant;
 use timbre_client_core::{BannerRecovery, FullPageRecovery, TlsDialogRecovery, ToastRecovery};
 use timbre_client_kernel::{
-    AudioDeviceInfo, AuthMode, Capabilities, PlaybackState, ScanStatus, ServerId, TlsMismatch,
+    AlbumId, AudioDeviceInfo, AuthMode, Capabilities, PlaybackState, PlaylistId, ScanStatus,
+    ServerId, TlsMismatch,
 };
 
 /// Pending TLS certificate verification dialog state.
@@ -50,10 +52,24 @@ pub struct ConnectionState {
     pub busy_connecting: bool,
     /// `true` while delta sync is running.
     pub busy_syncing: bool,
+    /// `true` when another sync was requested while `busy_syncing` was active.
+    pub sync_queued: bool,
     /// `true` while server library scan is running.
     pub busy_scanning: bool,
+    /// `true` while one background `scan_status` poll is already in flight.
+    pub scan_poll_in_flight: bool,
+    /// Consecutive `scan_status` poll failures before abandoning background polling.
+    pub scan_poll_errors: u8,
     /// `true` while an offline download is running.
     pub busy_downloading: bool,
+    /// Album ids with active in-flight offline downloads to prevent `.part` races.
+    pub active_downloads: HashSet<AlbumId>,
+    /// Playlist ids with in-flight delete requests to prevent duplicate DELETE calls.
+    pub deleting_playlists: HashSet<PlaylistId>,
+    /// Monotonic library refresh sequence for latest-wins snapshot application.
+    pub refresh_seq: u64,
+    /// Monotonic album sort sequence for latest-wins sort updates.
+    pub album_sort_seq: u64,
     /// Latest sync summary.
     pub last_sync: Option<SyncSummary>,
     /// Latest scan status.
@@ -62,6 +78,20 @@ pub struct ConnectionState {
     pub recovery_server_id: Option<ServerId>,
     /// Offline bundle count for [`Self::recovery_server_id`] when disconnected.
     pub recovery_offline_count: usize,
+}
+
+impl ConnectionState {
+    /// Reset transient background job flags when a session epoch advances or reconnects.
+    pub fn reset_transient_jobs(&mut self) {
+        self.busy_syncing = false;
+        self.sync_queued = false;
+        self.busy_scanning = false;
+        self.scan_poll_in_flight = false;
+        self.scan_poll_errors = 0;
+        self.busy_downloading = false;
+        self.active_downloads.clear();
+        self.deleting_playlists.clear();
+    }
 }
 
 impl Default for ConnectionState {
@@ -76,8 +106,15 @@ impl Default for ConnectionState {
             onboarding_status: None,
             busy_connecting: false,
             busy_syncing: false,
+            sync_queued: false,
             busy_scanning: false,
+            scan_poll_in_flight: false,
+            scan_poll_errors: 0,
             busy_downloading: false,
+            active_downloads: HashSet::new(),
+            deleting_playlists: HashSet::new(),
+            refresh_seq: 0,
+            album_sort_seq: 0,
             last_sync: None,
             scan_status: None,
             recovery_server_id: None,
@@ -116,6 +153,19 @@ pub struct PlaybackUiState {
     pub pending_toggle: Option<(PlaybackState, Instant)>,
     /// Volume to restore when the mute button is pressed again.
     pub pre_mute_volume: Option<f32>,
+    /// Optimistic in-flight seek `(target_ms, base_clock_gen, started_at)` so
+    /// scrubbing and rapid arrow-key taps do not snap backward before audio lands.
+    pub pending_seek: Option<(u64, u64, Instant)>,
+    /// Last observed clock position and generation to repaint paused leaves when seeks settle.
+    pub last_clock_pos_ms: u64,
+    /// Last observed `PlaybackClock` generation id.
+    pub last_clock_gen: u64,
+    /// Monotonic latest-wins sequence for async play-album / play-track hydration.
+    pub play_request_seq: u64,
+    /// Monotonic latest-wins sequence for async output device switches.
+    pub device_switch_seq: u64,
+    /// Coalesces burst thumbnail `ArtLoaded` events into one deferred repaint per frame.
+    pub art_notify_pending: bool,
 }
 
 impl Default for PlaybackUiState {
@@ -134,6 +184,12 @@ impl Default for PlaybackUiState {
             engine_has_track: false,
             pending_toggle: None,
             pre_mute_volume: None,
+            pending_seek: None,
+            last_clock_pos_ms: 0,
+            last_clock_gen: 0,
+            play_request_seq: 0,
+            device_switch_seq: 0,
+            art_notify_pending: false,
         }
     }
 }

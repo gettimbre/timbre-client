@@ -3,9 +3,11 @@
 
 use crate::coalescing::CoalescingSlot;
 use crate::events::{failures, log_events};
+use crate::host_outbox::flush_outbox_for_session;
 use crate::playback_gate::{AudioEngineState, PlaybackGate};
 use crate::prefs;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 use timbre_backend_api::{TimbreApiBackend, TimbreApiConfig};
@@ -14,7 +16,7 @@ use timbre_client_kernel::{
     AuthCredential, Backend, CacheStore, Fallible, Level, LogValue, Logger, PlaybackClock,
     SavePlayQueue, ServerId,
 };
-use timbre_edge_audio_desktop::DesktopAudioOutput;
+use timbre_edge_audio_desktop::{AudioDeviceInfo, DesktopAudioOutput};
 use timbre_edge_audio_dsp::AudioEngine;
 use timbre_edge_http::{ArtFetchLimiter, DEFAULT_MAX_CONCURRENT_ART, HttpClient, HttpClientConfig};
 use timbre_edge_keychain::OsKeychainStore;
@@ -35,20 +37,26 @@ pub(crate) struct DesktopHost {
     pub(crate) storage: Arc<SqliteStorage>,
     pub(crate) keychain: Arc<OsKeychainStore>,
     pub(crate) clock: Arc<PlaybackClock>,
-    pub(crate) audio_engine: Mutex<AudioEngineState>,
-    pub(crate) audio_output: Mutex<Option<DesktopAudioOutput>>,
+    pub(crate) audio_engine: Arc<Mutex<AudioEngineState>>,
+    pub(crate) audio_output: Arc<Mutex<Option<DesktopAudioOutput>>>,
+    pub(crate) active_device: Arc<RwLock<Option<AudioDeviceInfo>>>,
+    pub(crate) reopening_output: Arc<AtomicBool>,
     pub(crate) art_limiter: Arc<ArtFetchLimiter<Option<Vec<u8>>>>,
-    pub(crate) session: RwLock<Option<ActiveServer>>,
+    pub(crate) session: Arc<RwLock<Option<ActiveServer>>>,
     pub(crate) playback_gate: PlaybackGate,
     pub(crate) prefs_writer: Arc<CoalescingSlot<ClientPrefsRecord>>,
     pub(crate) play_queue_writer: Arc<CoalescingSlot<RemotePlayQueueJob>>,
+    pub(crate) outbox_flusher: Arc<CoalescingSlot<ServerId>>,
     pub(crate) logger: Arc<dyn Logger>,
 }
 
 impl Drop for DesktopHost {
     fn drop(&mut self) {
+        // Join local SQLite prefs writer so final settings are never truncated on exit;
+        // signal remote network writers without blocking shutdown on HTTP timeouts.
         self.prefs_writer.shutdown();
-        self.play_queue_writer.shutdown();
+        self.play_queue_writer.signal_shutdown();
+        self.outbox_flusher.signal_shutdown();
     }
 }
 
@@ -77,15 +85,16 @@ impl DesktopHost {
             );
         });
 
-        let audio_output = match DesktopAudioOutput::start_or_park(
+        let (audio_output, active_device) = match DesktopAudioOutput::start_or_park(
             saved_prefs.session.output_device_id.as_deref(),
             sink,
             on_disconnect,
             Arc::clone(&logger),
         ) {
             Ok(out) => {
+                let handle = out.active_device_handle();
                 audio_engine.set_output_sample_rate(out.sample_rate());
-                Some(out)
+                (Some(out), handle)
             }
             Err(err) => {
                 logger.emit(
@@ -93,10 +102,11 @@ impl DesktopHost {
                     log_events::AUDIO_INIT_FAILED,
                     &[("error", err.public_message.as_str().log_value())],
                 );
-                None
+                (None, Arc::new(RwLock::new(None)))
             }
         };
 
+        let session: Arc<RwLock<Option<ActiveServer>>> = Arc::new(RwLock::new(None));
         let art_limiter = Arc::new(ArtFetchLimiter::new(
             DEFAULT_MAX_CONCURRENT_ART,
             Arc::clone(&logger),
@@ -111,6 +121,18 @@ impl DesktopHost {
                 let _ = backend.save_play_queue(&queue);
             },
         );
+        let outbox_session = Arc::clone(&session);
+        let outbox_storage = Arc::clone(&storage);
+        let outbox_logger = Arc::clone(&logger);
+        let outbox_flusher =
+            CoalescingSlot::spawn("timbre-outbox-flush", move |server_id: ServerId| {
+                flush_outbox_for_session(
+                    &outbox_session,
+                    &outbox_storage,
+                    outbox_logger.as_ref(),
+                    &server_id,
+                );
+            });
 
         logger.emit(
             Level::Info,
@@ -122,18 +144,63 @@ impl DesktopHost {
             storage,
             keychain,
             clock,
-            audio_engine: Mutex::new(AudioEngineState {
+            audio_engine: Arc::new(Mutex::new(AudioEngineState {
                 engine: audio_engine,
                 active_stream: None,
-            }),
-            audio_output: Mutex::new(audio_output),
+                preloaded_stream: None,
+            })),
+            audio_output: Arc::new(Mutex::new(audio_output)),
+            active_device,
+            reopening_output: Arc::new(AtomicBool::new(false)),
             art_limiter,
-            session: RwLock::new(None),
+            session,
             playback_gate: PlaybackGate::new(),
             prefs_writer,
             play_queue_writer,
+            outbox_flusher,
             logger,
         })
+    }
+
+    pub(crate) fn try_reopen_default_output(&self) {
+        if self
+            .active_device
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
+        {
+            return;
+        }
+        reopen_default_output_blocking(&self.audio_output, &self.audio_engine);
+    }
+
+    pub(crate) fn spawn_reopen_default_output(&self) {
+        if self
+            .reopening_output
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+        let audio_output = Arc::clone(&self.audio_output);
+        let audio_engine = Arc::clone(&self.audio_engine);
+        let flag = Arc::clone(&self.reopening_output);
+        if std::thread::Builder::new()
+            .name("timbre-audio-reopen".to_owned())
+            .spawn(move || {
+                struct ResetFlag(Arc<AtomicBool>);
+                impl Drop for ResetFlag {
+                    fn drop(&mut self) {
+                        self.0.store(false, Ordering::Release);
+                    }
+                }
+                let _reset = ResetFlag(flag);
+                reopen_default_output_blocking(&audio_output, &audio_engine);
+            })
+            .is_err()
+        {
+            self.reopening_output.store(false, Ordering::Release);
+        }
     }
 
     pub(crate) fn active_server_id(&self) -> Fallible<ServerId> {
@@ -200,6 +267,26 @@ impl DesktopHost {
             Ok(snap) => OutboxQueue::from_snapshot("desktop", nonce, snap),
             Err(_) => OutboxQueue::new("desktop", nonce),
         }
+    }
+}
+
+fn reopen_default_output_blocking(
+    audio_output: &Mutex<Option<DesktopAudioOutput>>,
+    audio_engine: &Mutex<AudioEngineState>,
+) {
+    let mut out_guard = audio_output.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(output) = out_guard.as_mut() else {
+        return;
+    };
+    if output.has_active_device() {
+        return;
+    }
+    if let Ok(info) = output.switch_device(None) {
+        audio_engine
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .engine
+            .set_output_sample_rate(info.default_sample_rate);
     }
 }
 

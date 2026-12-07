@@ -11,24 +11,23 @@ use crate::app::state::join_meta_parts;
 use crate::app::transport_controls::{
     render_idle_transport_meta, render_mode_dot_button, render_volume_group,
 };
-use crate::app::volume_slider::VolumeCallback;
 use crate::app::widgets::{borderless_icon_button, favorite_icon_button};
 use crate::icons::{Icon, icon};
 use crate::theme::ThemeTokens;
 use crate::views::{cached_fixed, cached_flex_h};
 use gpui::{AnyElement, AnyView, Context, FontWeight, div, prelude::*, px};
-use std::sync::Arc;
 use timbre_client_core::{RepeatMode, RightTab};
-use timbre_client_kernel::{PlaybackState, Track};
+use timbre_client_kernel::{PlaybackState, ThemeMode, Track};
 
 impl TimbreApp {
     pub(crate) fn render_transport_bar_with_tokens(
         &self,
+        bar_theme: ThemeMode,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let active_track = self.playback.active_track();
-        let left_meta = self.render_transport_meta(active_track, tokens, cx);
+        let left_meta = self.render_transport_meta(active_track, bar_theme, tokens, cx);
         let center_controls = self.render_transport_center(tokens, cx);
         let right_controls = self.render_transport_right(tokens, cx);
 
@@ -50,13 +49,13 @@ impl TimbreApp {
     fn render_transport_meta(
         &self,
         active_track: Option<&Track>,
+        theme: ThemeMode,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(track) = active_track else {
             return render_idle_transport_meta(tokens);
         };
-        let theme = self.state.theme;
         let cover_img = self.cover_image(track.cover_art_id.as_ref(), ArtSize::Mini, cx);
         let fav = self.state.catalog.is_track_favorite(&track.id);
         let tid = track.id.clone();
@@ -129,7 +128,10 @@ impl TimbreApp {
     }
 
     fn render_transport_center(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
-        let playing = self.state.playback.playback_state == PlaybackState::Playing;
+        let active_play = matches!(
+            self.state.playback.playback_state,
+            PlaybackState::Playing | PlaybackState::Buffering
+        );
         let shuffled = self.playback.queue().is_shuffled();
         let repeat = self.playback.queue().repeat_mode();
         let repeat_icon = if repeat == RepeatMode::One {
@@ -176,7 +178,7 @@ impl TimbreApp {
                             .cursor_pointer()
                             .on_click(cx.listener(|this, _, _, cx| this.action_toggle_play(cx)))
                             .child(icon(
-                                if playing { Icon::Pause } else { Icon::Play },
+                                if active_play { Icon::Pause } else { Icon::Play },
                                 14.0,
                                 tokens.on_accent,
                             )),
@@ -217,19 +219,6 @@ impl TimbreApp {
 
     fn render_transport_right(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
         let volume = self.playback.volume();
-        let weak_prev = cx.weak_entity();
-        let on_preview: VolumeCallback = Arc::new(move |next: f32, cx: &mut gpui::App| {
-            let _ = weak_prev.update(cx, |app, _| app.action_preview_volume(next));
-        });
-        let weak_commit = cx.weak_entity();
-        let on_commit: VolumeCallback = Arc::new(move |next: f32, cx: &mut gpui::App| {
-            let _ = weak_commit.update(cx, |app, cx| app.action_set_volume(next, cx));
-        });
-        let slider_theme = if self.state.expand_open {
-            self.expand_theme_and_palette(cx).0
-        } else {
-            self.state.theme
-        };
         let queue_active = !self.state.expand_open
             && self.state.right_drawer_open
             && self.state.right_tab == RightTab::Queue;
@@ -246,9 +235,7 @@ impl TimbreApp {
             .gap(px(6.0))
             .child(render_volume_group(
                 volume,
-                slider_theme,
-                on_preview,
-                on_commit,
+                AnyView::from(self.volume_slider.clone()).cached(cached_fixed(96.0, 18.0)),
                 tokens,
                 cx,
             ));

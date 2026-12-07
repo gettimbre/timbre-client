@@ -17,7 +17,10 @@ use gpui::{
 use std::time::Instant;
 use timbre_client_kernel::ThemeMode;
 
-pub(crate) fn render_window_controls(tokens: &ThemeTokens) -> AnyElement {
+pub(crate) fn render_window_controls(
+    tokens: &ThemeTokens,
+    cx: &mut Context<TimbreApp>,
+) -> AnyElement {
     let close_hover: Hsla = Rgba {
         r: 196.0 / 255.0,
         g: 43.0 / 255.0,
@@ -34,6 +37,7 @@ pub(crate) fn render_window_controls(tokens: &ThemeTokens) -> AnyElement {
         .child(
             div()
                 .id("win-ctrl-min")
+                .occlude()
                 .w(px(46.0))
                 .h(px(40.0))
                 .hover(|s| s.bg(tokens.control_fill))
@@ -51,6 +55,7 @@ pub(crate) fn render_window_controls(tokens: &ThemeTokens) -> AnyElement {
         .child(
             div()
                 .id("win-ctrl-max")
+                .occlude()
                 .w(px(46.0))
                 .h(px(40.0))
                 .hover(|s| s.bg(tokens.control_fill))
@@ -72,6 +77,7 @@ pub(crate) fn render_window_controls(tokens: &ThemeTokens) -> AnyElement {
         .child(
             div()
                 .id("win-ctrl-close")
+                .occlude()
                 .group("win-close-grp")
                 .w(px(46.0))
                 .h(px(40.0))
@@ -81,10 +87,11 @@ pub(crate) fn render_window_controls(tokens: &ThemeTokens) -> AnyElement {
                 .justify_center()
                 .cursor_pointer()
                 .window_control_area(WindowControlArea::Close)
-                .on_click(|_, window, cx| {
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.persist_ui_prefs();
                     window.remove_window();
                     cx.stop_propagation();
-                })
+                }))
                 .child(
                     icon(Icon::Close, 10.0, tokens.ink_secondary)
                         .group_hover("win-close-grp", |s| s.text_color(gpui::white())),
@@ -96,6 +103,7 @@ pub(crate) fn render_window_controls(tokens: &ThemeTokens) -> AnyElement {
 pub(crate) fn render_frameless_topbar(
     left_slot: Option<AnyElement>,
     tokens: &ThemeTokens,
+    cx: &mut Context<TimbreApp>,
 ) -> AnyElement {
     div()
         .h(px(40.0))
@@ -109,9 +117,10 @@ pub(crate) fn render_frameless_topbar(
             div()
                 .flex_1()
                 .h_full()
+                .occlude()
                 .window_control_area(WindowControlArea::Drag),
         )
-        .child(render_window_controls(tokens))
+        .child(render_window_controls(tokens, cx))
         .into_any_element()
 }
 
@@ -131,19 +140,19 @@ impl TimbreApp {
             chrome: self.state.motion.expand_chrome_frame(now),
             lyrics_fading: self.state.motion.expand_lyrics_fading(now),
         };
-        let (_, expand_pal) = self.expand_theme_and_palette(cx);
+        let (expand_theme, expand_pal) = self.expand_theme_and_palette(cx);
         let transport_tokens = self.expand_tokens(cx);
         let overlay = self
             .render_expand_overlay(window, frames, cx)
             .into_any_element();
         let transport_bar = self
-            .render_transport_bar_with_tokens(&transport_tokens, cx)
+            .render_transport_bar_with_tokens(expand_theme, &transport_tokens, cx)
             .into_any_element();
         div()
             .relative()
             .size_full()
             .overflow_hidden()
-            .bg(expand_backdrop(expand_pal))
+            .bg(expand_backdrop(expand_theme, expand_pal))
             .flex()
             .flex_col()
             .child(
@@ -182,7 +191,7 @@ impl TimbreApp {
                 .into_any_element()
         });
         let transport_bar = self
-            .render_transport_bar_with_tokens(tokens, cx)
+            .render_transport_bar_with_tokens(self.state.theme, tokens, cx)
             .into_any_element();
 
         div()
@@ -279,6 +288,6 @@ impl TimbreApp {
                 .into_any_element()
         });
 
-        render_frameless_topbar(back_btn, tokens)
+        render_frameless_topbar(back_btn, tokens, cx)
     }
 }

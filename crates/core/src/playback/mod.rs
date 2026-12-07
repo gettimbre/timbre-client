@@ -321,16 +321,17 @@ impl PlaybackSession {
     }
 
     /// Restore queue, shuffle, repeat, volume, and ReplayGain from a saved [`SessionState`].
-    pub fn restore_session(&mut self, state: &SessionState, shuffle_seed: u64) {
+    pub fn restore_session(&mut self, state: &SessionState, _shuffle_seed: u64) {
         self.set_volume(state.volume);
         self.replay_gain = state.replay_gain_mode;
-        self.queue.set_repeat_mode(state.repeat);
-        self.queue.set_shuffle(false, shuffle_seed);
-        self.queue
-            .set_queue(state.queue.clone(), state.current_index, shuffle_seed);
-        if state.shuffle {
-            self.queue.set_shuffle(true, shuffle_seed);
-        }
+        // Preserve the already-shuffled visible order and exact playhead index
+        // instead of re-shuffling and resetting `current_index` to 0.
+        self.queue.restore_queue(
+            state.queue.clone(),
+            state.current_index,
+            state.shuffle,
+            state.repeat,
+        );
         self.fallback_active = false;
         self.preload_sent_for = None;
         self.pending_preload = None;

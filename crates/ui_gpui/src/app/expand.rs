@@ -21,14 +21,24 @@ use timbre_client_kernel::{SmokedPalette, ThemeMode, Track};
 
 /// Full-viewport Expand Aura gradient shared across the overlay and transport
 /// bar so no horizontal seam appears above the bottom transport.
-pub(crate) fn expand_backdrop(pal: Option<SmokedPalette>) -> Background {
-    let base_end: Hsla = Rgba {
-        r: 10.0 / 255.0,
-        g: 10.0 / 255.0,
-        b: 10.0 / 255.0,
-        a: 0.30,
-    }
-    .into();
+pub(crate) fn expand_backdrop(theme: ThemeMode, pal: Option<SmokedPalette>) -> Background {
+    let base_end: Hsla = if theme == ThemeMode::Light && pal.is_none() {
+        Rgba {
+            r: 245.0 / 255.0,
+            g: 246.0 / 255.0,
+            b: 250.0 / 255.0,
+            a: 0.48,
+        }
+        .into()
+    } else {
+        Rgba {
+            r: 10.0 / 255.0,
+            g: 10.0 / 255.0,
+            b: 10.0 / 255.0,
+            a: 0.30,
+        }
+        .into()
+    };
     match pal {
         Some(p) => linear_gradient(
             160.0,
@@ -73,7 +83,7 @@ impl TimbreApp {
                 enter_layer(frames.chrome)
                     .w_full()
                     .flex_shrink_0()
-                    .child(render_frameless_topbar(Some(top_left), &tokens)),
+                    .child(render_frameless_topbar(Some(top_left), &tokens, cx)),
             )
             .child(
                 div()

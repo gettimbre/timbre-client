@@ -2,12 +2,10 @@
 //! metadata placeholder, and volume mute/slider group.
 
 use crate::app::TimbreApp;
-use crate::app::volume_slider::{VolumeCallback, VolumeSliderElement};
 use crate::app::widgets::borderless_icon_button;
 use crate::icons::{Icon, icon};
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, div, prelude::*, px};
-use timbre_client_kernel::ThemeMode;
 
 pub(crate) fn render_mode_dot_button(
     id: &'static str,
@@ -67,9 +65,7 @@ pub(crate) fn render_idle_transport_meta(tokens: &ThemeTokens) -> AnyElement {
 
 pub(crate) fn render_volume_group(
     volume: f32,
-    theme: ThemeMode,
-    on_preview: VolumeCallback,
-    on_commit: VolumeCallback,
+    slider: impl IntoElement,
     tokens: &ThemeTokens,
     cx: &mut Context<TimbreApp>,
 ) -> AnyElement {
@@ -90,12 +86,6 @@ pub(crate) fn render_volume_group(
                 }),
             ),
         )
-        .child(VolumeSliderElement::new(
-            "bar-vol-slider",
-            volume,
-            theme,
-            on_preview,
-            on_commit,
-        ))
+        .child(slider)
         .into_any_element()
 }

@@ -1,8 +1,8 @@
 //! Dedicated decoder and DSP worker thread state and non-reentrant main loop.
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
 use std::time::Duration;
 
 use rtrb::Producer;
@@ -10,6 +10,7 @@ use timbre_client_kernel::{Level, LogValue, Logger, ReplayGain};
 
 use crate::channels::{map_symphonia_to_stereo, map_to_stereo};
 use crate::decode::TrackDecoder;
+use crate::engine_types::SeekResult;
 use crate::events::{emit, failures, log_events};
 use crate::gain::{
     GainConfig, apply_ramped_linear_gain, apply_soft_clip, compute_linear_gain, gain_ramp_step,
@@ -41,9 +42,14 @@ pub(crate) enum WorkerCmd {
     },
     Seek {
         target_ms: u64,
-        generation_id: u64,
+        expected_track_key: Option<u64>,
+        generation_id: Option<u64>,
+        load_gen: u64,
         cancel_seq: u64,
+        reply: Option<SyncSender<SeekResult>>,
     },
+    SetQueueGeneration(u64),
+    SyncOutputSampleRate,
     SpliceFallback {
         track_key: u64,
         source: AudioSource,
@@ -73,6 +79,7 @@ pub(crate) struct ActiveTrack {
     pub(crate) discard_out_frames: u64,
     pub(crate) fade_in_pos: usize,
     pub(crate) fade_in_len: usize,
+    pub(crate) stitched_queue_gen: Option<u64>,
     pub(crate) cancel_flag: Arc<AtomicBool>,
 }
 
@@ -99,6 +106,7 @@ pub(crate) struct DecoderWorker {
     pub(crate) last_emitted_stereo: [f32; STEREO_CHANNELS],
     pub(crate) active: Option<ActiveTrack>,
     pub(crate) preloaded: Option<PreloadedTrack>,
+    pub(crate) last_eof_track: Option<(u64, u64, u64)>,
     pub(crate) raw_pcm: Vec<f32>,
     pub(crate) stereo_pcm: Vec<f32>,
     pub(crate) pending_out: Vec<f32>,
@@ -132,6 +140,7 @@ impl DecoderWorker {
             last_emitted_stereo: [0.0, 0.0],
             active: None,
             preloaded: None,
+            last_eof_track: None,
             raw_pcm: Vec::with_capacity(8_192),
             stereo_pcm: Vec::with_capacity(8_192),
             pending_out: Vec::with_capacity(16_384),
@@ -239,9 +248,21 @@ impl DecoderWorker {
             ),
             WorkerCmd::Seek {
                 target_ms,
+                expected_track_key,
                 generation_id,
+                load_gen,
                 cancel_seq,
-            } => self.cmd_seek(target_ms, generation_id, cancel_seq),
+                reply,
+            } => self.cmd_seek(
+                target_ms,
+                expected_track_key,
+                generation_id,
+                load_gen,
+                cancel_seq,
+                reply,
+            ),
+            WorkerCmd::SetQueueGeneration(new_gen) => self.cmd_set_queue_generation(new_gen),
+            WorkerCmd::SyncOutputSampleRate => self.sync_output_sample_rate(),
             WorkerCmd::SpliceFallback {
                 track_key,
                 source,
@@ -258,7 +279,9 @@ impl DecoderWorker {
             WorkerCmd::Stop { generation_id } => {
                 self.active = None;
                 self.preloaded = None;
+                self.last_eof_track = None;
                 self.clear_pending_out();
+                self.control.clear_active_cancel();
                 self.resampler.reset(self.produced_ring_frames);
                 self.last_emitted_stereo = [0.0, 0.0];
                 self.push_abort_marker(0, generation_id);
@@ -276,12 +299,27 @@ impl DecoderWorker {
                 self.shutdown = true;
                 self.active = None;
                 self.preloaded = None;
+                self.last_eof_track = None;
                 self.clear_pending_out();
+                self.control.clear_active_cancel();
             }
         }
     }
 
     fn step_active_decode(&mut self) {
+        if let Some(active) = &self.active
+            && active.stitched_queue_gen.is_some()
+            && self
+                .control
+                .rejected_stitched_track_key
+                .load(Ordering::Acquire)
+                == active.track_key
+        {
+            self.active = None;
+            self.clear_pending_out();
+            self.control.clear_active_cancel();
+            return;
+        }
         let Some(active) = &mut self.active else {
             return;
         };
@@ -312,6 +350,9 @@ impl DecoderWorker {
                 {
                     self.report_decode_error(track_key, gen_id, err.code);
                     self.active = None;
+                    self.clear_pending_out();
+                    self.control.clear_active_cancel();
+                    self.push_abort_marker(track_key, gen_id);
                     return;
                 }
                 apply_soft_clip(&mut self.pending_out);
@@ -345,6 +386,9 @@ impl DecoderWorker {
                 }
                 self.report_decode_error(track_key, gen_id, err.code);
                 self.active = None;
+                self.clear_pending_out();
+                self.control.clear_active_cancel();
+                self.push_abort_marker(track_key, gen_id);
             }
         }
     }

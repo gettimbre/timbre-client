@@ -8,6 +8,7 @@
 
 mod actions_connect;
 mod actions_library;
+mod actions_library_detail;
 mod actions_library_sort;
 mod actions_mutations;
 mod actions_nav;
@@ -57,7 +58,7 @@ mod tracks;
 mod tracks_row;
 mod transport;
 mod transport_controls;
-mod volume_slider;
+pub(crate) mod volume_slider;
 pub mod widgets;
 mod widgets_buttons;
 mod window_chrome;
@@ -70,11 +71,12 @@ use crate::app::text_input::TextInput;
 use crate::host::AppHost;
 use crate::theme::{ThemeTokens, tokens_for_with_palette};
 use crate::views::{
-    AmbientView, ClockLabelView, LyricsView, ScrubberView, SphereView, cached_fill,
+    AmbientView, ClockLabelView, LyricsView, ScrubberView, SphereView, VolumeSliderView,
+    cached_fill,
 };
 use gpui::{
-    AnyElement, AnyView, Context, Entity, FocusHandle, KeyDownEvent, Render, Subscription,
-    UniformListScrollHandle, Window, div, prelude::*, px,
+    AnyElement, AnyView, Context, Entity, FocusHandle, KeyDownEvent, Render, ScrollHandle,
+    Subscription, UniformListScrollHandle, Window, div, prelude::*, px,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -110,6 +112,7 @@ pub struct TimbreApp {
     pub(crate) drawer_lyrics: Entity<LyricsView>,
     pub(crate) expand_lyrics: Entity<LyricsView>,
     pub(crate) scrubber: Entity<ScrubberView>,
+    pub(crate) volume_slider: Entity<VolumeSliderView>,
     pub(crate) bar_elapsed_label: Entity<ClockLabelView>,
     pub(crate) bar_duration_label: Entity<ClockLabelView>,
     pub(crate) server_url_input: Entity<TextInput>,
@@ -122,6 +125,9 @@ pub struct TimbreApp {
     pub(crate) playlist_scroll: UniformListScrollHandle,
     pub(crate) folders_scroll: UniformListScrollHandle,
     pub(crate) queue_scroll: UniformListScrollHandle,
+    pub(crate) album_detail_scroll: ScrollHandle,
+    pub(crate) artist_detail_scroll: ScrollHandle,
+    pub(crate) search_scroll: ScrollHandle,
 }
 
 impl TimbreApp {
@@ -204,6 +210,9 @@ impl TimbreApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if event.keystroke.modifiers.alt {
+            return;
+        }
         let ctrl_or_cmd = event.keystroke.modifiers.control || event.keystroke.modifiers.platform;
         let focused_input = self.any_text_input_focused(window, cx);
         let Some(action) = resolve_shortcut(&event.keystroke.key, ctrl_or_cmd, focused_input)
@@ -223,17 +232,23 @@ impl TimbreApp {
                 }
             }
             ShortcutAction::SeekBackward => {
-                let pos = self.host.clock().position_ms();
+                if self.playback.active_track().is_none() {
+                    return;
+                }
+                let pos = self.effective_seek_base_ms();
                 self.action_seek_ms(pos.saturating_sub(5_000), cx);
             }
             ShortcutAction::SeekForward => {
-                let snap = self.host.clock().snapshot();
-                let dur = self.active_duration_ms().max(snap.duration_ms);
-                let target = if dur > 0 {
-                    snap.position_ms.saturating_add(5_000).min(dur)
-                } else {
-                    snap.position_ms.saturating_add(5_000)
-                };
+                if self.playback.active_track().is_none() {
+                    return;
+                }
+                let dur = self.active_duration_ms();
+                if dur == 0 {
+                    return;
+                }
+                let pos = self.effective_seek_base_ms();
+                let max_target = dur.saturating_sub(250).max(1);
+                let target = pos.saturating_add(5_000).min(max_target);
                 self.action_seek_ms(target, cx);
             }
             ShortcutAction::Escape => self.handle_escape(window, cx),
@@ -304,7 +319,7 @@ impl Render for TimbreApp {
                 .flex()
                 .flex_col()
                 .child(crate::app::window_chrome::render_frameless_topbar(
-                    None, &tokens,
+                    None, &tokens, cx,
                 ))
                 .child(
                     div()

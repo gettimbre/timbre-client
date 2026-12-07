@@ -106,6 +106,8 @@ pub mod log_events {
     pub const DEVICE_DISCONNECTED: LogEvent = LogEvent::new("audio_desktop.device_disconnected");
     /// Non-fatal stream callback warning reported by `cpal`.
     pub const STREAM_WARNING: LogEvent = LogEvent::new("audio_desktop.stream_warning");
+    /// Reclaiming the audio sink from a closing stream timed out; receiver kept for retry.
+    pub const SINK_RECLAIM_TIMEOUT: LogEvent = LogEvent::new("audio_desktop.sink_reclaim_timeout");
 }
 
 pub(crate) fn emit(

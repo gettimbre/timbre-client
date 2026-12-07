@@ -106,6 +106,7 @@ impl DecoderWorker {
                 track_sample_offset: marker_offset_frames,
                 sample_rate: self.output_sample_rate,
                 duration_ms: effective_duration,
+                stitched_queue_gen: None,
                 kind: MarkerKind::FallbackSplice,
             },
             gen_id,
@@ -127,6 +128,7 @@ impl DecoderWorker {
             discard_out_frames,
             fade_in_pos: 0,
             fade_in_len,
+            stitched_queue_gen: None,
             cancel_flag,
         });
 
@@ -149,7 +151,8 @@ impl DecoderWorker {
         source: AudioSource,
     ) -> Option<(TrackDecoder, Arc<AtomicBool>)> {
         let cancel_flag = Arc::new(AtomicBool::new(false));
-        self.control.install_active_cancel(Arc::clone(&cancel_flag));
+        self.control
+            .install_active_cancel(track_key, Arc::clone(&cancel_flag));
         let hint = source.container_hint().map(str::to_owned);
         let token = AbortToken::with_cancel(
             self.control.load_generation_ref(),
@@ -160,6 +163,7 @@ impl DecoderWorker {
             Ok(dec) => dec,
             Err(err) => {
                 if err.code != failures::SOURCE_ABORTED {
+                    self.control.clear_active_cancel();
                     self.report_decode_error(track_key, gen_id, err.code);
                     self.push_abort_marker(track_key, gen_id);
                 }
@@ -171,6 +175,7 @@ impl DecoderWorker {
             self.resampler
                 .reconfigure(fb_rate, self.output_sample_rate, self.produced_ring_frames)
         {
+            self.control.clear_active_cancel();
             self.report_decode_error(track_key, gen_id, err.code);
             self.push_abort_marker(track_key, gen_id);
             return None;
