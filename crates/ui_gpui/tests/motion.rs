@@ -1,288 +1,359 @@
-//! Behavioral tests for pure motion curves, entrance specs, sidebar indicator
-//! retargeting, route classification, drawer/overlay clocks, and reset.
+//! Unit contracts for GPUI-native motion primitives: critically damped rail
+//! spring math, mid-flight retarget continuity, cubic lyrics intro easing,
+//! ambient snap vs crossfade, timer repaint cadence, 400 ms loading-hint
+//! phases, and single-reflow drawer width delta.
 
 use std::time::{Duration, Instant};
-use timbre_client_core::{RecoveryAction, ToastRecovery};
-use timbre_client_kernel::{AlbumId, InvalidId, SphereMode};
-use timbre_ui_gpui::app::motion::{
-    BACK_CHEVRON, ENTER, GLIDE, INDICATOR_APPEAR, IndicatorFrame, PEER, POP, PUSH,
-    SIDEBAR_INDICATOR_HEIGHT_PX, SIDEBAR_INDICATOR_SEED_HEIGHT_PX, TEXT_TAB_UNDERLINE_WIDTH_PX,
-    UNDERLINE, indicator_duration, indicator_frame, progress, sidebar_indicator_center_px,
-    underline_width, window,
+use timbre_client_core::{AmbientField, target_palette};
+use timbre_client_kernel::{Rgb, SmokedPalette, ThemeMode};
+use timbre_ui_gpui::ambient_element::{
+    ambient_next_repaint, should_snap_ambient, step_ambient_field, stops_converged,
 };
-use timbre_ui_gpui::app::state::{AppViewState, MotionState, NavTransitionKind, Route};
+use timbre_ui_gpui::app::layout::{
+    CARD_BORDER_PX, CARD_RIGHT_MARGIN_PX, RIGHT_DRAWER_OUTER_PX, SIDEBAR_WIDTH_PX, cold_card_width,
+    shift_stage_width_for_drawer,
+};
+use timbre_ui_gpui::app::motion::{
+    SPRING_EPS_POS, SPRING_EPS_VEL, SPRING_OMEGA, Spring, ease_out_cubic,
+    sidebar_indicator_center_px,
+};
+use timbre_ui_gpui::app::state::{LoadPhase, Selection};
+use timbre_ui_gpui::frame_clock::scrubber_repaint_interval;
 
 #[test]
-fn cubic_bezier_curves_clamp_endpoints_stay_monotonic_and_handle_bisection() {
-    for curve in [ENTER, GLIDE] {
-        assert!((curve.sample(0.0) - 0.0).abs() < 1e-6);
-        assert!((curve.sample(1.0) - 1.0).abs() < 1e-6);
-        assert!((curve.sample(-0.5) - 0.0).abs() < 1e-6);
-        assert!((curve.sample(2.0) - 1.0).abs() < 1e-6);
-        assert!((curve.sample(f32::NAN) - 0.0).abs() < 1e-6);
+fn spring_from_rest_is_monotonic_with_zero_overshoot_and_exact_initial_state() {
+    let t0 = Instant::now();
+    let mut spring = Spring::new_at(10.0, t0);
+    assert!(spring.retarget(118.0, t0));
+    let (x0, v0) = spring.sample(t0);
+    assert!((x0 - 10.0).abs() < 1e-5);
+    assert!(v0.abs() < 1e-5);
 
-        let mut prev = 0.0_f32;
-        for step in 0..=1_000_u16 {
-            let x = f32::from(step) / 1_000.0;
-            let y = curve.sample(x);
-            assert!((0.0..=1.0).contains(&y), "sample out of range at {x}: {y}");
-            assert!(y + 1e-6 >= prev, "non-monotonic at {x}: {y} < {prev}");
-            prev = y;
+    let mut prev_x = x0;
+    for ms in 1..=350 {
+        let now = t0 + Duration::from_millis(ms);
+        let (x, _v) = spring.sample(now);
+        assert!(x >= prev_x - 1e-5, "spring moved backward at {ms}ms");
+        assert!(x <= 118.0 + 1e-4, "spring overshot target at {ms}ms: {x}");
+        prev_x = x;
+    }
+    assert!(spring.settled(t0 + Duration::from_millis(350)));
+
+    // Downward move (higher row to lower row) is also strictly monotonic.
+    let mut down = Spring::new_at(226.0, t0);
+    assert!(down.retarget(10.0, t0));
+    let mut prev_down = 226.0;
+    for ms in 1..=350 {
+        let (x, _) = down.sample(t0 + Duration::from_millis(ms));
+        assert!(x <= prev_down + 1e-5, "downward spring reversed at {ms}ms");
+        assert!(x >= 10.0 - 1e-4, "downward spring overshot at {ms}ms: {x}");
+        prev_down = x;
+    }
+}
+
+#[test]
+fn spring_settle_times_and_two_percent_residual_match_analytical_bounds() {
+    let t0 = Instant::now();
+
+    // 1-row jump (36px) settles in 225..=245 ms.
+    let row0 = sidebar_indicator_center_px(0);
+    let row1 = sidebar_indicator_center_px(1);
+    assert!((row1 - row0 - 36.0).abs() < 1e-4);
+    let mut one_row = Spring::new_at(row0, t0);
+    assert!(one_row.retarget(row1, t0));
+    let settle_one = (1..=400)
+        .find(|&ms| one_row.settled(t0 + Duration::from_millis(ms)))
+        .expect("36px spring must settle");
+    assert!(
+        (225..=245).contains(&settle_one),
+        "36px settle {settle_one}ms outside 225..=245ms"
+    );
+    assert!(!one_row.settled(t0 + Duration::from_millis(settle_one - 16)));
+    assert!(one_row.settled(t0 + Duration::from_millis(settle_one)));
+
+    // 2% residual crosses at 194ms +- 3ms (independent of jump amplitude).
+    let mut unit = Spring::new_at(0.0, t0);
+    assert!(unit.retarget(100.0, t0));
+    let two_pct_ms = (1..=300)
+        .find(|&ms| {
+            let (x, _) = unit.sample(t0 + Duration::from_millis(ms));
+            (100.0 - x).abs() <= 2.0
+        })
+        .expect("2% residual crossing");
+    assert!(
+        (191..=197).contains(&two_pct_ms),
+        "2% residual crossed at {two_pct_ms}ms, expected 194ms +-3ms"
+    );
+
+    // Longest jump (6 rows = 216px) settles in 295..=310 ms.
+    let row6 = sidebar_indicator_center_px(6);
+    assert!((row6 - row0 - 216.0).abs() < 1e-4);
+    let mut six_rows = Spring::new_at(row0, t0);
+    assert!(six_rows.retarget(row6, t0));
+    let settle_six = (1..=400)
+        .find(|&ms| six_rows.settled(t0 + Duration::from_millis(ms)))
+        .expect("216px spring must settle");
+    assert!(
+        (295..=310).contains(&settle_six),
+        "216px settle {settle_six}ms outside 295..=310ms"
+    );
+    assert!(!six_rows.settled(t0 + Duration::from_millis(settle_six - 16)));
+}
+
+#[test]
+fn spring_mid_flight_retarget_preserves_position_and_velocity_and_ignores_same_target() {
+    let t0 = Instant::now();
+    let mut spring = Spring::new_at(0.0, t0);
+    assert!(spring.retarget(180.0, t0));
+
+    let t_mid = t0 + Duration::from_millis(45);
+    let (x_before, v_before) = spring.sample(t_mid);
+    assert!(v_before.abs() > 100.0, "spring must be moving mid-flight");
+
+    // Retargeting to the same target must be a no-op and not restart the clock.
+    assert!(!spring.retarget(180.0, t_mid));
+    let (x_same, v_same) = spring.sample(t_mid);
+    assert!((x_same - x_before).abs() < 1e-5);
+    assert!((v_same - v_before).abs() < 1e-5);
+
+    // Retargeting to a new target preserves exact live position and velocity.
+    assert!(spring.retarget(36.0, t_mid));
+    let (x_after, v_after) = spring.sample(t_mid);
+    assert!(
+        (x_after - x_before).abs() < 1e-4,
+        "position discontinuity: {x_before} vs {x_after}"
+    );
+    assert!(
+        (v_after - v_before).abs() < 1e-4,
+        "velocity discontinuity: {v_before} vs {v_after}"
+    );
+}
+
+#[test]
+fn rapid_retargets_stay_finite_bounded_and_settle_at_final_target() {
+    let t0 = Instant::now();
+    let targets = [36.0_f32, 216.0, 72.0, 180.0, 108.0];
+    let mut spring = Spring::new_at(0.0, t0);
+    let mut t = t0;
+    let mut prev_x = 0.0_f32;
+    let step_ms = 8_u64;
+    let step_dt = 0.008_f32;
+
+    for (idx, &target) in targets.iter().enumerate() {
+        assert!(spring.retarget(target, t));
+        let (x_start, v_start) = spring.sample(t);
+        let max_v_bound = v_start.abs() + SPRING_OMEGA * (target - x_start).abs() + 10.0;
+        let sub_steps = if idx + 1 == targets.len() { 60 } else { 5 };
+        for _ in 0..sub_steps {
+            t += Duration::from_millis(step_ms);
+            let (x, v) = spring.sample(t);
+            assert!(x.is_finite() && v.is_finite(), "non-finite sample");
+            let dx = (x - prev_x).abs();
+            assert!(
+                dx <= max_v_bound * step_dt + 1.0,
+                "frame step {dx} exceeded analytic bound {}",
+                max_v_bound * step_dt
+            );
+            prev_x = x;
         }
     }
+    assert!(spring.settled(t));
+    let (final_x, final_v) = spring.sample(t);
+    assert!((final_x - 108.0).abs() <= SPRING_EPS_POS);
+    assert!(final_v.abs() <= SPRING_EPS_VEL);
+}
 
-    let enter_mid = ENTER.sample(0.5);
+#[test]
+fn ease_out_cubic_is_exact_monotonic_and_has_no_startup_cusp() {
+    assert_eq!(ease_out_cubic(0.0), 0.0);
+    assert_eq!(ease_out_cubic(1.0), 1.0);
+    assert_eq!(ease_out_cubic(-0.5), 0.0);
+    assert_eq!(ease_out_cubic(1.5), 1.0);
+    assert_eq!(ease_out_cubic(f32::NAN), 0.0);
     assert!(
-        (enter_mid - 0.891).abs() < 0.01,
-        "expected ENTER(0.5) near 0.891, got {enter_mid}"
+        ease_out_cubic(0.05) > 0.14,
+        "initial slope must stay smooth without cusp: got {}",
+        ease_out_cubic(0.05)
     );
-
-    // Near u = 0, ENTER has slope ~0 and must converge cleanly via bisection.
-    let tiny = ENTER.sample(1e-4);
-    assert!(tiny.is_finite() && tiny > 0.0 && tiny < 0.5);
+    let mut prev = 0.0_f32;
+    for i in 1..=100 {
+        let t = f32::from(u16::try_from(i).expect("small")) / 100.0;
+        let y = ease_out_cubic(t);
+        assert!(y >= prev && y <= 1.0);
+        prev = y;
+    }
 }
 
 #[test]
-fn progress_window_and_enter_spec_frames_enforce_boundaries_and_floor_continuity() {
-    assert!((progress(Duration::ZERO, Duration::ZERO) - 1.0).abs() < 1e-6);
-    assert!((progress(Duration::from_millis(250), Duration::from_millis(200)) - 1.0).abs() < 1e-6);
-    assert!((progress(Duration::from_millis(50), Duration::from_millis(200)) - 0.25).abs() < 1e-6);
+fn ambient_mode_switch_snaps_in_one_render_while_aura_palette_change_crossfades() {
+    let warm = SmokedPalette::new(
+        Rgb::new(140, 48, 28),
+        Rgb::new(38, 52, 92),
+        Rgb::new(164, 96, 44),
+    );
+    let cool = SmokedPalette::new(
+        Rgb::new(28, 76, 132),
+        Rgb::new(42, 112, 96),
+        Rgb::new(72, 128, 168),
+    );
 
-    assert!((window(0.2, 0.5, 0.5) - 0.0).abs() < 1e-6);
-    assert!((window(0.5, 0.5, 0.5) - 1.0).abs() < 1e-6);
-    assert!((window(0.4, 0.6, 0.2) - 1.0).abs() < 1e-6);
-    assert!((window(0.1, 0.6, 0.2) - 0.0).abs() < 1e-6);
+    // Mode switches (Mono -> Light -> Song) snap inside `step_ambient_field`
+    // in a single render; palette switches inside Song mode crossfade.
+    assert!(should_snap_ambient(
+        ThemeMode::Mono,
+        None,
+        ThemeMode::Light,
+        None,
+        false
+    ));
+    assert!(!should_snap_ambient(
+        ThemeMode::Song,
+        Some(warm),
+        ThemeMode::Song,
+        Some(cool),
+        false
+    ));
+    assert!(should_snap_ambient(
+        ThemeMode::Song,
+        Some(warm),
+        ThemeMode::Song,
+        Some(cool),
+        true
+    ));
 
-    let at_zero = PUSH.frame(Duration::ZERO, 0.4).expect("active at t=0");
-    assert!((at_zero.opacity - 0.4).abs() < 1e-5);
-    assert!((at_zero.dx - 24.0 * 0.6).abs() < 1e-4);
-    assert!((at_zero.dy - 0.0).abs() < 1e-5);
+    let mut field = AmbientField::new();
+    let _ = step_ambient_field(
+        &mut field,
+        ThemeMode::Mono,
+        None,
+        ThemeMode::Light,
+        None,
+        false,
+        1.0,
+        0.033,
+        240,
+    );
+    assert!(stops_converged(
+        field.current_stops(),
+        target_palette(ThemeMode::Light, None)
+    ));
 
-    let at_fade_end = PUSH
-        .frame(Duration::from_millis(132), 0.0)
-        .expect("still moving at fade_end");
-    assert!((at_fade_end.opacity - 1.0).abs() < 1e-5);
+    let _ = step_ambient_field(
+        &mut field,
+        ThemeMode::Light,
+        None,
+        ThemeMode::Song,
+        Some(warm),
+        false,
+        1.0,
+        0.033,
+        246,
+    );
+    assert!(stops_converged(
+        field.current_stops(),
+        target_palette(ThemeMode::Song, Some(warm))
+    ));
 
-    let near_end = PUSH
-        .frame(PUSH.duration.saturating_sub(Duration::from_millis(1)), 0.0)
-        .expect("active 1ms before end");
-    assert!(near_end.dx.abs() < 0.5);
-    assert!(near_end.dy.abs() < 0.5);
-
-    assert!(PUSH.frame(PUSH.duration, 0.0).is_none());
+    // Palette change inside Song mode does NOT converge in one 33ms render.
+    let _ = step_ambient_field(
+        &mut field,
+        ThemeMode::Song,
+        Some(warm),
+        ThemeMode::Song,
+        Some(cool),
+        false,
+        1.033,
+        0.033,
+        246,
+    );
     assert!(
-        PUSH.frame(PUSH.duration + Duration::from_millis(50), 0.0)
-            .is_none()
+        !stops_converged(
+            field.current_stops(),
+            target_palette(ThemeMode::Song, Some(cool))
+        ),
+        "in-mode Aura palette change must crossfade across multiple frames"
     );
 
-    for floor in [f32::NAN, -1.0, 0.0, 0.5, 2.0] {
-        let f = PEER
-            .frame(Duration::from_millis(40), floor)
-            .expect("active frame");
-        assert!(f.opacity.is_finite() && (0.0..=1.0).contains(&f.opacity));
-        assert!(f.dx.is_finite() && f.dy.is_finite());
-    }
-
-    const {
-        assert!(BACK_CHEVRON.duration.as_millis() <= PUSH.duration.as_millis());
-        assert!(POP.dx < 0.0);
-    }
+    // With reduced motion (`snap_palette = true`), in-mode palette snaps in one render.
+    let _ = step_ambient_field(
+        &mut field,
+        ThemeMode::Song,
+        Some(warm),
+        ThemeMode::Song,
+        Some(cool),
+        true,
+        1.066,
+        0.033,
+        246,
+    );
+    assert!(stops_converged(
+        field.current_stops(),
+        target_palette(ThemeMode::Song, Some(cool))
+    ));
 }
 
 #[test]
-fn indicator_duration_frame_and_underline_stay_within_geometry_bounds() {
-    assert_eq!(indicator_duration(0), Duration::from_millis(180));
-    assert_eq!(indicator_duration(1), Duration::from_millis(180));
-    assert_eq!(indicator_duration(2), Duration::from_millis(200));
-    assert_eq!(indicator_duration(9), Duration::from_millis(260));
+fn repaint_cadence_settles_ambient_and_paces_scrubber_to_one_device_pixel() {
+    let now = Instant::now();
+    assert_eq!(ambient_next_repaint(now, Some(now), false, true), None);
+    assert!(ambient_next_repaint(now, Some(now), true, true).is_some());
+    assert!(ambient_next_repaint(now, Some(now), false, false).is_some());
 
-    let center = sidebar_indicator_center_px(2);
-    let seed = IndicatorFrame::seed(center);
-    for ms in [0, 30, 75, 149] {
-        let f = indicator_frame(seed, center, Duration::from_millis(ms), INDICATOR_APPEAR)
-            .expect("indicator frame active");
-        assert!((f.center - center).abs() < 1e-5);
-        assert!(
-            (SIDEBAR_INDICATOR_SEED_HEIGHT_PX..=SIDEBAR_INDICATOR_HEIGHT_PX).contains(&f.height)
-        );
-        assert!((0.0..=1.0).contains(&f.opacity));
-    }
-    assert!(indicator_frame(seed, center, INDICATOR_APPEAR, INDICATOR_APPEAR).is_none());
-
-    assert!((underline_width(Duration::ZERO) - 6.0).abs() < 1e-5);
-    assert!((underline_width(UNDERLINE) - TEXT_TAB_UNDERLINE_WIDTH_PX).abs() < 1e-5);
+    // 240,000 ms across 600 px * 1.5 scale (900 device px) = floor(266.66) = 266 ms.
+    assert_eq!(
+        scrubber_repaint_interval(240_000, 600.0, 1.5),
+        Duration::from_millis(266)
+    );
+    // Very short track clamps at 16 ms; very long track clamps at 500 ms.
+    assert_eq!(
+        scrubber_repaint_interval(2_000, 600.0, 1.0),
+        Duration::from_millis(16)
+    );
+    assert_eq!(
+        scrubber_repaint_interval(3_600_000, 600.0, 1.0),
+        Duration::from_millis(500)
+    );
 }
 
 #[test]
-fn route_classification_matches_full_transition_table() -> Result<(), InvalidId> {
-    let a = AlbumId::new("alb-a")?;
-    let b = AlbumId::new("alb-b")?;
-    let gallery = Route::Albums { detail: None };
-    let detail_a = Route::Albums { detail: Some(a) };
-    let detail_b = Route::Albums { detail: Some(b) };
-
-    assert_eq!(
-        NavTransitionKind::classify(&gallery, &detail_a),
-        Some(NavTransitionKind::Push)
-    );
-    assert_eq!(
-        NavTransitionKind::classify(&detail_a, &gallery),
-        Some(NavTransitionKind::Pop)
-    );
-    assert_eq!(
-        NavTransitionKind::classify(&detail_a, &detail_b),
-        Some(NavTransitionKind::Push)
-    );
-    assert_eq!(
-        NavTransitionKind::classify(&Route::Search, &detail_a),
-        Some(NavTransitionKind::Push)
-    );
-    assert_eq!(
-        NavTransitionKind::classify(&gallery, &Route::Tracks),
-        Some(NavTransitionKind::Peer { downward: true })
-    );
-    assert_eq!(
-        NavTransitionKind::classify(&Route::Tracks, &gallery),
-        Some(NavTransitionKind::Peer { downward: false })
-    );
-    assert_eq!(
-        NavTransitionKind::classify(&gallery, &Route::Search),
-        Some(NavTransitionKind::Peer { downward: true })
-    );
-    assert_eq!(
-        NavTransitionKind::classify(&detail_a, &Route::Tracks),
-        Some(NavTransitionKind::Peer { downward: true })
-    );
-    assert_eq!(NavTransitionKind::classify(&gallery, &gallery), None);
-    Ok(())
-}
-
-#[test]
-fn motion_state_starts_at_rest_and_retargets_rapid_clicks_smoothly() -> Result<(), InvalidId> {
+fn selection_phase_follows_400ms_grace_window_and_preserves_ready_on_reselect() {
     let t0 = Instant::now();
-    let default_motion = MotionState::default();
-    assert!(default_motion.stage_frame(t0).is_none());
-    assert!(default_motion.detail_frame(t0).is_none());
-    assert!(default_motion.back_chevron_frame(t0).is_none());
-    assert!(default_motion.indicator_frame_for(0, t0).is_none());
-    assert!(default_motion.drawer_open_frame(t0).is_none());
-    assert!(default_motion.drawer_tab_frame(t0).is_none());
-    assert!(default_motion.expand_cover_frame(t0).is_none());
-    assert!(default_motion.settings_frame(t0).is_none());
-    assert!(default_motion.toast_frame(t0).is_none());
+    let mut sel: Selection<u32, &'static str> = Selection::default();
+    assert_eq!(sel.phase(t0), LoadPhase::Empty);
 
-    let mut state = AppViewState::default();
-    let aid = AlbumId::new("alb-1")?;
+    sel.request_at(7, t0);
+    assert_eq!(sel.phase(t0 + Duration::from_millis(100)), LoadPhase::Grace);
+    assert_eq!(sel.phase(t0 + Duration::from_millis(399)), LoadPhase::Grace);
+    assert_eq!(sel.phase(t0 + Duration::from_millis(400)), LoadPhase::Slow);
 
-    // Gallery -> Detail keeps sidebar index 0, so indicator is untouched.
-    assert!(state.apply_route(Route::Albums { detail: Some(aid) }, t0));
-    assert!(state.motion.indicator_frame_for(0, t0).is_none());
-    assert!(state.motion.back_chevron_frame(t0).is_some());
+    assert!(sel.resolve(&7, "loaded"));
+    assert_eq!(sel.phase(t0 + Duration::from_millis(500)), LoadPhase::Ready);
 
-    // Albums -> Search clears indicator; Search -> Albums seeds appear from opacity 0.
-    let t1 = t0 + Duration::from_millis(300);
-    assert!(state.apply_route(Route::Search, t1));
-    assert!(state.motion.indicator_frame_for(0, t1).is_none());
-    assert!(state.apply_route(Route::Albums { detail: None }, t1));
-    let appeared = state
-        .motion
-        .indicator_frame_for(0, t1)
-        .expect("seeded indicator appear");
-    assert!((appeared.opacity - 0.0).abs() < 1e-5);
-    assert!((appeared.height - SIDEBAR_INDICATOR_SEED_HEIGHT_PX).abs() < 1e-5);
-
-    // Rapid clicks at 0 / 50 / 100 / 150 ms: non-decreasing stage floor and continuous indicator.
-    let base = t1 + Duration::from_millis(400);
-    let mut prev_floor = 0.0_f32;
-    let hops = [
-        (0_u64, Route::Tracks, 1_usize),
-        (50, Route::Artists, 2),
-        (100, Route::Favorites, 4),
-        (150, Route::Playlists, 5),
-    ];
-    let mut last_idx = 0_usize;
-    for (ms, route, next_idx) in hops {
-        let now = base + Duration::from_millis(ms);
-        let before_center = state
-            .motion
-            .indicator_frame_for(last_idx, now)
-            .map_or_else(|| sidebar_indicator_center_px(last_idx), |f| f.center);
-        assert!(state.apply_route(route, now));
-        let stage_at_click = state.motion.stage_frame(now).expect("stage active");
-        assert!(stage_at_click.opacity + 1e-5 >= prev_floor);
-        prev_floor = stage_at_click.opacity;
-
-        let after_center = state
-            .motion
-            .indicator_frame_for(next_idx, now)
-            .expect("indicator retargeted")
-            .center;
-        assert!(
-            (after_center - before_center).abs() < 0.5,
-            "indicator jumped from {before_center} to {after_center}"
-        );
-        last_idx = next_idx;
-    }
-    Ok(())
+    // Re-requesting the same already-loaded id stays Ready without blanking.
+    sel.request_at(7, t0 + Duration::from_millis(600));
+    assert_eq!(sel.phase(t0 + Duration::from_millis(600)), LoadPhase::Ready);
 }
 
 #[test]
-fn drawer_toast_detail_and_server_reset_motion_contracts_hold() {
-    let t0 = Instant::now();
-    let mut state = AppViewState::default();
-
-    // Drawer: closed -> open -> tab switch -> close.
-    state.motion.on_drawer(false, true, None, t0);
-    assert!(state.motion.drawer_open_frame(t0).is_some());
-    assert!(state.motion.drawer_tab_frame(t0).is_none());
-
-    let t_tab = t0 + Duration::from_millis(300);
-    state.motion.on_drawer(true, true, Some(true), t_tab);
-    let tab_f = state
-        .motion
-        .drawer_tab_frame(t_tab)
-        .expect("tab frame active");
-    assert!(tab_f.dx > 0.0);
-    assert!(state.motion.drawer_underline_width(t_tab) < TEXT_TAB_UNDERLINE_WIDTH_PX);
-
-    state.motion.on_drawer(true, false, None, t_tab);
-    assert!(state.motion.drawer_open_frame(t_tab).is_none());
-    assert!(state.motion.drawer_tab_frame(t_tab).is_none());
-
-    // show_toast twice while already visible never restarts entrance clock.
-    let make_toast = |title: &str| ToastRecovery {
-        sphere_mode: SphereMode::Transcoding,
-        title: title.to_owned(),
-        detail: "Detail".to_owned(),
-        actions: vec![RecoveryAction::Dismiss],
-    };
-    state.show_toast(make_toast("First"), t0);
-    let t_mid = t0 + Duration::from_millis(80);
-    let mid_opacity = state.motion.toast_frame(t_mid).expect("toast mid").opacity;
-    state.show_toast(make_toast("Second"), t_mid);
-    let after_second = state
-        .motion
-        .toast_frame(t_mid)
-        .expect("toast unchanged")
-        .opacity;
-    assert!((after_second - mid_opacity).abs() < 1e-5);
-
-    // begin_detail during active stage transition is a no-op; works once settled.
-    assert!(state.apply_route(Route::Artists, t0));
-    state.motion.begin_detail(t0 + Duration::from_millis(40));
-    assert!(
-        state
-            .motion
-            .detail_frame(t0 + Duration::from_millis(40))
-            .is_none()
+fn drawer_width_delta_shifts_by_exact_outer_width_and_cold_fallback_subtracts_border() {
+    assert_eq!(
+        shift_stage_width_for_drawer(Some(1000.0), true),
+        Some(692.0)
     );
-    let settled = t0 + Duration::from_millis(300);
-    state.motion.begin_detail(settled);
-    assert!(state.motion.detail_frame(settled).is_some());
+    assert_eq!(
+        shift_stage_width_for_drawer(Some(692.0), false),
+        Some(1000.0)
+    );
+    assert_eq!(shift_stage_width_for_drawer(None, true), None);
 
-    // reset_server_data clears all motion clocks.
-    state.reset_server_data();
-    assert!(state.motion.stage_frame(settled).is_none());
-    assert!(state.motion.detail_frame(settled).is_none());
-    assert!(state.motion.toast_frame(settled).is_none());
+    let vp = 1360.0_f32;
+    let raw_outer = vp - SIDEBAR_WIDTH_PX - CARD_RIGHT_MARGIN_PX;
+    assert_eq!(
+        cold_card_width(vp, true, false),
+        raw_outer - 2.0 * CARD_BORDER_PX
+    );
+    assert_eq!(
+        cold_card_width(vp, true, true),
+        raw_outer - RIGHT_DRAWER_OUTER_PX - 2.0 * CARD_BORDER_PX
+    );
 }

@@ -1,60 +1,113 @@
 //! Borderless `300px` right Queue / Lyrics column sitting directly on the
-//! ambient Acrylic shell with `text_tab` switcher and borderless controls.
+//! ambient Acrylic shell. Static header + now-strip stay inside the cached
+//! `DrawerPaneView`, while `LyricsView` and the gliding tab-underline `RailView`
+//! mount as root-level siblings in `window_chrome`.
 
 use crate::app::TimbreApp;
 use crate::app::art_cache::ArtSize;
 use crate::app::cover_art::render_cover_box;
 use crate::app::ellipsis::EllipsisExt;
-use crate::app::motion::EnterFrame;
-use crate::app::motion_layer::{cached_unless, enter_layer};
-use crate::app::widgets::{
-    borderless_icon_button, render_equalizer_bars, secondary_icon_button, text_tab_with_underline,
-};
+use crate::app::motion::TEXT_TAB_UNDERLINE_WIDTH_PX;
+use crate::app::widgets::{borderless_icon_button, render_equalizer_bars};
 use crate::icons::Icon;
 use crate::theme::ThemeTokens;
-use crate::views::cached_fill;
-use gpui::{AnyElement, AnyView, Context, FontWeight, div, prelude::*, px};
+use crate::views::{DrawerTabProbe, cached_fill};
+use gpui::{
+    AnyElement, AnyView, Context, ElementId, FontWeight, SharedString, canvas, div, prelude::*, px,
+};
+use std::cell::Cell;
+use std::rc::Rc;
 use timbre_client_core::RightTab;
 use timbre_client_kernel::PlaybackState;
 
+pub(crate) const DRAWER_HEADER_HEIGHT_PX: f32 = 56.0;
+pub(crate) const DRAWER_NOW_STRIP_HEIGHT_PX: f32 = 56.0;
+
 impl TimbreApp {
-    pub(crate) fn render_right_drawer(
+    /// Render the cached portion of the right drawer (`Queue` renders full
+    /// height; `Lyrics` renders header + optional `56px` now-strip only).
+    pub(crate) fn render_right_drawer_pane(
         &mut self,
-        tab_frame: Option<EnterFrame>,
-        underline_w: f32,
-        fading: bool,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let active_tab = self.state.right_tab;
-        let header = self.render_drawer_header(active_tab, underline_w, tokens, cx);
-        let body = match active_tab {
-            RightTab::Queue => self.render_queue_panel(tokens, cx).into_any_element(),
-            RightTab::Lyrics => self
-                .render_lyrics_panel(fading, tokens, cx)
-                .into_any_element(),
-        };
+        let header = self.render_drawer_header(active_tab, tokens, cx);
+        let probe_slot = Rc::clone(&self.drawer_tab_probe);
+        let origin_probe = canvas(
+            move |bounds, _, _| {
+                let mut probe = probe_slot.get();
+                probe.pane_origin_x = f32::from(bounds.origin.x);
+                probe.pane_origin_y = f32::from(bounds.origin.y);
+                probe_slot.set(probe);
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .inset_0();
 
-        div()
+        let mut pane = div()
+            .relative()
             .size_full()
             .flex()
             .flex_col()
             .overflow_hidden()
-            .child(header)
-            .child(
-                div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .w_full()
-                    .overflow_hidden()
-                    .child(enter_layer(tab_frame).size_full().child(body)),
-            )
+            .child(origin_probe)
+            .child(header);
+
+        match active_tab {
+            RightTab::Queue => {
+                pane = pane.child(
+                    div()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .w_full()
+                        .overflow_hidden()
+                        .child(self.render_queue_panel(tokens, cx)),
+                );
+            }
+            RightTab::Lyrics => {
+                if let Some(strip) = self.render_side_now_strip(tokens, cx) {
+                    pane = pane.child(strip);
+                }
+            }
+        }
+        pane
+    }
+
+    /// Render the root-level Lyrics body mounted below `DrawerPaneView` so
+    /// playing lyrics repaints never invalidate the cached drawer header.
+    pub(crate) fn render_drawer_lyrics_body(&self, tokens: &ThemeTokens) -> AnyElement {
+        if self.state.playback.has_lyrics {
+            div()
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .px(px(14.0))
+                .py(px(10.0))
+                .child(AnyView::from(self.drawer_lyrics.clone()).cached(cached_fill()))
+                .into_any_element()
+        } else {
+            div()
+                .flex_1()
+                .min_h(px(0.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .p(px(20.0))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(tokens.ink_faint)
+                        .child("No lyrics available for this song"),
+                )
+                .into_any_element()
+        }
     }
 
     fn render_drawer_header(
         &self,
         active_tab: RightTab,
-        underline_w: f32,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -95,13 +148,18 @@ impl TimbreApp {
         };
 
         div()
-            .h(px(56.0))
+            .h(px(DRAWER_HEADER_HEIGHT_PX))
             .px(px(12.0))
             .flex_shrink_0()
             .flex()
             .items_center()
             .justify_between()
-            .child(render_drawer_tabs(active_tab, underline_w, tokens, cx))
+            .child(render_drawer_tabs(
+                active_tab,
+                &self.drawer_tab_probe,
+                tokens,
+                cx,
+            ))
             .child(
                 div()
                     .flex()
@@ -125,68 +183,6 @@ impl TimbreApp {
             .into_any_element()
     }
 
-    fn render_lyrics_panel(
-        &self,
-        fading: bool,
-        tokens: &ThemeTokens,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let now_strip = self.render_side_now_strip(tokens, cx);
-
-        let lyrics_body = if self.state.playback.has_lyrics {
-            div()
-                .flex_1()
-                .min_h(px(0.0))
-                .w_full()
-                .px(px(14.0))
-                .py(px(10.0))
-                .child(cached_unless(
-                    AnyView::from(self.drawer_lyrics.clone()),
-                    cached_fill(),
-                    fading,
-                ))
-                .into_any_element()
-        } else {
-            div()
-                .flex_1()
-                .min_h(px(0.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .p(px(20.0))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(tokens.ink_faint)
-                        .child("No lyrics available for this song"),
-                )
-                .into_any_element()
-        };
-
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .when_some(now_strip, gpui::ParentElement::child)
-            .child(lyrics_body)
-            .child(
-                div().px(px(12.0)).py(px(10.0)).flex_shrink_0().child(
-                    secondary_icon_button(
-                        "side-open-expand",
-                        Icon::Expand,
-                        "Open full stage",
-                        false,
-                        tokens,
-                    )
-                    .w_full()
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.toggle_expand(Some(true), window, cx);
-                    })),
-                ),
-            )
-            .into_any_element()
-    }
-
     fn render_side_now_strip(
         &self,
         tokens: &ThemeTokens,
@@ -203,6 +199,7 @@ impl TimbreApp {
         };
         Some(
             div()
+                .h(px(DRAWER_NOW_STRIP_HEIGHT_PX))
                 .px(px(12.0))
                 .py(px(8.0))
                 .flex_shrink_0()
@@ -247,7 +244,7 @@ impl TimbreApp {
 
 fn render_drawer_tabs(
     active_tab: RightTab,
-    underline_w: f32,
+    probe_cell: &Rc<Cell<DrawerTabProbe>>,
     tokens: &ThemeTokens,
     cx: &mut Context<TimbreApp>,
 ) -> AnyElement {
@@ -256,11 +253,12 @@ fn render_drawer_tabs(
         .items_center()
         .gap(px(8.0))
         .child(
-            text_tab_with_underline(
+            drawer_text_tab(
                 "drawer-tab-queue",
                 "Queue",
                 active_tab == RightTab::Queue,
-                underline_w,
+                Rc::clone(probe_cell),
+                false,
                 tokens,
             )
             .on_click(cx.listener(|this, _, _, cx| {
@@ -268,11 +266,12 @@ fn render_drawer_tabs(
             })),
         )
         .child(
-            text_tab_with_underline(
+            drawer_text_tab(
                 "drawer-tab-lyrics",
                 "Lyrics",
                 active_tab == RightTab::Lyrics,
-                underline_w,
+                Rc::clone(probe_cell),
+                true,
                 tokens,
             )
             .on_click(cx.listener(|this, _, _, cx| {
@@ -280,4 +279,65 @@ fn render_drawer_tabs(
             })),
         )
         .into_any_element()
+}
+
+fn drawer_text_tab(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    selected: bool,
+    probe_cell: Rc<Cell<DrawerTabProbe>>,
+    is_lyrics: bool,
+    tokens: &ThemeTokens,
+) -> gpui::Stateful<gpui::Div> {
+    let fg = if selected {
+        tokens.ink_primary
+    } else {
+        tokens.ink_secondary
+    };
+    let weight = if selected {
+        FontWeight::SEMIBOLD
+    } else {
+        FontWeight::MEDIUM
+    };
+    let underline_probe = canvas(
+        move |bounds, _, _| {
+            let mut probe = probe_cell.get();
+            let center_local_x = f32::from(bounds.origin.x) + f32::from(bounds.size.width) * 0.5
+                - probe.pane_origin_x;
+            probe.underline_local_y = f32::from(bounds.origin.y) - probe.pane_origin_y;
+            if is_lyrics {
+                probe.lyrics_local_x = center_local_x;
+                probe.valid = true;
+            } else {
+                probe.queue_local_x = center_local_x;
+            }
+            probe_cell.set(probe);
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .inset_0();
+
+    div()
+        .id(id)
+        .px(px(6.0))
+        .pt(px(6.0))
+        .pb(px(2.0))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(4.0))
+        .text_size(px(13.0))
+        .font_weight(weight)
+        .text_color(fg)
+        .cursor_pointer()
+        .hover(|s| s.text_color(tokens.ink_primary))
+        .child(label.into())
+        .child(
+            div()
+                .relative()
+                .w(px(TEXT_TAB_UNDERLINE_WIDTH_PX))
+                .h(px(2.0))
+                .child(underline_probe),
+        )
 }

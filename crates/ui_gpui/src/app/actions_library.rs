@@ -69,7 +69,8 @@ impl TimbreApp {
                             && let Some(root) = app.state.catalog.folder_roots.first()
                         {
                             let fid = root.folder_id.clone();
-                            app.action_open_folder(fid, false, cx);
+                            let name = root.name.clone();
+                            app.action_open_folder(fid, Some(name), false, cx);
                         }
                         cx.notify();
                     }

@@ -294,7 +294,7 @@ impl TimbreApp {
             .connected_server
             .as_ref()
             .map(|s| s.server_id.clone());
-        let session = self.playback.snapshot_session(
+        let mut session = self.playback.snapshot_session(
             server_id.clone(),
             pos_ms,
             self.state.theme,
@@ -303,6 +303,7 @@ impl TimbreApp {
             self.state.right_tab,
             self.state.playback.selected_output_device_id.clone(),
         );
+        session.reduce_motion = self.state.reduce_motion;
         self.host.save_ui_prefs(&UiPrefs {
             servers: self.state.connection.saved_servers.clone(),
             last_server_id: server_id,

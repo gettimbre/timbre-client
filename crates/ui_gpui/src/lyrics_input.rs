@@ -1,0 +1,127 @@
+//! Pointer and wheel interaction state (`ManualScrollState`) for
+//! `SpringLyricsElement`: click-to-seek and temporary manual wheel override.
+
+use crate::lyrics_paint::resolve_clicked_timestamp;
+use crate::scrubber_element::SeekCallback;
+use gpui::{
+    DispatchPhase, EntityId, Hitbox, MouseButton, MouseDownEvent, ScrollWheelEvent, Window, px,
+};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+use timbre_client_kernel::PlaybackClock;
+
+const MANUAL_SCROLL_RESUME_MS: u64 = 4_000;
+
+pub(crate) struct ManualScrollState {
+    pub(crate) offset_bits: AtomicU32,
+    pub(crate) active: AtomicBool,
+    pub(crate) last_scroll_ms: AtomicU64,
+    pub(crate) max_scroll_bits: AtomicU32,
+}
+
+impl ManualScrollState {
+    pub(crate) fn new() -> Self {
+        Self {
+            offset_bits: AtomicU32::new(0),
+            active: AtomicBool::new(false),
+            last_scroll_ms: AtomicU64::new(0),
+            max_scroll_bits: AtomicU32::new(0),
+        }
+    }
+
+    pub(crate) fn reset(&self) {
+        self.offset_bits.store(0, Ordering::Release);
+        self.active.store(false, Ordering::Release);
+        self.last_scroll_ms.store(0, Ordering::Release);
+    }
+
+    pub(crate) fn load_f32(slot: &AtomicU32) -> f32 {
+        let val = f32::from_bits(slot.load(Ordering::Acquire));
+        if val.is_finite() { val } else { 0.0 }
+    }
+
+    pub(crate) fn store_f32(slot: &AtomicU32, val: f32) {
+        let safe = if val.is_finite() { val } else { 0.0 };
+        slot.store(safe.to_bits(), Ordering::Release);
+    }
+}
+
+pub(crate) fn is_manual_scroll_active(manual: &ManualScrollState, synced: bool) -> bool {
+    if !synced {
+        return true;
+    }
+    if !manual.active.load(Ordering::Acquire) {
+        return false;
+    }
+    let since = unix_now_ms().saturating_sub(manual.last_scroll_ms.load(Ordering::Acquire));
+    if since < MANUAL_SCROLL_RESUME_MS {
+        return true;
+    }
+    manual.active.store(false, Ordering::Release);
+    false
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "lyrics pointer listeners need view id, hitbox, click targets, scroll state, clock, callback, and line height"
+)]
+pub(crate) fn register_lyrics_listeners(
+    window: &mut Window,
+    view_id: EntityId,
+    hitbox: Hitbox,
+    hit_targets: Vec<(u64, f32, f32)>,
+    manual_scroll: Arc<ManualScrollState>,
+    seek_clock: Arc<PlaybackClock>,
+    seek_cb: Option<SeekCallback>,
+    line_height_px: f32,
+) {
+    let wheel_hitbox = hitbox.clone();
+    let wheel_scroll = Arc::clone(&manual_scroll);
+    window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
+        if phase != DispatchPhase::Bubble || !wheel_hitbox.is_hovered(window) {
+            return;
+        }
+        let delta_y = f32::from(event.delta.pixel_delta(px(line_height_px)).y);
+        if !delta_y.is_finite() || delta_y.abs() < 0.01 {
+            return;
+        }
+        let max_scroll = ManualScrollState::load_f32(&wheel_scroll.max_scroll_bits).max(0.0);
+        let cur = ManualScrollState::load_f32(&wheel_scroll.offset_bits);
+        ManualScrollState::store_f32(
+            &wheel_scroll.offset_bits,
+            (cur - delta_y).clamp(0.0, max_scroll),
+        );
+        wheel_scroll.active.store(true, Ordering::Release);
+        wheel_scroll
+            .last_scroll_ms
+            .store(unix_now_ms(), Ordering::Release);
+        cx.stop_propagation();
+        cx.notify(view_id);
+    });
+
+    window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+        if phase != DispatchPhase::Bubble
+            || event.button != MouseButton::Left
+            || !hitbox.is_hovered(window)
+        {
+            return;
+        }
+        if let Some(start_ms) = resolve_clicked_timestamp(&hit_targets, f32::from(event.position.y))
+        {
+            manual_scroll.active.store(false, Ordering::Release);
+            if let Some(cb) = &seek_cb {
+                cb(start_ms, cx);
+            } else {
+                seek_clock.seek_ms(start_ms);
+            }
+            cx.notify(view_id);
+        }
+    });
+}
+
+fn unix_now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}

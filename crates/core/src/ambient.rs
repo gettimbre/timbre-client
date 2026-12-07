@@ -55,6 +55,12 @@ impl AmbientField {
         self.current_stops
     }
 
+    /// Snap the current blended stops immediately to the target palette for
+    /// `(theme, song_palette)` so explicit theme switches never smear across modes.
+    pub fn snap_to(&mut self, theme: ThemeMode, song_palette: Option<SmokedPalette>) {
+        self.current_stops = palette_to_f32(target_palette(theme, song_palette));
+    }
+
     /// Advance color crossfade by `dt_secs` and render the field at `time_secs`
     /// in RGBA8 byte order.
     pub fn render_rgba(
@@ -103,12 +109,7 @@ impl AmbientField {
         alpha: u8,
     ) -> &[u8] {
         let is_light = theme == ThemeMode::Light;
-        let target = match theme {
-            ThemeMode::Light => SmokedPalette::MONO_LIGHT,
-            ThemeMode::Song => song_palette.map_or(SmokedPalette::MONO_DARK, SmokedPalette::velvet),
-            ThemeMode::Mono => SmokedPalette::MONO_DARK,
-        };
-        let target_f = palette_to_f32(target);
+        let target_f = palette_to_f32(target_palette(theme, song_palette));
         let safe_dt = if dt_secs.is_finite() && dt_secs > 0.0 {
             dt_secs.min(MAX_STEP_DT)
         } else {
@@ -130,6 +131,15 @@ impl AmbientField {
         let base_stops = resolve_base_stops(theme, self.current_stops[0]);
         paint_field(&mut self.pixels, &blobs, base_stops, is_light, bgra, alpha);
         &self.pixels
+    }
+}
+
+/// Resolve the target 3-stop ambient palette for `(theme, song_palette)`.
+pub fn target_palette(theme: ThemeMode, song_palette: Option<SmokedPalette>) -> SmokedPalette {
+    match theme {
+        ThemeMode::Light => SmokedPalette::MONO_LIGHT,
+        ThemeMode::Song => song_palette.map_or(SmokedPalette::MONO_DARK, SmokedPalette::velvet),
+        ThemeMode::Mono => SmokedPalette::MONO_DARK,
     }
 }
 
@@ -378,14 +388,11 @@ mod tests {
         assert!((stops[2][0] - f32::from(expected.stops[2].r)).abs() < 2.0);
 
         let mut translucent = AmbientField::new();
-        let bgra_dark = translucent
-            .render_bgra_with_alpha(ThemeMode::Mono, None, 1.5, 0.033, 202)
-            .to_vec();
+        let bgra_dark = translucent.render_bgra_with_alpha(ThemeMode::Mono, None, 1.5, 0.033, 202);
         assert_eq!(bgra_dark.len(), AMBIENT_BYTE_LEN);
         assert!(bgra_dark.as_chunks::<4>().0.iter().all(|px| px[3] == 202));
-        let bgra_light = translucent
-            .render_bgra_with_alpha(ThemeMode::Light, None, 1.5, 0.033, 238)
-            .to_vec();
+        let bgra_light =
+            translucent.render_bgra_with_alpha(ThemeMode::Light, None, 1.5, 0.033, 238);
         assert!(bgra_light.as_chunks::<4>().0.iter().all(|px| px[3] == 238));
     }
 }

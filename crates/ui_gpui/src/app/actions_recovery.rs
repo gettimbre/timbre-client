@@ -29,6 +29,7 @@ impl TimbreApp {
                     Ok(summary) => {
                         app.state.connection.last_sync = Some(summary);
                         app.state.recovery.full_page = None;
+                        app.sync_sidebar_rail(Instant::now(), cx);
                         app.art_cache.update(cx, |cache, _| cache.clear_missing());
                         app.action_refresh_library(cx);
                     }
@@ -94,6 +95,7 @@ impl TimbreApp {
         match action {
             RecoveryAction::RetryConnection => {
                 self.state.recovery.full_page = None;
+                self.sync_sidebar_rail(Instant::now(), cx);
                 self.state.clear_toast();
                 if self.state.connection.connected_server.is_some()
                     && !self.state.connection.offline_mode
@@ -116,6 +118,7 @@ impl TimbreApp {
             }
             RecoveryAction::PlayOffline { .. } => {
                 self.state.recovery.full_page = None;
+                self.sync_sidebar_rail(Instant::now(), cx);
                 let target_id = self
                     .state
                     .connection
@@ -142,6 +145,7 @@ impl TimbreApp {
             }
             RecoveryAction::ScanLibrary | RecoveryAction::RetryScan => {
                 self.state.recovery.full_page = None;
+                self.sync_sidebar_rail(Instant::now(), cx);
                 self.action_trigger_scan(false, cx);
             }
             RecoveryAction::BackToAlbums => {
@@ -149,6 +153,7 @@ impl TimbreApp {
             }
             RecoveryAction::ClearSearch => {
                 self.state.recovery.full_page = None;
+                self.sync_sidebar_rail(Instant::now(), cx);
                 self.state.search_query.clear();
                 self.state.catalog.cached_search = None;
                 self.search_input
@@ -202,8 +207,8 @@ impl TimbreApp {
                     })
             })
             .unwrap_or_else(|| "https://127.0.0.1:4533".to_owned());
-        self.state
-            .apply_failure(failure, &fallback_url, Instant::now());
+        self.state.apply_failure(failure, &fallback_url);
+        self.sync_sidebar_rail(Instant::now(), cx);
         self.sync_leaf_views(cx);
         cx.notify();
     }

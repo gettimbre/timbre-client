@@ -13,7 +13,7 @@ pub mod search;
 pub mod sphere;
 pub mod sync;
 
-pub use ambient::{AMBIENT_BYTE_LEN, AMBIENT_HEIGHT, AMBIENT_WIDTH, AmbientField};
+pub use ambient::{AMBIENT_BYTE_LEN, AMBIENT_HEIGHT, AMBIENT_WIDTH, AmbientField, target_palette};
 pub use lyrics::{
     DEFAULT_SPRING_DAMPING, DEFAULT_SPRING_STIFFNESS, LyricsEngine, SpringScroll, WordProgress,
     viewport_edge_alpha,

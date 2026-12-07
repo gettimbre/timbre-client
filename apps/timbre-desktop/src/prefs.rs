@@ -48,6 +48,7 @@ pub(crate) fn from_storage(record: ClientPrefsRecord) -> UiPrefs {
         output_device_id: record.output_device_id,
         replay_gain_mode: ReplayGainMode::parse(&record.replay_gain_mode)
             .unwrap_or(ReplayGainMode::Track),
+        reduce_motion: record.reduce_motion,
     };
     UiPrefs {
         servers,
@@ -91,5 +92,6 @@ pub(crate) fn to_storage(prefs: &UiPrefs) -> ClientPrefsRecord {
         position_ms: prefs.session.position_ms,
         shuffle: prefs.session.shuffle,
         repeat: prefs.session.repeat.as_str().to_owned(),
+        reduce_motion: prefs.session.reduce_motion,
     }
 }

@@ -14,6 +14,7 @@ pub struct AmbientView {
     theme: ThemeMode,
     song_palette: Option<SmokedPalette>,
     animate: bool,
+    snap_palette: bool,
     #[cfg(all(test, feature = "spike"))]
     renders: Arc<AtomicU64>,
 }
@@ -25,6 +26,7 @@ impl AmbientView {
             theme,
             song_palette,
             animate,
+            snap_palette: false,
             #[cfg(all(test, feature = "spike"))]
             renders: Arc::new(AtomicU64::new(0)),
         }
@@ -51,6 +53,14 @@ impl AmbientView {
         self.animate = animate;
         cx.notify();
     }
+    /// Configure whether Aura palette changes snap immediately (reduced motion).
+    pub fn set_snap_palette(&mut self, snap_palette: bool, cx: &mut Context<Self>) {
+        if self.snap_palette == snap_palette {
+            return;
+        }
+        self.snap_palette = snap_palette;
+        cx.notify();
+    }
 }
 
 impl Render for AmbientView {
@@ -59,6 +69,7 @@ impl Render for AmbientView {
         self.renders.fetch_add(1, Ordering::Relaxed);
         AmbientGradientElement::new("ambient-bg", self.theme, self.song_palette)
             .animate(self.animate)
+            .snap_palette(self.snap_palette)
     }
 }
 

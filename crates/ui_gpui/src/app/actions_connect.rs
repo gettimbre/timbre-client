@@ -5,6 +5,7 @@ use crate::app::state::PendingTlsPrompt;
 use crate::host::{ConnectParams, ConnectedSession, derive_server_id};
 use crate::log_events::THEME_CHANGED;
 use gpui::{Context, Window};
+use std::time::Instant;
 use timbre_client_core::{RecoveryContext, RecoveryRouter, RecoverySurface};
 use timbre_client_kernel::{
     AuthCredential, AuthMode, ClientFailure, Level, LogValue, Secret, ServerId, ThemeMode,
@@ -21,6 +22,16 @@ impl TimbreApp {
             THEME_CHANGED,
             &[("theme", theme.label().log_value())],
         );
+        self.sync_leaf_views(cx);
+        self.persist_ui_prefs();
+        cx.notify();
+    }
+
+    pub(crate) fn action_set_reduce_motion(&mut self, reduce: bool, cx: &mut Context<Self>) {
+        if self.state.reduce_motion == reduce {
+            return;
+        }
+        self.state.reduce_motion = reduce;
         self.sync_leaf_views(cx);
         self.persist_ui_prefs();
         cx.notify();
@@ -310,6 +321,7 @@ impl TimbreApp {
         self.state.clear_toast();
         self.state.connection.onboarding_status = None;
         self.state.needs_root_focus = true;
+        self.sync_sidebar_rail(Instant::now(), cx);
         self.action_refresh_library(cx);
         if !session.offline {
             self.action_poll_scan_status(cx);

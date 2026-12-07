@@ -38,11 +38,11 @@ mod favorites;
 mod folders;
 mod init;
 mod init_leaves;
-mod layout;
+pub mod layout;
 pub mod motion;
-mod motion_layer;
 mod onboarding;
 mod playlists;
+mod playlists_header;
 mod recovery;
 mod recovery_tls;
 mod search;
@@ -65,14 +65,13 @@ mod window_chrome;
 
 use crate::app::art_cache::ArtGpuCache;
 use crate::app::cached_panes::{DrawerPaneView, OverlayHostView, SidebarPaneView, StagePaneView};
-use crate::app::motion::EnterFrame;
 use crate::app::state::{AppViewState, Route, ShortcutAction, resolve_shortcut};
 use crate::app::text_input::TextInput;
 use crate::host::AppHost;
 use crate::theme::{ThemeTokens, tokens_for_with_palette};
 use crate::views::{
-    AmbientView, ClockLabelView, LyricsView, ScrubberView, SphereView, VolumeSliderView,
-    cached_fill,
+    AmbientView, ClockLabelView, DrawerTabProbe, LyricsView, RailView, ScrubberView,
+    SidebarNavProbe, SphereView, VolumeSliderView, cached_fill,
 };
 use gpui::{
     AnyElement, AnyView, Context, Entity, FocusHandle, KeyDownEvent, Render, ScrollHandle,
@@ -100,6 +99,10 @@ pub struct TimbreApp {
     pub(crate) stage_pane: Entity<StagePaneView>,
     pub(crate) drawer_pane: Entity<DrawerPaneView>,
     pub(crate) overlay_host: Entity<OverlayHostView>,
+    pub(crate) sidebar_rail: Entity<RailView>,
+    pub(crate) drawer_rail: Entity<RailView>,
+    pub(crate) sidebar_nav_probe: Rc<Cell<SidebarNavProbe>>,
+    pub(crate) drawer_tab_probe: Rc<Cell<DrawerTabProbe>>,
     pub(crate) measured_stage_width_px: Rc<Cell<Option<f32>>>,
     pub(crate) ambient: Entity<AmbientView>,
     pub(crate) brand_sphere: Entity<SphereView>,
@@ -258,20 +261,16 @@ impl TimbreApp {
     pub(crate) fn render_main_stage(
         &mut self,
         window: &mut Window,
-        stage_fading: bool,
-        detail_frame: Option<EnterFrame>,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if let Some(full) = self.state.recovery.full_page.as_ref() {
             return self
-                .render_full_page_recovery(full, stage_fading, tokens, cx)
+                .render_full_page_recovery(full, tokens, cx)
                 .into_any_element();
         }
         match &self.state.route {
-            Route::Albums { detail: Some(_) } => {
-                self.render_album_detail_stage(detail_frame, tokens, cx)
-            }
+            Route::Albums { detail: Some(_) } => self.render_album_detail_stage(tokens, cx),
             Route::Albums { detail: None } => self
                 .render_albums_view(window, tokens, cx)
                 .into_any_element(),
@@ -279,19 +278,15 @@ impl TimbreApp {
                 .render_tracks_view(window, tokens, cx)
                 .into_any_element(),
             Route::Artists => self
-                .render_artists_view(window, detail_frame, tokens, cx)
+                .render_artists_view(window, tokens, cx)
                 .into_any_element(),
-            Route::Folders => self
-                .render_folders_view(stage_fading, tokens, cx)
-                .into_any_element(),
+            Route::Folders => self.render_folders_view(tokens, cx).into_any_element(),
             Route::Favorites => self
                 .render_favorites_view(window, tokens, cx)
                 .into_any_element(),
-            Route::Playlists => self
-                .render_playlists_view(detail_frame, tokens, cx)
-                .into_any_element(),
+            Route::Playlists => self.render_playlists_view(tokens, cx).into_any_element(),
             Route::Search => self
-                .render_search_view(window, stage_fading, tokens, cx)
+                .render_search_view(window, tokens, cx)
                 .into_any_element(),
         }
     }
@@ -325,7 +320,7 @@ impl Render for TimbreApp {
                     div()
                         .flex_1()
                         .min_h(px(0.0))
-                        .child(self.render_full_page_recovery(full, false, &tokens, cx)),
+                        .child(self.render_full_page_recovery(full, &tokens, cx)),
                 )
                 .into_any_element()
         } else {
@@ -353,7 +348,12 @@ impl Render for TimbreApp {
             || self.state.recovery.toast.is_some()
             || self.state.recovery.tls_prompt.is_some();
         if has_overlay {
-            root = root.child(div().absolute().inset_0().child(self.overlay_host.clone()));
+            root = root.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(AnyView::from(self.overlay_host.clone())),
+            );
         }
         root
     }

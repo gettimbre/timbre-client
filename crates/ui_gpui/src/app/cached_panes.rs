@@ -1,55 +1,55 @@
 //! Cached workspace pane wrapper views (`SidebarPaneView`, `StagePaneView`,
-//! `DrawerPaneView`) plus the uncached `OverlayHostView` so animating surfaces
-//! only notify their own view and settled windows request zero frames.
+//! `DrawerPaneView`) plus the uncached `OverlayHostView`. None of these views
+//! host animating descendants or request animation frames, so cached subtrees
+//! rebuild only on discrete state changes.
 
 use crate::app::TimbreApp;
-use crate::app::motion_layer::enter_layer;
 use gpui::{Context, Render, WeakEntity, Window, canvas, div, prelude::*, px};
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Instant;
+#[cfg(all(test, feature = "spike"))]
+use std::sync::Arc;
+#[cfg(all(test, feature = "spike"))]
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Cached left sidebar pane wrapper observing `TimbreApp` state updates.
 pub(crate) struct SidebarPaneView {
     app: WeakEntity<TimbreApp>,
+    #[cfg(all(test, feature = "spike"))]
+    pub(crate) renders: Arc<AtomicU64>,
 }
 
 impl SidebarPaneView {
     pub(crate) fn new(app: WeakEntity<TimbreApp>) -> Self {
-        Self { app }
+        Self {
+            app,
+            #[cfg(all(test, feature = "spike"))]
+            renders: Arc::new(AtomicU64::new(0)),
+        }
     }
 }
 
 impl Render for SidebarPaneView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(all(test, feature = "spike"))]
+        self.renders.fetch_add(1, Ordering::Relaxed);
         let Some(app_entity) = self.app.upgrade() else {
             return div().size_full().into_any_element();
         };
-        let now = Instant::now();
         app_entity.update(cx, |app, cx| {
-            let active_idx = app
-                .state
-                .recovery
-                .full_page
-                .is_none()
-                .then(|| app.state.nav_section().sidebar_index())
-                .flatten();
-            let ind_frame =
-                active_idx.and_then(|idx| app.state.motion.indicator_frame_for(idx, now));
-            if ind_frame.is_some() {
-                window.request_animation_frame();
-            }
             let tokens = app.theme_tokens(cx);
-            app.render_sidebar(ind_frame, &tokens, cx)
+            app.render_sidebar(&tokens, cx)
         })
     }
 }
 
-/// Cached main workspace stage wrapper that applies route entrance motion and
-/// captures live painted card width for responsive column grids.
+/// Cached main workspace stage wrapper capturing live painted card width for
+/// responsive column grids.
 pub(crate) struct StagePaneView {
     app: WeakEntity<TimbreApp>,
     measured_width_px: Rc<Cell<Option<f32>>>,
+    #[cfg(all(test, feature = "spike"))]
+    pub(crate) renders: Arc<AtomicU64>,
 }
 
 impl StagePaneView {
@@ -60,26 +60,22 @@ impl StagePaneView {
         Self {
             app,
             measured_width_px,
+            #[cfg(all(test, feature = "spike"))]
+            renders: Arc::new(AtomicU64::new(0)),
         }
     }
 }
 
 impl Render for StagePaneView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(all(test, feature = "spike"))]
+        self.renders.fetch_add(1, Ordering::Relaxed);
         let Some(app_entity) = self.app.upgrade() else {
             return div().size_full().into_any_element();
         };
-        let now = Instant::now();
-        let (stage_frame, stage) = app_entity.update(cx, |app, cx| {
-            let frame = app.state.motion.stage_frame(now);
-            let fading = app.state.motion.stage_fading(now);
-            let detail_frame = app.state.motion.detail_frame(now);
-            if app.state.motion.stage_busy(now) {
-                window.request_animation_frame();
-            }
+        let stage = app_entity.update(cx, |app, cx| {
             let tokens = app.theme_tokens(cx);
-            let body = app.render_main_stage(window, fading, detail_frame, &tokens, cx);
-            (frame, body)
+            app.render_main_stage(window, &tokens, cx)
         });
         let width_slot = Rc::clone(&self.measured_width_px);
         let stage_weak = cx.weak_entity();
@@ -110,7 +106,7 @@ impl Render for StagePaneView {
             .overflow_hidden()
             .child(probe)
             .child(
-                enter_layer(stage_frame)
+                div()
                     .size_full()
                     .min_w(px(0.0))
                     .min_h(px(0.0))
@@ -122,48 +118,41 @@ impl Render for StagePaneView {
 }
 
 /// Cached right Queue / Lyrics drawer wrapper observing `TimbreApp` updates.
+/// On the Lyrics tab this renders only the static header + optional now-strip,
+/// while the animating `LyricsView` sits as a root-level sibling below it.
 pub(crate) struct DrawerPaneView {
     app: WeakEntity<TimbreApp>,
+    #[cfg(all(test, feature = "spike"))]
+    pub(crate) renders: Arc<AtomicU64>,
 }
 
 impl DrawerPaneView {
     pub(crate) fn new(app: WeakEntity<TimbreApp>) -> Self {
-        Self { app }
+        Self {
+            app,
+            #[cfg(all(test, feature = "spike"))]
+            renders: Arc::new(AtomicU64::new(0)),
+        }
     }
 }
 
 impl Render for DrawerPaneView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(all(test, feature = "spike"))]
+        self.renders.fetch_add(1, Ordering::Relaxed);
         let Some(app_entity) = self.app.upgrade() else {
             return div().size_full().into_any_element();
         };
-        let now = Instant::now();
-        let (open_frame, drawer) = app_entity.update(cx, |app, cx| {
-            let open_frame = app.state.motion.drawer_open_frame(now);
-            let tab_frame = app.state.motion.drawer_tab_frame(now);
-            let underline_w = app.state.motion.drawer_underline_width(now);
-            let fading = app.state.motion.drawer_fading(now);
-            if app.state.motion.drawer_busy(now) {
-                window.request_animation_frame();
-            }
+        app_entity.update(cx, |app, cx| {
             let tokens = app.theme_tokens(cx);
-            let el = app
-                .render_right_drawer(tab_frame, underline_w, fading, &tokens, cx)
-                .into_any_element();
-            (open_frame, el)
-        });
-
-        div()
-            .size_full()
-            .overflow_hidden()
-            .child(enter_layer(open_frame).size_full().child(drawer))
-            .into_any_element()
+            app.render_right_drawer_pane(&tokens, cx).into_any_element()
+        })
     }
 }
 
-/// Uncached floating overlay host for Settings, recovery toasts, and TLS modals
-/// so overlay entrance frames only notify this view without rebuilding cached
-/// sidebar, stage, or drawer panes.
+/// Uncached floating overlay host for Settings, recovery toasts, and TLS modals.
+/// Mounted via `AnyView::from(...)` so overlay paints never inherit `TimbreApp`
+/// as their current view.
 pub(crate) struct OverlayHostView {
     app: WeakEntity<TimbreApp>,
 }
@@ -175,33 +164,20 @@ impl OverlayHostView {
 }
 
 impl Render for OverlayHostView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(app_entity) = self.app.upgrade() else {
             return div().size_full().into_any_element();
         };
-        let now = Instant::now();
         app_entity.update(cx, |app, cx| {
             let connected = app.state.connection.connected_server.is_some();
             let tokens = app.theme_tokens(cx);
-            if app.state.motion.overlay_busy(now) {
-                window.request_animation_frame();
-            }
-            let settings_frame = app.state.motion.settings_frame(now);
-            let toast_frame = app.state.motion.toast_frame(now);
-            let toast_fading = app.state.motion.toast_fading(now);
 
             let mut layer = div().relative().size_full();
             if app.state.settings_open && connected {
-                layer = layer.child(app.render_settings_popover(settings_frame, &tokens, cx));
+                layer = layer.child(app.render_settings_popover(&tokens, cx));
             }
             if let Some(toast) = app.state.recovery.toast.as_ref() {
-                layer = layer.child(app.render_toast_recovery(
-                    toast,
-                    toast_frame,
-                    toast_fading,
-                    &tokens,
-                    cx,
-                ));
+                layer = layer.child(app.render_toast_recovery(toast, &tokens, cx));
             }
             if let Some(tls) = app.state.recovery.tls_prompt.as_ref() {
                 layer = layer.child(app.render_tls_dialog(tls, &tokens, cx));

@@ -5,11 +5,15 @@ pub mod app;
 #[cfg(feature = "spike")]
 mod chrome_views;
 pub mod failures;
+pub mod frame_clock;
 pub mod host;
 pub mod icons;
 pub mod log_events;
 pub mod lyrics_element;
+mod lyrics_input;
 pub mod lyrics_paint;
+#[cfg(all(test, feature = "spike"))]
+mod rail_isolation_test;
 pub mod scrubber_element;
 pub mod sphere_element;
 #[cfg(feature = "spike")]

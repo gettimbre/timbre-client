@@ -179,6 +179,7 @@ pub(crate) fn paint_visible_lines(
     active_line: Option<usize>,
     bounds: Bounds<Pixels>,
     scroll_y: f32,
+    intro_alpha: f32,
     theme: ThemeMode,
     targets: &mut Vec<(u64, f32, f32)>,
     window: &mut Window,
@@ -202,6 +203,10 @@ pub(crate) fn paint_visible_lines(
         if let Some(start_ms) = shaped_line.start_ms {
             targets.push((start_ms, line_top, line_bottom));
         }
+        let glyph_alpha = (edge_alpha * intro_alpha).clamp(0.0, 1.0);
+        if glyph_alpha <= 0.01 {
+            continue;
+        }
 
         let is_active = active_line == Some(line_idx);
         let line_alpha = line_distance_alpha(line_idx, active_line);
@@ -223,7 +228,7 @@ pub(crate) fn paint_visible_lines(
             } else {
                 0.0
             };
-            let color = lyric_word_color(theme, progress, line_alpha, edge_alpha);
+            let color = lyric_word_color(theme, progress, line_alpha, glyph_alpha);
             paint_shaped_word(
                 &word.shaped,
                 vp_left + word.x_offset,

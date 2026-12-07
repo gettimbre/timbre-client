@@ -1,6 +1,7 @@
 //! Zero-rebuild interactive click-and-drag timeline scrubber reading
 //! `Arc<PlaybackClock>`.
 
+use crate::frame_clock::{RepaintSlot, schedule_repaint, scrubber_repaint_interval};
 use crate::theme::tokens_for_with_palette;
 use gpui::{
     App, Bounds, Corners, DispatchPhase, Element, ElementId, EntityId, GlobalElementId, Hitbox,
@@ -10,6 +11,7 @@ use gpui::{
 use std::panic::Location;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Instant;
 use timbre_client_kernel::{PlaybackClock, PlaybackState, SmokedPalette, ThemeMode};
 
 const NO_PREVIEW_MS: u64 = u64::MAX;
@@ -22,11 +24,19 @@ struct ScrubDragState {
     preview_ms: AtomicU64,
 }
 
-impl ScrubDragState {
+struct ScrubElementState {
+    drag: Arc<ScrubDragState>,
+    scheduled: RepaintSlot,
+}
+
+impl ScrubElementState {
     fn new() -> Self {
         Self {
-            dragging: AtomicBool::new(false),
-            preview_ms: AtomicU64::new(NO_PREVIEW_MS),
+            drag: Arc::new(ScrubDragState {
+                dragging: AtomicBool::new(false),
+                preview_ms: AtomicU64::new(NO_PREVIEW_MS),
+            }),
+            scheduled: RepaintSlot::default(),
         }
     }
 }
@@ -130,20 +140,20 @@ impl Element for ScrubberElement {
         _request_layout: &mut Self::RequestLayoutState,
         hitbox: &mut Self::PrepaintState,
         window: &mut Window,
-        _cx: &mut App,
+        cx: &mut App,
     ) {
-        let drag_state = match id {
-            Some(global_id) => window
-                .with_element_state::<Arc<ScrubDragState>, Arc<ScrubDragState>>(
-                    global_id,
-                    |prev, _| {
-                        let st = prev.unwrap_or_else(|| Arc::new(ScrubDragState::new()));
-                        (Arc::clone(&st), st)
-                    },
-                ),
-            None => Arc::new(ScrubDragState::new()),
+        let (drag_state, scheduled_slot) = if let Some(gid) = id {
+            window.with_element_state::<ScrubElementState, (Arc<ScrubDragState>, RepaintSlot)>(
+                gid,
+                |prev, _| {
+                    let st = prev.unwrap_or_else(ScrubElementState::new);
+                    ((Arc::clone(&st.drag), st.scheduled.clone()), st)
+                },
+            )
+        } else {
+            let st = ScrubElementState::new();
+            (st.drag, st.scheduled)
         };
-
         let snap = self.clock.snapshot();
         let is_dragging = drag_state.dragging.load(Ordering::Acquire);
         let preview_ms = drag_state.preview_ms.load(Ordering::Acquire);
@@ -152,41 +162,17 @@ impl Element for ScrubberElement {
         } else {
             self.pending_position_ms
         };
-        let progress = if let Some(target_ms) = override_ms
-            && snap.duration_ms > 0
-        {
-            #[expect(
-                clippy::cast_precision_loss,
-                reason = "scrubber ratio is visual pixel progress clamped to 0.0..=1.0"
-            )]
-            let ratio = target_ms as f32 / snap.duration_ms as f32;
-            if ratio.is_finite() {
-                ratio.clamp(0.0, 1.0)
-            } else {
-                0.0
-            }
-        } else {
-            let raw = snap.progress();
-            if raw.is_finite() {
-                raw.clamp(0.0, 1.0)
-            } else {
-                0.0
-            }
-        };
+        let progress = compute_progress(override_ms, snap.duration_ms, snap.progress());
         let tokens = tokens_for_with_palette(self.theme, self.song_palette);
-
         let origin_x = f32::from(bounds.origin.x);
-        let origin_y = f32::from(bounds.origin.y);
         let width_px = f32::from(bounds.size.width);
-        let height_px = f32::from(bounds.size.height);
         let safe_w = if width_px.is_finite() {
             width_px.max(0.0)
         } else {
             0.0
         };
-
         let track_h = 4.0_f32;
-        let track_y = origin_y + (height_px - track_h) * 0.5;
+        let track_y = f32::from(bounds.origin.y) + (f32::from(bounds.size.height) - track_h) * 0.5;
         let track_bounds = Bounds {
             origin: point(bounds.origin.x, px(track_y)),
             size: size(bounds.size.width, px(track_h)),
@@ -194,7 +180,6 @@ impl Element for ScrubberElement {
         window.paint_quad(
             fill(track_bounds, tokens.scrubber_track).corner_radii(Corners::all(px(2.0))),
         );
-
         let fill_w = (safe_w * progress).clamp(0.0, safe_w);
         if fill_w > 0.5 {
             let fill_bounds = Bounds {
@@ -203,7 +188,6 @@ impl Element for ScrubberElement {
             };
             window.paint_quad(fill(fill_bounds, tokens.accent).corner_radii(Corners::all(px(2.0))));
         }
-
         if snap.duration_ms > 0 && safe_w > 0.5 {
             let thumb_d = 10.0_f32;
             let max_thumb_x = (origin_x + safe_w - thumb_d).max(origin_x);
@@ -217,13 +201,14 @@ impl Element for ScrubberElement {
                     .corner_radii(Corners::all(px(thumb_d * 0.5))),
             );
         }
-
-        if snap.state == PlaybackState::Playing {
+        if is_dragging {
             window.request_animation_frame();
+        } else if snap.state == PlaybackState::Playing {
+            let interval =
+                scrubber_repaint_interval(snap.duration_ms, safe_w, window.scale_factor());
+            schedule_repaint(window, cx, &scheduled_slot, Instant::now() + interval);
         }
-
-        // Capture the owning leaf view during paint because `Window::current_view()`
-        // is only valid during layout/paint, never inside mouse dispatch callbacks.
+        // Capture owning leaf view during paint; `current_view()` is invalid inside mouse callbacks.
         let view_id = window.current_view();
         register_scrub_listeners(
             window,
@@ -235,6 +220,27 @@ impl Element for ScrubberElement {
             origin_x,
             safe_w,
         );
+    }
+}
+
+fn compute_progress(override_ms: Option<u64>, duration_ms: u64, clock_progress: f32) -> f32 {
+    if let Some(target_ms) = override_ms
+        && duration_ms > 0
+    {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "scrubber ratio is visual pixel progress clamped to 0.0..=1.0"
+        )]
+        let ratio = target_ms as f32 / duration_ms as f32;
+        if ratio.is_finite() {
+            ratio.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    } else if clock_progress.is_finite() {
+        clock_progress.clamp(0.0, 1.0)
+    } else {
+        0.0
     }
 }
 

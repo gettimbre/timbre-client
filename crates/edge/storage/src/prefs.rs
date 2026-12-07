@@ -46,6 +46,10 @@ impl SavedServerRecord {
 }
 
 /// Persisted desktop client preferences and playback session snapshot.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "persisted client preferences JSON schema holds independent boolean toggles"
+)]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ClientPrefsRecord {
@@ -77,6 +81,8 @@ pub struct ClientPrefsRecord {
     pub shuffle: bool,
     /// Persisted repeat mode (`"off"`, `"all"`, `"one"`).
     pub repeat: String,
+    /// Suppress optional UI motion when enabled.
+    pub reduce_motion: bool,
 }
 
 impl Default for ClientPrefsRecord {
@@ -96,6 +102,7 @@ impl Default for ClientPrefsRecord {
             position_ms: 0,
             shuffle: false,
             repeat: "off".to_owned(),
+            reduce_motion: false,
         }
     }
 }

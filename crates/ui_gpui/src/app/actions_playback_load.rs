@@ -36,15 +36,12 @@ impl TimbreApp {
         if self.state.connection.offline_mode
             && !self.state.catalog.offline_track_ids.contains(&track.id)
         {
-            self.state.show_toast(
-                ToastRecovery {
-                    sphere_mode: SphereMode::Offline,
-                    title: "Track not downloaded".to_owned(),
-                    detail: "Reconnect online or play a downloaded album while offline.".to_owned(),
-                    actions: vec![RecoveryAction::Dismiss],
-                },
-                Instant::now(),
-            );
+            self.state.show_toast(ToastRecovery {
+                sphere_mode: SphereMode::Offline,
+                title: "Track not downloaded".to_owned(),
+                detail: "Reconnect online or play a downloaded album while offline.".to_owned(),
+                actions: vec![RecoveryAction::Dismiss],
+            });
             self.sync_leaf_views(cx);
             cx.notify();
             return;

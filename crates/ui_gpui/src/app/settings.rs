@@ -3,7 +3,6 @@
 
 use crate::app::TimbreApp;
 use crate::app::ellipsis::EllipsisExt;
-use crate::app::motion::EnterFrame;
 use crate::app::widgets::{borderless_icon_button, popover_shadow};
 use crate::icons::{Icon, icon};
 use crate::theme::ThemeTokens;
@@ -24,15 +23,13 @@ const fn theme_display_label(mode: ThemeMode) -> &'static str {
 impl TimbreApp {
     pub(crate) fn render_settings_popover(
         &self,
-        frame: Option<EnterFrame>,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let appearance_row = self.render_appearance_row(tokens, cx);
         let rg_row = self.render_replay_gain_row(tokens, cx);
+        let motion_row = self.render_motion_row(tokens, cx);
         let dev_list = self.render_output_device_list(tokens, cx);
-        let bottom_px = 84.0 - frame.map_or(0.0, |f| f.dy);
-        let opacity = frame.map_or(1.0, |f| f.opacity);
 
         let border_col = if self.state.theme == ThemeMode::Light {
             tokens.surface_line
@@ -43,9 +40,8 @@ impl TimbreApp {
             .id("settings-popover")
             .occlude()
             .absolute()
-            .bottom(px(bottom_px))
+            .bottom(px(84.0))
             .left(px(16.0))
-            .opacity(opacity)
             .w(px(356.0))
             .p(px(18.0))
             .rounded(px(12.0))
@@ -91,6 +87,14 @@ impl TimbreApp {
                     .gap(px(6.0))
                     .child(section_label("ReplayGain", tokens))
                     .child(rg_row),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(section_label("Motion", tokens))
+                    .child(motion_row),
             )
             .child(
                 div()
@@ -153,6 +157,36 @@ impl TimbreApp {
             );
         }
         track.into_any_element()
+    }
+
+    fn render_motion_row(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
+        let reduce = self.state.reduce_motion;
+        segmented_track(tokens)
+            .child(
+                segment_item(
+                    ("set-motion", 0usize),
+                    "Standard",
+                    !reduce,
+                    self.state.theme,
+                    tokens,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.action_set_reduce_motion(false, cx);
+                })),
+            )
+            .child(
+                segment_item(
+                    ("set-motion", 1usize),
+                    "Reduced",
+                    reduce,
+                    self.state.theme,
+                    tokens,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.action_set_reduce_motion(true, cx);
+                })),
+            )
+            .into_any_element()
     }
 
     fn render_output_device_list(

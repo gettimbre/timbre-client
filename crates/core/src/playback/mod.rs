@@ -317,6 +317,7 @@ impl PlaybackSession {
             right_tab,
             output_device_id,
             replay_gain_mode: self.replay_gain,
+            reduce_motion: false,
         }
     }
 

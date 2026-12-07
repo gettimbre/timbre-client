@@ -4,6 +4,7 @@
 //! paints crisp foreshortened quads via `window.paint_quad` with zero bitmap
 //! upscaling and zero `Entity::notify()` rebuilds.
 
+use crate::frame_clock::{RepaintSlot, SPHERE_FRAME_INTERVAL, schedule_repaint};
 use crate::theme::tokens_for_with_palette;
 use gpui::{
     App, Bounds, Corners, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
@@ -16,6 +17,7 @@ use timbre_client_kernel::{SmokedPalette, SphereMode, ThemeMode};
 
 struct SphereState {
     started_at: Instant,
+    scheduled: RepaintSlot,
     quads: Vec<SphereQuad>,
 }
 
@@ -23,6 +25,7 @@ impl SphereState {
     fn new() -> Self {
         Self {
             started_at: Instant::now(),
+            scheduled: RepaintSlot::default(),
             quads: Vec::with_capacity(49),
         }
     }
@@ -118,7 +121,7 @@ impl Element for MatrixSphereElement {
         _request_layout: &mut Self::RequestLayoutState,
         _prepaint: &mut Self::PrepaintState,
         window: &mut Window,
-        _cx: &mut App,
+        cx: &mut App,
     ) {
         let Some(global_id) = id else {
             return;
@@ -129,7 +132,8 @@ impl Element for MatrixSphereElement {
 
         window.with_element_state::<SphereState, ()>(global_id, |prev, window| {
             let mut state = prev.unwrap_or_else(SphereState::new);
-            let time_secs = Instant::now()
+            let now = Instant::now();
+            let time_secs = now
                 .saturating_duration_since(state.started_at)
                 .as_secs_f32();
             SphereProjector::project_into(mode, time_secs, &mut state.quads);
@@ -149,7 +153,7 @@ impl Element for MatrixSphereElement {
             }
 
             if animate {
-                window.request_animation_frame();
+                schedule_repaint(window, cx, &state.scheduled, now + SPHERE_FRAME_INTERVAL);
             }
             ((), state)
         });

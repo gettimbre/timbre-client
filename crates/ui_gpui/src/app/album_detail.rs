@@ -1,44 +1,67 @@
 //! Wide `Album Detail` stage inside the content card with `232x232` focal
-//! cover, sentence-case `"Album"` kicker, solid `Play`, `control_fill` hero
-//! icons, inline Sonora hearts, and quiet release/audio footer.
+//! cover rendered immediately from catalog memory, sentence-case `"Album"`
+//! kicker, solid `Play`, `control_fill` hero icons, inline Sonora hearts, and
+//! quiet release/audio footer.
 
 use crate::app::TimbreApp;
 use crate::app::actions_playback::TrackListSource;
 use crate::app::art_cache::ArtSize;
 use crate::app::cover_art::render_cover_box;
-use crate::app::motion::EnterFrame;
-use crate::app::motion_layer::enter_layer;
 use crate::app::state::{
-    Route, format_album_footer_audio, format_album_runtime, format_track_count, join_meta_parts,
+    LoadPhase, Route, format_album_footer_audio, format_album_runtime, format_track_count,
+    join_meta_parts,
 };
 use crate::app::widgets::{empty_stage, primary_icon_button, square_icon_button};
 use crate::icons::Icon;
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px};
+use std::time::Instant;
 use timbre_client_kernel::{Album, PlaybackState, Track};
 
 impl TimbreApp {
     pub(crate) fn render_album_detail_stage(
         &self,
-        detail_frame: Option<EnterFrame>,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some(detail) = self.state.selected_album.value() else {
-            let label = if self.state.selected_album.id().is_some() {
-                "Loading album..."
-            } else {
-                "Select an album"
-            };
-            return empty_stage(label, tokens);
-        };
+        if let Some(detail) = self.state.selected_album.value() {
+            let album = &detail.album;
+            let tracks = &detail.tracks.items;
+            let hero = self.render_album_hero(album, tracks, true, tokens, cx);
+            let track_list = self.render_album_track_list(album, tracks, tokens, cx);
+            let footer = render_album_detail_footer(album, tracks, tokens);
+            return self.wrap_album_detail_scroll(hero, Some(track_list), footer);
+        }
 
-        let album = &detail.album;
-        let tracks = &detail.tracks.items;
-        let hero = self.render_album_hero(album, tracks, tokens, cx);
-        let track_list = self.render_album_track_list(album, tracks, tokens, cx);
-        let footer = render_album_detail_footer(album, tracks, tokens);
+        let phase = self.state.selected_album.phase(Instant::now());
+        if let Some(aid) = self.state.selected_album.id()
+            && let Some(album) = self.state.catalog.albums.iter().find(|a| &a.id == aid)
+        {
+            let hero = self.render_album_hero(album, &[], false, tokens, cx);
+            let hint = (phase == LoadPhase::Slow).then(|| {
+                div()
+                    .px(px(12.0))
+                    .text_xs()
+                    .text_color(tokens.ink_faint)
+                    .child("Loading tracks...")
+                    .into_any_element()
+            });
+            return self.wrap_album_detail_scroll(hero, hint, None);
+        }
 
+        match phase {
+            LoadPhase::Grace => div().size_full().into_any_element(),
+            LoadPhase::Slow => empty_stage("Loading album...", tokens),
+            LoadPhase::Empty | LoadPhase::Ready => empty_stage("Select an album", tokens),
+        }
+    }
+
+    fn wrap_album_detail_scroll(
+        &self,
+        hero: AnyElement,
+        body: Option<AnyElement>,
+        footer: Option<AnyElement>,
+    ) -> AnyElement {
         div()
             .id("album-detail-scroll")
             .track_scroll(&self.album_detail_scroll)
@@ -49,7 +72,7 @@ impl TimbreApp {
             .pt(px(20.0))
             .pb(px(28.0))
             .child(
-                enter_layer(detail_frame)
+                div()
                     .w_full()
                     .max_w(px(880.0))
                     .min_w(px(0.0))
@@ -57,7 +80,7 @@ impl TimbreApp {
                     .flex_col()
                     .gap(px(22.0))
                     .child(hero)
-                    .child(track_list)
+                    .when_some(body, gpui::ParentElement::child)
                     .when_some(footer, gpui::ParentElement::child),
             )
             .into_any_element()
@@ -67,12 +90,13 @@ impl TimbreApp {
         &self,
         album: &Album,
         tracks: &[Track],
+        tracks_loaded: bool,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.state.theme;
         let hero_img = self.cover_image(album.cover_art_id.as_ref(), ArtSize::Hero, cx);
-        let actions = self.render_album_hero_actions(album, tracks, tokens, cx);
+        let actions = self.render_album_hero_actions(album, tracks, tracks_loaded, tokens, cx);
         let meta_col = render_album_hero_meta(album, tracks, actions, tokens, cx);
 
         div()
@@ -99,6 +123,7 @@ impl TimbreApp {
         &self,
         album: &Album,
         tracks: &[Track],
+        tracks_loaded: bool,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -109,6 +134,7 @@ impl TimbreApp {
             .is_some_and(|t| t.album_id == album.id);
         let playing_here =
             is_active_album && self.state.playback.playback_state == PlaybackState::Playing;
+        let can_play = tracks_loaded || is_active_album;
         let all_offline = !tracks.is_empty()
             && tracks
                 .iter()
@@ -116,38 +142,48 @@ impl TimbreApp {
         let aid_fav = album.id.clone();
         let aid_dl = album.id.clone();
 
+        let play_btn = {
+            let btn = primary_icon_button(
+                "al-play-btn",
+                if playing_here {
+                    Icon::Pause
+                } else {
+                    Icon::Play
+                },
+                if playing_here { "Pause" } else { "Play" },
+                tokens,
+            );
+            if can_play {
+                btn.on_click(cx.listener(move |this, _, _, cx| {
+                    if is_active_album {
+                        this.action_toggle_play(cx);
+                    } else {
+                        this.action_play_source(TrackListSource::AlbumDetail, 0, false, cx);
+                    }
+                }))
+            } else {
+                btn.opacity(0.45).cursor_default()
+            }
+        };
+        let shuffle_btn = {
+            let btn = square_icon_button("al-shf-btn", Icon::Shuffle, false, tokens);
+            if tracks_loaded {
+                btn.on_click(cx.listener(|this, _, _, cx| {
+                    this.action_play_source(TrackListSource::AlbumDetail, 0, true, cx);
+                }))
+            } else {
+                btn.opacity(0.45).cursor_default()
+            }
+        };
+
         div()
             .pt(px(12.0))
             .flex()
             .flex_wrap()
             .items_center()
             .gap(px(8.0))
-            .child(
-                primary_icon_button(
-                    "al-play-btn",
-                    if playing_here {
-                        Icon::Pause
-                    } else {
-                        Icon::Play
-                    },
-                    if playing_here { "Pause" } else { "Play" },
-                    tokens,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if is_active_album {
-                        this.action_toggle_play(cx);
-                    } else {
-                        this.action_play_source(TrackListSource::AlbumDetail, 0, false, cx);
-                    }
-                })),
-            )
-            .child(
-                square_icon_button("al-shf-btn", Icon::Shuffle, false, tokens).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.action_play_source(TrackListSource::AlbumDetail, 0, true, cx);
-                    }),
-                ),
-            )
+            .child(play_btn)
+            .child(shuffle_btn)
             .child(
                 square_icon_button(
                     "al-fav-btn",
@@ -192,7 +228,12 @@ fn render_album_hero_meta(
     tokens: &ThemeTokens,
     cx: &mut Context<TimbreApp>,
 ) -> AnyElement {
-    let track_count_str = format_track_count(tracks.len());
+    let count = if tracks.is_empty() {
+        usize::try_from(album.song_count).unwrap_or(0)
+    } else {
+        tracks.len()
+    };
+    let track_count_str = format_track_count(count);
     let runtime_str = format_album_runtime(album.duration_ms);
     let year_str = album.year.map_or_default(|y| y.to_string());
 

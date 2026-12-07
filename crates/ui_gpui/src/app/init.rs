@@ -8,6 +8,8 @@ use crate::app::init_leaves::{InputEntities, create_inputs, create_leaf_views};
 use crate::app::state::{AppViewState, ConnectionState, PlaybackUiState};
 use crate::app::text_input::EscapeCallback;
 use crate::host::{AppHost, UiPrefs};
+use crate::theme::tokens_for;
+use crate::views::{DrawerTabProbe, RailView, SidebarNavProbe};
 use gpui::{Context, Entity, ScrollHandle, Timer, UniformListScrollHandle, Window, prelude::*};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -32,10 +34,14 @@ impl TimbreApp {
         let state = build_initial_state(&ui_prefs);
         let art_cache = create_art_cache(cx);
         let measured_stage_width_px = Rc::new(Cell::new(None));
+        let sidebar_nav_probe = Rc::new(Cell::new(SidebarNavProbe::default()));
+        let drawer_tab_probe = Rc::new(Cell::new(DrawerTabProbe::default()));
         let (sidebar_pane, stage_pane, drawer_pane) =
             create_cached_panes(&measured_stage_width_px, cx);
         let weak_overlay = cx.weak_entity();
         let overlay_host = cx.new(|_| OverlayHostView::new(weak_overlay));
+        let (sidebar_rail, drawer_rail) =
+            create_rail_views(&state, &sidebar_nav_probe, &drawer_tab_probe, cx);
 
         let leaves = create_leaf_views(
             &host,
@@ -43,6 +49,7 @@ impl TimbreApp {
             state.active_sphere_mode(false),
             resume_ms / 1_000,
             playback.volume(),
+            state.reduce_motion,
             cx,
         );
         let initial_url = state.connection.saved_servers.first().map_or_else(
@@ -72,6 +79,10 @@ impl TimbreApp {
             stage_pane,
             drawer_pane,
             overlay_host,
+            sidebar_rail,
+            drawer_rail,
+            sidebar_nav_probe,
+            drawer_tab_probe,
             measured_stage_width_px,
             ambient: leaves.ambient,
             brand_sphere: leaves.brand_sphere,
@@ -123,6 +134,7 @@ fn build_initial_state(ui_prefs: &UiPrefs) -> AppViewState {
         .or_else(|| ui_prefs.last_server_id.clone());
     AppViewState {
         theme: ui_prefs.session.theme,
+        reduce_motion: ui_prefs.session.reduce_motion,
         sidebar_open: ui_prefs.session.sidebar_open,
         right_drawer_open: ui_prefs.session.right_drawer_open,
         right_tab: ui_prefs.session.right_tab,
@@ -174,6 +186,23 @@ fn create_art_cache(cx: &mut Context<TimbreApp>) -> Entity<ArtGpuCache> {
     })
     .detach();
     art_cache
+}
+
+fn create_rail_views(
+    state: &AppViewState,
+    sidebar_probe: &Rc<Cell<SidebarNavProbe>>,
+    drawer_probe: &Rc<Cell<DrawerTabProbe>>,
+    cx: &mut Context<TimbreApp>,
+) -> (Entity<RailView>, Entity<RailView>) {
+    let accent = tokens_for(state.theme).accent;
+    let initial_row = state.nav_section().sidebar_index();
+    let reduce = state.reduce_motion;
+    let sb = Rc::clone(sidebar_probe);
+    let dr = Rc::clone(drawer_probe);
+    let initial_tab = state.right_tab;
+    let sidebar_rail = cx.new(|_| RailView::new_sidebar(sb, initial_row, accent, reduce));
+    let drawer_rail = cx.new(|_| RailView::new_drawer(dr, initial_tab, accent, reduce));
+    (sidebar_rail, drawer_rail)
 }
 
 fn create_cached_panes(

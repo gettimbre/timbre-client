@@ -4,35 +4,45 @@
 
 use crate::app::TimbreApp;
 use crate::app::ellipsis::EllipsisExt;
-use crate::app::motion::IndicatorFrame;
 use crate::app::state::Route;
 use crate::app::widgets::borderless_icon_button;
 use crate::icons::{Icon, icon};
 use crate::theme::ThemeTokens;
-use crate::views::cached_fixed;
-use gpui::{
-    AnyElement, AnyView, Context, FontWeight, WindowControlArea, div, hsla, prelude::*, px,
-};
+use gpui::{AnyElement, Context, FontWeight, WindowControlArea, canvas, div, hsla, prelude::*, px};
+use std::rc::Rc;
 use timbre_client_kernel::ThemeMode;
 
 impl TimbreApp {
     pub(crate) fn render_sidebar(
         &self,
-        indicator_frame: Option<IndicatorFrame>,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let header = self.render_sidebar_header(tokens, cx);
         let search_trigger = self.render_sidebar_search_trigger(tokens, cx);
-        let nav_list = self.render_sidebar_nav(indicator_frame, tokens, cx);
+        let nav_list = self.render_sidebar_nav(tokens, cx);
         let pinned = self.render_sidebar_pinned(tokens, cx);
         let footer = self.render_sidebar_footer(tokens, cx);
+        let probe_slot = Rc::clone(&self.sidebar_nav_probe);
+        let origin_probe = canvas(
+            move |bounds, _, _| {
+                let mut probe = probe_slot.get();
+                probe.pane_origin_x = f32::from(bounds.origin.x);
+                probe.pane_origin_y = f32::from(bounds.origin.y);
+                probe_slot.set(probe);
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .inset_0();
 
         div()
+            .relative()
             .size_full()
             .flex()
             .flex_col()
             .overflow_hidden()
+            .child(origin_probe)
             .child(header)
             .child(search_trigger)
             .child(nav_list)
@@ -112,9 +122,9 @@ impl TimbreApp {
                     .flex()
                     .items_center()
                     .gap(px(10.0))
-                    .child(
-                        AnyView::from(self.brand_sphere.clone()).cached(cached_fixed(22.0, 22.0)),
-                    )
+                    // Empty 22x22 placeholder; the live brand SphereView sits
+                    // above this slot as a root-level sibling in window_chrome.
+                    .child(div().w(px(22.0)).h(px(22.0)).flex_shrink_0())
                     .child(
                         div()
                             .text_size(px(16.0))

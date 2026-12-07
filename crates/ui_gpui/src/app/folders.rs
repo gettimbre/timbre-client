@@ -3,24 +3,25 @@
 
 use crate::app::TimbreApp;
 use crate::app::ellipsis::EllipsisExt;
+use crate::app::state::LoadPhase;
 use crate::app::surface::card_page_header;
 use crate::app::widgets::text_tab;
 use crate::icons::{Icon, icon};
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px, uniform_list};
+use std::time::Instant;
 use timbre_client_kernel::{FolderEntry, FolderId, TrackId};
 
 impl TimbreApp {
     pub(crate) fn render_folders_view(
         &self,
-        stage_fading: bool,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let roots_tabs = self.render_folder_roots_tabs(tokens, cx);
         let page_header = card_page_header("Folders", None, roots_tabs, tokens);
         let banner = self.state.recovery.folder_banner.as_ref().map(|b| {
-            self.render_banner_recovery(b, stage_fading, tokens, cx)
+            self.render_banner_recovery(b, tokens, cx)
                 .into_any_element()
         });
         let body = self.render_folders_body(banner, tokens, cx);
@@ -54,11 +55,12 @@ impl TimbreApp {
         for (idx, root) in self.state.catalog.folder_roots.iter().enumerate() {
             let selected = active_root_id == Some(root.id.as_str());
             let fid = root.folder_id.clone();
+            let root_name = root.name.clone();
             row = row.child(
                 text_tab(("fld-root", idx), root.name.clone(), selected, tokens).on_click(
                     cx.listener(move |this, _, _, cx| {
                         this.state.folder_history.clear();
-                        this.action_open_folder(fid.clone(), false, cx);
+                        this.action_open_folder(fid.clone(), Some(root_name.clone()), false, cx);
                     }),
                 ),
             );
@@ -72,71 +74,115 @@ impl TimbreApp {
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        match self.state.current_folder.value() {
-            Some(folder) => {
-                let row_count =
-                    usize::from(folder.parent_id.is_some()) + folder.children.items.len();
-                let folder_name = folder.name.clone();
-                let list = self.render_folder_entries_list(row_count, tokens, cx);
+        let Some(folder) = self.state.current_folder.value() else {
+            return self.render_folders_pending_body(banner, tokens);
+        };
+        let row_count = usize::from(folder.parent_id.is_some()) + folder.children.items.len();
+        let folder_name = folder.name.clone();
+        let list = self.render_folder_entries_list(row_count, tokens, cx);
 
+        div()
+            .flex_1()
+            .min_h(px(0.0))
+            .overflow_hidden()
+            .px(px(24.0))
+            .pt(px(4.0))
+            .pb(px(16.0))
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(1060.0))
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.0))
+                    .when_some(banner, gpui::ParentElement::child)
+                    .child(
+                        div()
+                            .text_size(px(17.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(tokens.ink_primary)
+                            .child(folder_name),
+                    ),
+            )
+            .child(
                 div()
                     .flex_1()
                     .min_h(px(0.0))
+                    .w_full()
+                    .max_w(px(1060.0))
                     .overflow_hidden()
+                    .child(list),
+            )
+            .into_any_element()
+    }
+
+    fn render_folders_pending_body(
+        &self,
+        banner: Option<AnyElement>,
+        tokens: &ThemeTokens,
+    ) -> AnyElement {
+        if self.state.connection.offline_mode {
+            return render_folder_centered_hint(
+                banner,
+                Some("Folder browsing requires an online connection"),
+                tokens,
+            );
+        }
+        let phase = self.state.current_folder.phase(Instant::now());
+        if let Some(fid) = self.state.current_folder.id() {
+            let pending_title = self
+                .state
+                .pending_folder_name
+                .as_ref()
+                .filter(|(id, _)| id == fid)
+                .map(|(_, name)| name.clone())
+                .or_else(|| {
+                    self.state
+                        .catalog
+                        .folder_roots
+                        .iter()
+                        .find(|r| &r.folder_id == fid)
+                        .map(|r| r.name.clone())
+                });
+            if let Some(title) = pending_title {
+                return div()
+                    .flex_1()
+                    .min_h(px(0.0))
                     .px(px(24.0))
                     .pt(px(4.0))
                     .pb(px(16.0))
                     .flex()
                     .flex_col()
                     .gap(px(12.0))
+                    .when_some(banner, gpui::ParentElement::child)
                     .child(
                         div()
-                            .w_full()
-                            .max_w(px(1060.0))
-                            .flex_shrink_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(10.0))
-                            .when_some(banner, gpui::ParentElement::child)
-                            .child(
-                                div()
-                                    .text_size(px(17.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(tokens.ink_primary)
-                                    .child(folder_name),
-                            ),
+                            .text_size(px(17.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(tokens.ink_primary)
+                            .child(title),
                     )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h(px(0.0))
-                            .w_full()
-                            .max_w(px(1060.0))
-                            .overflow_hidden()
-                            .child(list),
-                    )
-                    .into_any_element()
+                    .when(phase == LoadPhase::Slow, |col| {
+                        col.child(
+                            div()
+                                .text_xs()
+                                .text_color(tokens.ink_faint)
+                                .child("Loading folder..."),
+                        )
+                    })
+                    .into_any_element();
             }
-            None => div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(12.0))
-                .p(px(24.0))
-                .when_some(banner, gpui::ParentElement::child)
-                .child(div().text_xs().text_color(tokens.ink_faint).child(
-                    if self.state.connection.offline_mode {
-                        "Folder browsing requires an online connection"
-                    } else if self.state.current_folder.id().is_some() {
-                        "Loading folder..."
-                    } else {
-                        "No library roots configured"
-                    },
-                ))
-                .into_any_element(),
         }
+        let hint = match phase {
+            LoadPhase::Grace => None,
+            LoadPhase::Slow => Some("Loading folder..."),
+            LoadPhase::Empty | LoadPhase::Ready => Some("No library roots configured"),
+        };
+        render_folder_centered_hint(banner, hint, tokens)
     }
 
     fn render_folder_entries_list(
@@ -193,6 +239,26 @@ impl TimbreApp {
     }
 }
 
+fn render_folder_centered_hint(
+    banner: Option<AnyElement>,
+    hint: Option<&'static str>,
+    tokens: &ThemeTokens,
+) -> AnyElement {
+    div()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(12.0))
+        .p(px(24.0))
+        .when_some(banner, gpui::ParentElement::child)
+        .when_some(hint, |col, msg| {
+            col.child(div().text_xs().text_color(tokens.ink_faint).child(msg))
+        })
+        .into_any_element()
+}
+
 fn render_folder_up_row(
     parent_id: FolderId,
     tokens: &ThemeTokens,
@@ -213,7 +279,7 @@ fn render_folder_up_row(
         .text_color(tokens.ink_secondary)
         .cursor_pointer()
         .on_click(cx.listener(move |this, _, _, cx| {
-            this.action_open_folder(parent_id.clone(), false, cx);
+            this.action_open_folder(parent_id.clone(), None, false, cx);
         }))
         .child(icon(Icon::ChevronLeft, 13.0, tokens.ink_secondary))
         .child("Up")
@@ -227,6 +293,7 @@ fn render_folder_dir_row(
     tokens: &ThemeTokens,
     cx: &mut Context<TimbreApp>,
 ) -> AnyElement {
+    let dir_name = name.to_owned();
     div()
         .id(("fld-dir", idx))
         .w_full()
@@ -240,7 +307,7 @@ fn render_folder_dir_row(
         .gap(px(10.0))
         .cursor_pointer()
         .on_click(cx.listener(move |this, _, _, cx| {
-            this.action_open_folder(next_id.clone(), true, cx);
+            this.action_open_folder(next_id.clone(), Some(dir_name.clone()), true, cx);
         }))
         .child(
             div()

@@ -66,6 +66,7 @@ pub(crate) fn create_leaf_views(
     sphere_mode: SphereMode,
     initial_elapsed_secs: u64,
     initial_volume: f32,
+    reduce_motion: bool,
     cx: &mut Context<TimbreApp>,
 ) -> LeafViews {
     let clock = host.clock();
@@ -81,7 +82,8 @@ pub(crate) fn create_leaf_views(
     let vol_commit: VolumeCallback = Arc::new(move |next: f32, cx| {
         let _ = weak_vol_commit.update(cx, |app, cx| app.action_set_volume(next, cx));
     });
-    let (drawer_lyrics, expand_lyrics) = create_lyrics_leaves(&clock, theme, &seek_cb, cx);
+    let (drawer_lyrics, expand_lyrics) =
+        create_lyrics_leaves(&clock, theme, reduce_motion, &seek_cb, cx);
     let bar_elapsed_label = cx.new(|cx| {
         let mut v = ClockLabelView::new(theme, false);
         v.set_secs(initial_elapsed_secs, cx);
@@ -97,64 +99,40 @@ pub(crate) fn create_leaf_views(
         )
     });
 
+    let sp = |id, mode, sz, anim, cx: &mut Context<TimbreApp>| {
+        cx.new(|_| SphereView::new(id, mode, sz, theme, anim))
+    };
     LeafViews {
-        ambient: cx.new(|_| AmbientView::new(theme, None, false)),
-        brand_sphere: new_sphere(
+        ambient: cx.new(|cx| {
+            let mut v = AmbientView::new(theme, None, false);
+            v.set_snap_palette(reduce_motion, cx);
+            v
+        }),
+        brand_sphere: sp(
             "app-brand-sphere",
             sphere_mode,
-            24.0,
-            theme,
-            should_animate_sphere(sphere_mode),
+            22.0,
+            !reduce_motion && should_animate_sphere(sphere_mode),
             cx,
         ),
-        onboarding_sphere: new_sphere(
-            "onboarding-sphere",
-            SphereMode::Exploring,
-            56.0,
-            theme,
-            false,
-            cx,
-        ),
-        recovery_full_sphere: new_sphere(
-            "recovery-full-sphere",
-            SphereMode::Offline,
-            64.0,
-            theme,
-            false,
-            cx,
-        ),
-        recovery_tls_sphere: new_sphere(
-            "tls-lock-sphere",
-            SphereMode::Locked,
-            36.0,
-            theme,
-            false,
-            cx,
-        ),
-        recovery_toast_sphere: new_sphere(
+        onboarding_sphere: sp("onboarding-sphere", SphereMode::Exploring, 56.0, false, cx),
+        recovery_full_sphere: sp("recovery-full-sphere", SphereMode::Offline, 64.0, false, cx),
+        recovery_tls_sphere: sp("tls-lock-sphere", SphereMode::Locked, 36.0, false, cx),
+        recovery_toast_sphere: sp(
             "recovery-toast-sphere",
             SphereMode::Transcoding,
             24.0,
-            theme,
             false,
             cx,
         ),
-        recovery_banner_sphere: new_sphere(
+        recovery_banner_sphere: sp(
             "recovery-banner-sphere",
             SphereMode::Locked,
             22.0,
-            theme,
             false,
             cx,
         ),
-        search_empty_sphere: new_sphere(
-            "search-empty-sphere",
-            SphereMode::Drifting,
-            40.0,
-            theme,
-            false,
-            cx,
-        ),
+        search_empty_sphere: sp("search-empty-sphere", SphereMode::Drifting, 40.0, false, cx),
         drawer_lyrics,
         expand_lyrics,
         scrubber: cx.new(|_| ScrubberView::with_on_seek("bar-scrubber", clock, theme, seek_cb)),
@@ -167,12 +145,13 @@ pub(crate) fn create_leaf_views(
 fn create_lyrics_leaves(
     clock: &Arc<PlaybackClock>,
     theme: ThemeMode,
+    reduce_motion: bool,
     seek_cb: &SeekCallback,
     cx: &mut Context<TimbreApp>,
 ) -> (Entity<LyricsView>, Entity<LyricsView>) {
     let empty_lyrics = empty_lyrics_engine();
-    let drawer = cx.new(|_| {
-        LyricsView::with_options(
+    let drawer = cx.new(|cx| {
+        let mut v = LyricsView::with_options(
             "drawer-lyrics",
             0,
             Arc::clone(&empty_lyrics),
@@ -181,10 +160,12 @@ fn create_lyrics_leaves(
             16.0,
             32.0,
             Some(Arc::clone(seek_cb)),
-        )
+        );
+        v.set_reduce_motion(reduce_motion, cx);
+        v
     });
-    let expand = cx.new(|_| {
-        LyricsView::with_options(
+    let expand = cx.new(|cx| {
+        let mut v = LyricsView::with_options(
             "expand-lyrics",
             0,
             empty_lyrics,
@@ -193,7 +174,9 @@ fn create_lyrics_leaves(
             28.0,
             52.0,
             Some(Arc::clone(seek_cb)),
-        )
+        );
+        v.set_reduce_motion(reduce_motion, cx);
+        v
     });
     (drawer, expand)
 }
@@ -276,17 +259,6 @@ pub(crate) fn create_inputs(
     }
 }
 
-fn new_sphere(
-    id: &'static str,
-    mode: SphereMode,
-    size_px: f32,
-    theme: ThemeMode,
-    animate: bool,
-    cx: &mut Context<TimbreApp>,
-) -> Entity<SphereView> {
-    cx.new(|_| SphereView::new(id, mode, size_px, theme, animate))
-}
-
 impl TimbreApp {
     pub(crate) fn sync_leaf_views(&self, cx: &mut Context<Self>) {
         let theme = self.state.theme;
@@ -307,6 +279,54 @@ impl TimbreApp {
         } else {
             accent_pal
         };
+        let reduce = self.state.reduce_motion;
+        let ambient_animate =
+            !reduce && should_animate_ambient(ambient_theme, ambient_pal.is_some(), playing);
+        self.ambient.update(cx, |v, cx| {
+            v.set_state(ambient_theme, ambient_pal, ambient_animate, cx);
+            v.set_snap_palette(reduce, cx);
+        });
+        self.sync_sphere_leaves(theme, accent_pal, reduce, cx);
+        let accent_color = self.theme_tokens(cx).accent;
+        self.sidebar_rail
+            .update(cx, |r, cx| r.set_style(accent_color, reduce, cx));
+        self.drawer_rail
+            .update(cx, |r, cx| r.set_style(accent_color, reduce, cx));
+        self.drawer_lyrics.update(cx, |v, cx| {
+            v.set_theme(theme, cx);
+            v.set_reduce_motion(reduce, cx);
+        });
+        self.expand_lyrics.update(cx, |v, cx| {
+            v.set_theme(ambient_theme, cx);
+            v.set_reduce_motion(reduce, cx);
+        });
+        self.scrubber
+            .update(cx, |v, cx| v.set_theme_and_palette(bar_theme, bar_pal, cx));
+        let volume = self.playback.volume();
+        self.volume_slider
+            .update(cx, |v, cx| v.set_state(volume, bar_theme, cx));
+        for v in [&self.bar_elapsed_label, &self.bar_duration_label] {
+            v.update(cx, |v, cx| v.set_theme_and_palette(bar_theme, bar_pal, cx));
+        }
+        for input in [
+            &self.server_url_input,
+            &self.credential_input,
+            &self.search_input,
+            &self.new_playlist_input,
+        ] {
+            input.update(cx, |input, cx| {
+                input.set_theme_and_palette(theme, accent_pal, cx);
+            });
+        }
+    }
+
+    fn sync_sphere_leaves(
+        &self,
+        theme: ThemeMode,
+        accent_pal: Option<timbre_client_kernel::SmokedPalette>,
+        reduce: bool,
+        cx: &mut Context<Self>,
+    ) {
         let sphere_mode = self
             .state
             .active_sphere_mode(self.playback.is_fallback_active());
@@ -339,23 +359,18 @@ impl TimbreApp {
             .folder_banner
             .as_ref()
             .map_or(SphereMode::Locked, |b| b.sphere_mode);
-
-        let ambient_animate = should_animate_ambient(ambient_theme, ambient_pal.is_some(), playing);
-        self.ambient.update(cx, |v, cx| {
-            v.set_state(ambient_theme, ambient_pal, ambient_animate, cx);
-        });
         let toast_animate =
-            self.state.recovery.toast.is_some() && should_animate_sphere(toast_mode);
+            !reduce && self.state.recovery.toast.is_some() && should_animate_sphere(toast_mode);
         for (entity, mode, animate) in [
             (
                 &self.brand_sphere,
                 sphere_mode,
-                should_animate_sphere(sphere_mode),
+                !reduce && should_animate_sphere(sphere_mode),
             ),
             (
                 &self.onboarding_sphere,
                 onboarding_mode,
-                should_animate_sphere(onboarding_mode),
+                !reduce && should_animate_sphere(onboarding_mode),
             ),
             (&self.recovery_full_sphere, full_mode, false),
             (&self.recovery_tls_sphere, tls_mode, false),
@@ -365,28 +380,6 @@ impl TimbreApp {
         ] {
             entity.update(cx, |v, cx| {
                 v.set_state_with_palette(mode, theme, accent_pal, animate, cx);
-            });
-        }
-        self.drawer_lyrics
-            .update(cx, |v, cx| v.set_theme(theme, cx));
-        self.expand_lyrics
-            .update(cx, |v, cx| v.set_theme(ambient_theme, cx));
-        self.scrubber
-            .update(cx, |v, cx| v.set_theme_and_palette(bar_theme, bar_pal, cx));
-        let volume = self.playback.volume();
-        self.volume_slider
-            .update(cx, |v, cx| v.set_state(volume, bar_theme, cx));
-        for v in [&self.bar_elapsed_label, &self.bar_duration_label] {
-            v.update(cx, |v, cx| v.set_theme_and_palette(bar_theme, bar_pal, cx));
-        }
-        for input in [
-            &self.server_url_input,
-            &self.credential_input,
-            &self.search_input,
-            &self.new_playlist_input,
-        ] {
-            input.update(cx, |input, cx| {
-                input.set_theme_and_palette(theme, accent_pal, cx);
             });
         }
     }

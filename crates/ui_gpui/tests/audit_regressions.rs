@@ -106,9 +106,8 @@ fn apply_failure_uses_recovery_offline_count_and_reset_clears_server_state_and_b
         ..AppViewState::default()
     };
 
-    let now = std::time::Instant::now();
     let failure = ClientFailure::new(NET_OFFLINE, RecoveryKind::Offline, "Server unreachable");
-    state.apply_failure(&failure, "https://home.example.com:4533", now);
+    state.apply_failure(&failure, "https://home.example.com:4533");
 
     let full = state
         .recovery
@@ -171,9 +170,8 @@ fn full_page_failure_closes_expand_and_settings_and_resets_transient_jobs_on_epo
     state.connection.busy_scanning = true;
     state.connection.busy_downloading = true;
 
-    let now = std::time::Instant::now();
     let failure = ClientFailure::new(NET_OFFLINE, RecoveryKind::Offline, "Server unreachable");
-    state.apply_failure(&failure, "https://home.example.com:4533", now);
+    state.apply_failure(&failure, "https://home.example.com:4533");
     assert!(!state.expand_open, "full-page recovery must close Expand");
     assert!(
         !state.settings_open,

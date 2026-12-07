@@ -1,14 +1,13 @@
-//! Primary sidebar navigation list with a single positioned `3x16` Win11
-//! accent bar smoothly gliding between active rows.
+//! Primary sidebar navigation list with a layout probe feeding the root-level
+//! `RailView` vertical accent pill.
 
 use crate::app::TimbreApp;
-use crate::app::motion::{
-    IndicatorFrame, SIDEBAR_ROW_GAP_PX, SIDEBAR_ROW_HEIGHT_PX, sidebar_indicator_center_px,
-};
+use crate::app::motion::{SIDEBAR_ROW_GAP_PX, SIDEBAR_ROW_HEIGHT_PX};
 use crate::app::state::{NavSection, Route};
 use crate::icons::{Icon, icon};
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, canvas, div, prelude::*, px};
+use std::rc::Rc;
 
 fn section_icon(section: NavSection) -> Icon {
     match section {
@@ -25,22 +24,32 @@ fn section_icon(section: NavSection) -> Icon {
 impl TimbreApp {
     pub(crate) fn render_sidebar_nav(
         &self,
-        indicator_frame: Option<IndicatorFrame>,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let no_recovery = self.state.recovery.full_page.is_none();
         let active_section = self.state.nav_section();
-        let active_row_idx = no_recovery
-            .then(|| active_section.sidebar_index())
-            .flatten();
+        let probe_slot = Rc::clone(&self.sidebar_nav_probe);
+        let nav_probe = canvas(
+            move |bounds, _, _| {
+                let mut probe = probe_slot.get();
+                probe.local_x = f32::from(bounds.origin.x) - probe.pane_origin_x;
+                probe.local_y = f32::from(bounds.origin.y) - probe.pane_origin_y;
+                probe.valid = true;
+                probe_slot.set(probe);
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .inset_0();
 
         let mut rows = div()
             .relative()
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(SIDEBAR_ROW_GAP_PX));
+            .gap(px(SIDEBAR_ROW_GAP_PX))
+            .child(nav_probe);
 
         for (idx, section) in NavSection::SIDEBAR.into_iter().enumerate() {
             let active = no_recovery && active_section == section;
@@ -87,23 +96,6 @@ impl TimbreApp {
                     }))
                     .child(icon(section_icon(section), 16.0, icon_fg))
                     .child(section.label()),
-            );
-        }
-
-        if let Some(row_idx) = active_row_idx {
-            let frame = indicator_frame
-                .unwrap_or_else(|| IndicatorFrame::rest(sidebar_indicator_center_px(row_idx)));
-            rows = rows.child(
-                div()
-                    .id("sidebar-active-indicator")
-                    .absolute()
-                    .left(px(4.0))
-                    .top(px(frame.top()))
-                    .w(px(3.0))
-                    .h(px(frame.height))
-                    .rounded(px(2.0))
-                    .opacity(frame.opacity)
-                    .bg(tokens.accent),
             );
         }
 

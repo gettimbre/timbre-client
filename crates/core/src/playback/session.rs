@@ -71,6 +71,10 @@ impl RepeatMode {
 }
 
 /// Persisted playback and workspace layout state across application restarts.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "persisted session snapshot holds independent playback and UI toggle preferences"
+)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionState {
     /// Last active server profile id.
@@ -99,6 +103,8 @@ pub struct SessionState {
     pub output_device_id: Option<String>,
     /// Active ReplayGain mode.
     pub replay_gain_mode: ReplayGainMode,
+    /// Suppress optional motion (rails snap, ambient/sphere freeze, lyrics jump).
+    pub reduce_motion: bool,
 }
 
 impl Default for SessionState {
@@ -117,6 +123,7 @@ impl Default for SessionState {
             right_tab: RightTab::Queue,
             output_device_id: None,
             replay_gain_mode: ReplayGainMode::Track,
+            reduce_motion: false,
         }
     }
 }

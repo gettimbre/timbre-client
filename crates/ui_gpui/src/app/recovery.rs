@@ -3,8 +3,6 @@
 //! `LibraryPermissionBanner`. The TLS TOFU modal lives in `recovery_tls.rs`.
 
 use crate::app::TimbreApp;
-use crate::app::motion::EnterFrame;
-use crate::app::motion_layer::cached_unless;
 use crate::app::widgets::{
     borderless_icon_button, popover_shadow, primary_button, primary_icon_button, secondary_button,
     secondary_icon_button,
@@ -73,7 +71,6 @@ impl TimbreApp {
     pub(crate) fn render_full_page_recovery(
         &self,
         full: &FullPageRecovery,
-        fading: bool,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -107,11 +104,10 @@ impl TimbreApp {
                     .flex_col()
                     .items_center()
                     .gap(px(14.0))
-                    .child(cached_unless(
-                        AnyView::from(self.recovery_full_sphere.clone()),
-                        cached_fixed(64.0, 64.0),
-                        fading,
-                    ))
+                    .child(
+                        AnyView::from(self.recovery_full_sphere.clone())
+                            .cached(cached_fixed(64.0, 64.0)),
+                    )
                     .child(
                         div()
                             .text_size(px(19.0))
@@ -133,13 +129,9 @@ impl TimbreApp {
     pub(crate) fn render_toast_recovery(
         &self,
         toast: &ToastRecovery,
-        frame: Option<EnterFrame>,
-        fading: bool,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let bottom_px = 84.0 - frame.map_or(0.0, |f| f.dy);
-        let opacity = frame.map_or(1.0, |f| f.opacity);
         let mut actions = div().flex().items_center().gap(px(6.0));
         for (idx, action) in toast.actions.iter().enumerate() {
             let act = action.clone();
@@ -170,9 +162,8 @@ impl TimbreApp {
             .id("recovery-toast")
             .occlude()
             .absolute()
-            .bottom(px(bottom_px))
+            .bottom(px(84.0))
             .right(px(20.0))
-            .opacity(opacity)
             .max_w(px(520.0))
             .px(px(14.0))
             .py(px(10.0))
@@ -184,11 +175,9 @@ impl TimbreApp {
             .flex()
             .items_center()
             .gap(px(12.0))
-            .child(cached_unless(
-                AnyView::from(self.recovery_toast_sphere.clone()),
-                cached_fixed(24.0, 24.0),
-                fading,
-            ))
+            .child(
+                AnyView::from(self.recovery_toast_sphere.clone()).cached(cached_fixed(24.0, 24.0)),
+            )
             .child(
                 div()
                     .flex_1()
@@ -215,7 +204,6 @@ impl TimbreApp {
     pub(crate) fn render_banner_recovery(
         &self,
         banner: &BannerRecovery,
-        fading: bool,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -241,11 +229,9 @@ impl TimbreApp {
             .flex()
             .items_center()
             .gap(px(10.0))
-            .child(cached_unless(
-                AnyView::from(self.recovery_banner_sphere.clone()),
-                cached_fixed(22.0, 22.0),
-                fading,
-            ))
+            .child(
+                AnyView::from(self.recovery_banner_sphere.clone()).cached(cached_fixed(22.0, 22.0)),
+            )
             .child(
                 div()
                     .flex_1()

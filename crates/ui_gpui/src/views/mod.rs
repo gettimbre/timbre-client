@@ -3,10 +3,12 @@
 
 mod ambient_sphere;
 mod lyrics;
+mod rail;
 mod scrubber_clock;
 
 pub use ambient_sphere::{AmbientView, SphereView};
 pub use lyrics::{LyricsView, empty_lyrics_engine};
+pub(crate) use rail::{DrawerTabProbe, RailView, SidebarNavProbe};
 pub(crate) use scrubber_clock::VolumeSliderView;
 pub use scrubber_clock::{ClockLabelView, ScrubberView};
 
@@ -20,18 +22,8 @@ pub(crate) fn cached_fixed(width: f32, height: f32) -> StyleRefinement {
     div().w(px(width)).h(px(height)).style().clone()
 }
 
-pub(crate) fn cached_fixed_w(width: f32) -> StyleRefinement {
-    div().w(px(width)).h_full().flex_shrink_0().style().clone()
-}
-
-pub(crate) fn cached_drawer(width: f32, right_margin: f32) -> StyleRefinement {
-    div()
-        .w(px(width))
-        .mr(px(right_margin))
-        .h_full()
-        .flex_shrink_0()
-        .style()
-        .clone()
+pub(crate) fn cached_fixed_h(height: f32) -> StyleRefinement {
+    div().w_full().h(px(height)).flex_shrink_0().style().clone()
 }
 
 pub(crate) fn cached_flex_h(height: f32) -> StyleRefinement {

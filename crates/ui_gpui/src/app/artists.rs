@@ -9,9 +9,7 @@ use crate::app::art_cache::ArtSize;
 use crate::app::artists_header::artist_display_name;
 use crate::app::ellipsis::EllipsisExt;
 use crate::app::layout::{SPLIT_LIST_WIDTH_PX, content_card_inner_width};
-use crate::app::motion::EnterFrame;
-use crate::app::motion_layer::enter_layer;
-use crate::app::state::format_count;
+use crate::app::state::{LoadPhase, format_album_count, format_count};
 use crate::app::surface::card_page_header;
 use crate::app::widgets::{empty_stage, titled_section, with_tnum};
 use crate::theme::ThemeTokens;
@@ -19,6 +17,7 @@ use gpui::{
     AnyElement, Context, FontWeight, WeakEntity, Window, div, prelude::*, px, uniform_list,
 };
 use std::sync::Arc;
+use std::time::Instant;
 use timbre_client_kernel::{Album, Artist, ArtistDetail, ArtistId, PlaybackState, Track};
 
 const ARTIST_TRACK_IDS: SecondaryRowIds = SecondaryRowIds {
@@ -31,7 +30,6 @@ impl TimbreApp {
     pub(crate) fn render_artists_view(
         &self,
         window: &Window,
-        detail_frame: Option<EnterFrame>,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -41,14 +39,9 @@ impl TimbreApp {
 
         let left_list = self.render_artists_list(tokens, cx);
         let detail_stage = if let Some((detail, tracks)) = self.state.selected_artist.value() {
-            self.render_artist_detail(detail, tracks, detail_frame, window, tokens, cx)
+            self.render_artist_detail(detail, tracks, window, tokens, cx)
         } else {
-            let label = if self.state.selected_artist.id().is_some() {
-                "Loading artist..."
-            } else {
-                "Select an artist"
-            };
-            empty_stage(label, tokens)
+            self.render_artist_pending_stage(tokens)
         };
 
         div()
@@ -69,6 +62,64 @@ impl TimbreApp {
                     .child(left_list)
                     .child(detail_stage),
             )
+    }
+
+    fn render_artist_pending_stage(&self, tokens: &ThemeTokens) -> AnyElement {
+        let phase = self.state.selected_artist.phase(Instant::now());
+        if let Some(aid) = self.state.selected_artist.id()
+            && let Some(artist) = self.state.catalog.artists.iter().find(|a| &a.id == aid)
+        {
+            let name = artist_display_name(&artist.name);
+            let meta = format_album_count(usize::try_from(artist.album_count).unwrap_or(0));
+            return div()
+                .flex_1()
+                .min_w(px(0.0))
+                .h_full()
+                .px(px(24.0))
+                .pt(px(4.0))
+                .child(
+                    div()
+                        .w_full()
+                        .max_w(px(1080.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(18.0))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(6.0))
+                                .child(
+                                    div()
+                                        .text_size(px(30.0))
+                                        .line_height(px(34.0))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(tokens.ink_primary)
+                                        .child_ellipsis(name),
+                                )
+                                .child(
+                                    with_tnum(
+                                        div().text_size(px(13.0)).text_color(tokens.ink_secondary),
+                                    )
+                                    .child(meta),
+                                ),
+                        )
+                        .when(phase == LoadPhase::Slow, |col| {
+                            col.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(tokens.ink_faint)
+                                    .child("Loading artist..."),
+                            )
+                        }),
+                )
+                .into_any_element();
+        }
+        match phase {
+            LoadPhase::Grace => div().flex_1().min_w(px(0.0)).h_full().into_any_element(),
+            LoadPhase::Slow => empty_stage("Loading artist...", tokens),
+            LoadPhase::Empty | LoadPhase::Ready => empty_stage("Select an artist", tokens),
+        }
     }
 
     fn render_artists_list(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
@@ -107,7 +158,6 @@ impl TimbreApp {
         &self,
         detail: &ArtistDetail,
         tracks: &[Track],
-        detail_frame: Option<EnterFrame>,
         window: &Window,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
@@ -126,7 +176,7 @@ impl TimbreApp {
             .px(px(24.0))
             .pt(px(4.0))
             .child(
-                enter_layer(detail_frame)
+                div()
                     .w_full()
                     .max_w(px(1080.0))
                     .min_w(px(0.0))

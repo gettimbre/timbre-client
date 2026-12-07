@@ -71,18 +71,6 @@ pub(crate) fn text_tab(
     selected: bool,
     tokens: &ThemeTokens,
 ) -> gpui::Stateful<Div> {
-    text_tab_with_underline(id, label, selected, TEXT_TAB_UNDERLINE_WIDTH_PX, tokens)
-}
-
-/// Borderless text tab (`13px`) with a custom active underline width (`6..=16px`)
-/// for animated tab transitions.
-pub(crate) fn text_tab_with_underline(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    selected: bool,
-    underline_w: f32,
-    tokens: &ThemeTokens,
-) -> gpui::Stateful<Div> {
     let fg = if selected {
         tokens.ink_primary
     } else {
@@ -116,11 +104,7 @@ pub(crate) fn text_tab_with_underline(
         .child(label.into())
         .child(
             div()
-                .w(px(if selected {
-                    underline_w
-                } else {
-                    TEXT_TAB_UNDERLINE_WIDTH_PX
-                }))
+                .w(px(TEXT_TAB_UNDERLINE_WIDTH_PX))
                 .h(px(2.0))
                 .rounded(px(1.0))
                 .bg(underline_bg),

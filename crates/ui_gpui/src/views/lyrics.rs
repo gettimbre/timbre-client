@@ -1,11 +1,13 @@
 //! Isolated `LyricsView` animating leaf and shared empty-lyrics engine builder.
 
+use crate::app::motion::LYRICS_INTRO;
 use crate::lyrics_element::SpringLyricsElement;
 use crate::scrubber_element::SeekCallback;
 use gpui::{Context, Render, SharedString, Window, prelude::*};
 use std::sync::Arc;
 #[cfg(all(test, feature = "spike"))]
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 use timbre_client_core::LyricsEngine;
 use timbre_client_kernel::{LyricsTrack, PlaybackClock, ThemeMode};
 
@@ -28,6 +30,8 @@ pub struct LyricsView {
     theme: ThemeMode,
     font_size_px: f32,
     line_height_px: f32,
+    intro_started: Option<Instant>,
+    reduce_motion: bool,
     on_seek: Option<SeekCallback>,
     #[cfg(all(test, feature = "spike"))]
     renders: Arc<AtomicU64>,
@@ -77,6 +81,8 @@ impl LyricsView {
             theme,
             font_size_px,
             line_height_px,
+            intro_started: None,
+            reduce_motion: false,
             on_seek,
             #[cfg(all(test, feature = "spike"))]
             renders: Arc::new(AtomicU64::new(0)),
@@ -108,12 +114,45 @@ impl LyricsView {
         self.theme = theme;
         cx.notify();
     }
+
+    /// Update reduced-motion preference and notify only this leaf view.
+    pub fn set_reduce_motion(&mut self, reduce_motion: bool, cx: &mut Context<Self>) {
+        if self.reduce_motion == reduce_motion {
+            return;
+        }
+        self.reduce_motion = reduce_motion;
+        if reduce_motion {
+            self.intro_started = None;
+        }
+        cx.notify();
+    }
+
+    /// Start the 180 ms Expand paint-time glyph fade-in (no-op under reduced motion).
+    pub fn begin_intro(&mut self, now: Instant, cx: &mut Context<Self>) {
+        if self.reduce_motion {
+            self.intro_started = None;
+            return;
+        }
+        self.intro_started = Some(now);
+        cx.notify();
+    }
+
+    /// Clear any active glyph intro clock (called when Expand closes).
+    pub fn clear_intro(&mut self) {
+        self.intro_started = None;
+    }
 }
 
 impl Render for LyricsView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(all(test, feature = "spike"))]
         self.renders.fetch_add(1, Ordering::Relaxed);
+        if self
+            .intro_started
+            .is_some_and(|t0| Instant::now().saturating_duration_since(t0) >= LYRICS_INTRO)
+        {
+            self.intro_started = None;
+        }
         let mut el = SpringLyricsElement::new(
             self.id.clone(),
             self.track_key,
@@ -121,7 +160,9 @@ impl Render for LyricsView {
             Arc::clone(&self.clock),
             self.theme,
         )
-        .typography(self.font_size_px, self.line_height_px);
+        .typography(self.font_size_px, self.line_height_px)
+        .intro_started(self.intro_started)
+        .reduce_motion(self.reduce_motion);
         if let Some(cb) = &self.on_seek {
             el = el.on_seek(Arc::clone(cb));
         }

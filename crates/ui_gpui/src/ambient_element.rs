@@ -6,6 +6,7 @@
 //! hook via `window.observe_release` so the final GPU atlas tile is freed when
 //! unmounted or when the host window closes.
 
+use crate::frame_clock::{RepaintSlot, schedule_repaint};
 use gpui::{
     App, AppContext, Bounds, Corners, Element, ElementId, Entity, GlobalElementId,
     InspectorElementId, IntoElement, LayoutId, Length, Pixels, RenderImage, Style, Window, point,
@@ -17,7 +18,7 @@ use std::panic::Location;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
-use timbre_client_core::{AMBIENT_HEIGHT, AMBIENT_WIDTH, AmbientField};
+use timbre_client_core::{AMBIENT_HEIGHT, AMBIENT_WIDTH, AmbientField, target_palette};
 use timbre_client_kernel::{SmokedPalette, ThemeMode};
 
 /// Minimum interval between CPU field uploads (~30 Hz keeps CPU under 0.3 ms/frame).
@@ -34,6 +35,7 @@ struct AmbientGpuState {
     field: AmbientField,
     started_at: Instant,
     last_upload: Option<Instant>,
+    scheduled: RepaintSlot,
     last_theme: ThemeMode,
     last_palette: Option<SmokedPalette>,
     image: Option<Arc<RenderImage>>,
@@ -42,10 +44,13 @@ struct AmbientGpuState {
 
 impl AmbientGpuState {
     fn new(theme: ThemeMode, palette: Option<SmokedPalette>) -> Self {
+        let mut field = AmbientField::new();
+        field.snap_to(theme, palette);
         Self {
-            field: AmbientField::new(),
+            field,
             started_at: Instant::now(),
             last_upload: None,
+            scheduled: RepaintSlot::default(),
             last_theme: theme,
             last_palette: palette,
             image: None,
@@ -54,13 +59,14 @@ impl AmbientGpuState {
     }
 }
 
-/// Full-bleed atmospheric background painter driven purely by
-/// `window.request_animation_frame()` inside its own leaf view.
+/// Full-bleed atmospheric background painter driven by a 30 Hz timer inside
+/// its own leaf view, snapping immediately on theme mode changes.
 pub struct AmbientGradientElement {
     id: ElementId,
     theme: ThemeMode,
     song_palette: Option<SmokedPalette>,
     animate: bool,
+    snap_palette: bool,
 }
 
 impl AmbientGradientElement {
@@ -75,6 +81,7 @@ impl AmbientGradientElement {
             theme,
             song_palette,
             animate: true,
+            snap_palette: false,
         }
     }
 
@@ -82,6 +89,13 @@ impl AmbientGradientElement {
     #[must_use]
     pub fn animate(mut self, animate: bool) -> Self {
         self.animate = animate;
+        self
+    }
+
+    /// Snap palette changes in one frame instead of crossfading (reduced motion).
+    #[must_use]
+    pub fn snap_palette(mut self, snap: bool) -> Self {
+        self.snap_palette = snap;
         self
     }
 }
@@ -146,6 +160,7 @@ impl Element for AmbientGradientElement {
         let theme = self.theme;
         let song_palette = self.song_palette;
         let animate = self.animate;
+        let snap_palette = self.snap_palette;
 
         let state_entity = window
             .with_element_state::<Entity<AmbientGpuState>, Entity<AmbientGpuState>>(
@@ -172,13 +187,20 @@ impl Element for AmbientGradientElement {
                 },
             );
 
-        let (image, old_image, keep_animating) = state_entity.update(cx, |state, _cx| {
+        let (image, old_image, next_due) = state_entity.update(cx, |state, _cx| {
             let now = Instant::now();
+            let mode_changed = state.last_theme != theme;
+            let palette_changed = state.last_palette != song_palette;
+            let snap_now = should_snap_ambient(
+                state.last_theme,
+                state.last_palette,
+                theme,
+                song_palette,
+                snap_palette,
+            );
             let target = target_palette(theme, song_palette);
-            let transitioning = !stops_converged(state.field.current_stops(), target);
-            let dirty = state.image.is_none()
-                || state.last_theme != theme
-                || state.last_palette != song_palette;
+            let transitioning = !snap_now && !stops_converged(state.field.current_stops(), target);
+            let dirty = state.image.is_none() || mode_changed || palette_changed;
             let elapsed = state.last_upload.map_or(AMBIENT_FRAME_INTERVAL, |prev_at| {
                 now.saturating_duration_since(prev_at)
             });
@@ -199,9 +221,13 @@ impl Element for AmbientGradientElement {
                 // (0.965) and Light uses 240 (0.941) so bright windows behind
                 // the app cannot invert shell elevation or cut dark glyph halos.
                 let alpha = if theme == ThemeMode::Light { 240 } else { 246 };
-                let bgra = state.field.render_bgra_with_alpha(
+                let bgra = step_ambient_field(
+                    &mut state.field,
+                    state.last_theme,
+                    state.last_palette,
                     theme,
                     song_palette,
+                    snap_palette,
                     time_secs,
                     dt_secs,
                     alpha,
@@ -218,15 +244,17 @@ impl Element for AmbientGradientElement {
                     state.last_palette = song_palette;
                 }
             }
-            let still_active = animate || !stops_converged(state.field.current_stops(), target);
-            (state.image.clone(), evicted, still_active)
+            let converged = stops_converged(state.field.current_stops(), target);
+            let due = ambient_next_repaint(now, state.last_upload, animate, converged);
+            (state.image.clone(), evicted, due)
         });
 
         if let Some(stale) = old_image {
             let _ = window.drop_image(stale);
         }
-        if keep_animating {
-            window.request_animation_frame();
+        if let Some(due) = next_due {
+            let slot = state_entity.read(cx).scheduled.clone();
+            schedule_repaint(window, cx, &slot, due);
         }
         if let Some(render_image) = image {
             let paint_bounds = overscan_bounds(bounds);
@@ -252,20 +280,57 @@ fn overscan_bounds(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
     }
 }
 
-fn target_palette(theme: ThemeMode, song_palette: Option<SmokedPalette>) -> SmokedPalette {
-    match theme {
-        ThemeMode::Light => SmokedPalette::MONO_LIGHT,
-        ThemeMode::Song => song_palette.map_or(SmokedPalette::MONO_DARK, SmokedPalette::velvet),
-        ThemeMode::Mono => SmokedPalette::MONO_DARK,
-    }
+/// Returns `true` when an ambient transition must snap immediately (any theme
+/// mode switch, or any palette switch while reduced motion is active).
+pub fn should_snap_ambient(
+    last_theme: ThemeMode,
+    last_palette: Option<SmokedPalette>,
+    theme: ThemeMode,
+    song_palette: Option<SmokedPalette>,
+    snap_palette: bool,
+) -> bool {
+    last_theme != theme || (snap_palette && last_palette != song_palette)
 }
 
-fn stops_converged(current: [[f32; 3]; 3], target: SmokedPalette) -> bool {
+/// Apply snap-vs-crossfade rules and render one ambient frame into `field`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "ambient frame step compares previous and next theme/palette state alongside timing"
+)]
+pub fn step_ambient_field(
+    field: &mut AmbientField,
+    last_theme: ThemeMode,
+    last_palette: Option<SmokedPalette>,
+    theme: ThemeMode,
+    song_palette: Option<SmokedPalette>,
+    snap_palette: bool,
+    time_secs: f32,
+    dt_secs: f32,
+    alpha: u8,
+) -> &[u8] {
+    if should_snap_ambient(last_theme, last_palette, theme, song_palette, snap_palette) {
+        field.snap_to(theme, song_palette);
+    }
+    field.render_bgra_with_alpha(theme, song_palette, time_secs, dt_secs, alpha)
+}
+
+/// Returns `true` when `current` stops are within 0.75 RGB units of `target`.
+pub fn stops_converged(current: [[f32; 3]; 3], target: SmokedPalette) -> bool {
     current.iter().zip(target.stops.iter()).all(|(cur, tgt)| {
         (cur[0] - f32::from(tgt.r)).abs() < 0.75
             && (cur[1] - f32::from(tgt.g)).abs() < 0.75
             && (cur[2] - f32::from(tgt.b)).abs() < 0.75
     })
+}
+
+/// Compute the next ambient repaint deadline, or `None` when idle and settled.
+pub fn ambient_next_repaint(
+    now: Instant,
+    last_upload: Option<Instant>,
+    animate: bool,
+    converged: bool,
+) -> Option<Instant> {
+    (animate || !converged).then(|| last_upload.unwrap_or(now) + AMBIENT_FRAME_INTERVAL)
 }
 
 /// Decide whether the `160x100` ambient texture should be re-rendered on this frame.

@@ -1,62 +1,27 @@
-//! Zero-rebuild 60/120fps word-synced lyrics element (`SpringLyricsElement`).
+//! Zero-rebuild word-synced lyrics element (`SpringLyricsElement`).
 //!
-//! Reads `Arc<PlaybackClock>` directly inside `paint` via
-//! `window.request_animation_frame()`, caches pre-shaped `ShapedLine` words
-//! across frames in element state, drives scroll via `SpringScroll`, and
-//! handles click-to-seek directly on the hitbox.
+//! Reads `Arc<PlaybackClock>` inside `paint`, caches pre-shaped `ShapedLine`
+//! words across frames, drives scroll via `SpringScroll` (or snaps under
+//! reduced motion), supports a paint-time 180 ms glyph intro, and delegates
+//! click-to-seek and wheel scrolling to `lyrics_input`.
 
+use crate::app::motion::{LYRICS_INTRO, ease_out_cubic};
+use crate::frame_clock::{LYRICS_FRAME_INTERVAL, RepaintSlot, schedule_repaint};
+use crate::lyrics_input::{ManualScrollState, is_manual_scroll_active, register_lyrics_listeners};
 use crate::lyrics_paint::{
-    ShapedLyricLine, lyrics_content_height, paint_visible_lines, resolve_clicked_timestamp,
-    shape_lyrics_once, target_scroll_for_line,
+    ShapedLyricLine, lyrics_content_height, paint_visible_lines, shape_lyrics_once,
+    target_scroll_for_line,
 };
 use crate::scrubber_element::SeekCallback;
 use gpui::{
-    App, Bounds, ContentMask, DispatchPhase, Element, ElementId, EntityId, GlobalElementId, Hitbox,
-    HitboxBehavior, InspectorElementId, IntoElement, LayoutId, Length, MouseButton, MouseDownEvent,
-    Pixels, ScrollWheelEvent, Style, Window, px,
+    App, Bounds, ContentMask, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior,
+    InspectorElementId, IntoElement, LayoutId, Length, Pixels, Style, Window,
 };
 use std::panic::Location;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 use timbre_client_core::{LyricsEngine, SpringScroll};
 use timbre_client_kernel::{PlaybackClock, PlaybackState, ThemeMode};
-
-const MANUAL_SCROLL_RESUME_MS: u64 = 4_000;
-
-struct ManualScrollState {
-    offset_bits: AtomicU32,
-    active: AtomicBool,
-    last_scroll_ms: AtomicU64,
-    max_scroll_bits: AtomicU32,
-}
-
-impl ManualScrollState {
-    fn new() -> Self {
-        Self {
-            offset_bits: AtomicU32::new(0),
-            active: AtomicBool::new(false),
-            last_scroll_ms: AtomicU64::new(0),
-            max_scroll_bits: AtomicU32::new(0),
-        }
-    }
-
-    fn reset(&self) {
-        self.offset_bits.store(0, Ordering::Release);
-        self.active.store(false, Ordering::Release);
-        self.last_scroll_ms.store(0, Ordering::Release);
-    }
-
-    fn load_f32(slot: &AtomicU32) -> f32 {
-        let val = f32::from_bits(slot.load(Ordering::Acquire));
-        if val.is_finite() { val } else { 0.0 }
-    }
-
-    fn store_f32(slot: &AtomicU32, val: f32) {
-        let safe = if val.is_finite() { val } else { 0.0 };
-        slot.store(safe.to_bits(), Ordering::Release);
-    }
-}
 
 struct LyricsPaintState {
     track_id: Option<u64>,
@@ -66,6 +31,7 @@ struct LyricsPaintState {
     lines: Vec<ShapedLyricLine>,
     spring: SpringScroll,
     last_frame: Option<Instant>,
+    scheduled: RepaintSlot,
     manual: Arc<ManualScrollState>,
 }
 
@@ -79,6 +45,7 @@ impl LyricsPaintState {
             lines: Vec::new(),
             spring: SpringScroll::new(0.0),
             last_frame: None,
+            scheduled: RepaintSlot::default(),
             manual: Arc::new(ManualScrollState::new()),
         }
     }
@@ -93,6 +60,8 @@ pub struct SpringLyricsElement {
     theme: ThemeMode,
     font_size_px: f32,
     line_height_px: f32,
+    intro_started: Option<Instant>,
+    reduce_motion: bool,
     on_seek: Option<SeekCallback>,
 }
 
@@ -113,6 +82,8 @@ impl SpringLyricsElement {
             theme,
             font_size_px: 26.0,
             line_height_px: 48.0,
+            intro_started: None,
+            reduce_motion: false,
             on_seek: None,
         }
     }
@@ -122,6 +93,20 @@ impl SpringLyricsElement {
     pub fn typography(mut self, font_size_px: f32, line_height_px: f32) -> Self {
         self.font_size_px = font_size_px.max(12.0);
         self.line_height_px = line_height_px.max(self.font_size_px * 1.2);
+        self
+    }
+
+    /// Start a paint-time 180 ms glyph alpha fade-in from `started`.
+    #[must_use]
+    pub fn intro_started(mut self, started: Option<Instant>) -> Self {
+        self.intro_started = started;
+        self
+    }
+
+    /// Snap scroll offsets and skip glyph intro when reduced motion is enabled.
+    #[must_use]
+    pub fn reduce_motion(mut self, reduce: bool) -> Self {
+        self.reduce_motion = reduce;
         self
     }
 
@@ -186,7 +171,7 @@ impl Element for SpringLyricsElement {
         _request_layout: &mut Self::RequestLayoutState,
         hitbox: &mut Self::PrepaintState,
         window: &mut Window,
-        _cx: &mut App,
+        cx: &mut App,
     ) {
         let Some(global_id) = id else {
             return;
@@ -196,7 +181,7 @@ impl Element for SpringLyricsElement {
                 global_id,
                 |prev, window| {
                     let mut state = prev.unwrap_or_else(LyricsPaintState::empty);
-                    let targets = self.paint_frame(&mut state, bounds, window);
+                    let targets = self.paint_frame(&mut state, bounds, window, cx);
                     let manual_ref = Arc::clone(&state.manual);
                     ((targets, manual_ref), state)
                 },
@@ -224,6 +209,7 @@ impl SpringLyricsElement {
         state: &mut LyricsPaintState,
         bounds: Bounds<Pixels>,
         window: &mut Window,
+        cx: &mut App,
     ) -> Vec<(u64, f32, f32)> {
         let viewport_height = f32::from(bounds.size.height);
         let viewport_width = f32::from(bounds.size.width);
@@ -279,6 +265,10 @@ impl SpringLyricsElement {
                 state.spring.snap(target_scroll);
                 state.spring.position()
             }
+            Some(_) if self.reduce_motion => {
+                state.spring.snap(target_scroll);
+                state.spring.position()
+            }
             Some(prev_at) => state.spring.step(
                 target_scroll,
                 now.saturating_duration_since(prev_at).as_secs_f32(),
@@ -292,6 +282,8 @@ impl SpringLyricsElement {
         }
         state.last_frame = Some(now);
 
+        let (intro_alpha, intro_active) =
+            lyrics_intro_alpha(self.intro_started, self.reduce_motion, now);
         let mut targets = Vec::new();
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             paint_visible_lines(
@@ -302,94 +294,38 @@ impl SpringLyricsElement {
                 active_line,
                 bounds,
                 scroll_y,
+                intro_alpha,
                 self.theme,
                 &mut targets,
                 window,
             );
         });
 
-        let spring_moving = state.spring.velocity().abs() > 0.01
-            || (target_scroll - state.spring.position()).abs() > 0.05;
-        if (synced && snap.state == PlaybackState::Playing) || spring_moving {
+        let spring_moving = !self.reduce_motion
+            && (state.spring.velocity().abs() > 0.01
+                || (target_scroll - state.spring.position()).abs() > 0.05);
+        if spring_moving || intro_active {
             window.request_animation_frame();
+        } else if synced && snap.state == PlaybackState::Playing {
+            schedule_repaint(window, cx, &state.scheduled, now + LYRICS_FRAME_INTERVAL);
         }
         targets
     }
 }
 
-fn is_manual_scroll_active(manual: &ManualScrollState, synced: bool) -> bool {
-    if !synced {
-        return true;
+fn lyrics_intro_alpha(started: Option<Instant>, reduce_motion: bool, now: Instant) -> (f32, bool) {
+    if reduce_motion {
+        return (1.0, false);
     }
-    if !manual.active.load(Ordering::Acquire) {
-        return false;
+    let Some(t0) = started else {
+        return (1.0, false);
+    };
+    let elapsed = now.saturating_duration_since(t0);
+    if elapsed >= LYRICS_INTRO {
+        return (1.0, false);
     }
-    let since = unix_now_ms().saturating_sub(manual.last_scroll_ms.load(Ordering::Acquire));
-    if since < MANUAL_SCROLL_RESUME_MS {
-        return true;
-    }
-    manual.active.store(false, Ordering::Release);
-    false
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "lyrics pointer listeners need view id, hitbox, click targets, scroll state, clock, callback, and line height"
-)]
-fn register_lyrics_listeners(
-    window: &mut Window,
-    view_id: EntityId,
-    hitbox: Hitbox,
-    hit_targets: Vec<(u64, f32, f32)>,
-    manual_scroll: Arc<ManualScrollState>,
-    seek_clock: Arc<PlaybackClock>,
-    seek_cb: Option<SeekCallback>,
-    line_height_px: f32,
-) {
-    let wheel_hitbox = hitbox.clone();
-    let wheel_scroll = Arc::clone(&manual_scroll);
-    window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
-        if phase != DispatchPhase::Bubble || !wheel_hitbox.is_hovered(window) {
-            return;
-        }
-        let delta_y = f32::from(event.delta.pixel_delta(px(line_height_px)).y);
-        if !delta_y.is_finite() || delta_y.abs() < 0.01 {
-            return;
-        }
-        let max_scroll = ManualScrollState::load_f32(&wheel_scroll.max_scroll_bits).max(0.0);
-        let cur = ManualScrollState::load_f32(&wheel_scroll.offset_bits);
-        let next = (cur - delta_y).clamp(0.0, max_scroll);
-        ManualScrollState::store_f32(&wheel_scroll.offset_bits, next);
-        wheel_scroll.active.store(true, Ordering::Release);
-        wheel_scroll
-            .last_scroll_ms
-            .store(unix_now_ms(), Ordering::Release);
-        cx.stop_propagation();
-        cx.notify(view_id);
-    });
-
-    window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-        if phase != DispatchPhase::Bubble
-            || event.button != MouseButton::Left
-            || !hitbox.is_hovered(window)
-        {
-            return;
-        }
-        if let Some(start_ms) = resolve_clicked_timestamp(&hit_targets, f32::from(event.position.y))
-        {
-            manual_scroll.active.store(false, Ordering::Release);
-            if let Some(cb) = &seek_cb {
-                cb(start_ms, cx);
-            } else {
-                seek_clock.seek_ms(start_ms);
-            }
-            cx.notify(view_id);
-        }
-    });
-}
-
-fn unix_now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+    (
+        ease_out_cubic(elapsed.as_secs_f32() / LYRICS_INTRO.as_secs_f32()),
+        true,
+    )
 }

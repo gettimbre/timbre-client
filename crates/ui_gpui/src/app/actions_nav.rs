@@ -2,6 +2,7 @@
 //! teardown, epoch-scoped background tasks, and audio device enumeration.
 
 use crate::app::TimbreApp;
+use crate::app::layout::shift_stage_width_for_drawer;
 use crate::app::state::Route;
 use crate::host::AppHost;
 use gpui::{Context, ScrollStrategy, Window, point, px};
@@ -60,6 +61,16 @@ impl TimbreApp {
         .detach();
     }
 
+    /// Synchronize the vertical sidebar accent rail with the current route and
+    /// full-page recovery visibility.
+    pub(crate) fn sync_sidebar_rail(&self, now: Instant, cx: &mut Context<Self>) {
+        let row = (self.state.sidebar_open && self.state.recovery.full_page.is_none())
+            .then(|| self.state.nav_section().sidebar_index())
+            .flatten();
+        self.sidebar_rail
+            .update(cx, |rail, cx| rail.set_sidebar_row(row, now, cx));
+    }
+
     /// Transition the main workspace stage to `next`, clearing full-page
     /// recovery and transient overlays, updating focus, and syncing leaves.
     pub(crate) fn navigate(
@@ -69,7 +80,8 @@ impl TimbreApp {
         cx: &mut Context<Self>,
     ) {
         let is_search = next == Route::Search;
-        self.state.apply_route(next, Instant::now());
+        self.state.apply_route(next);
+        self.expand_lyrics.update(cx, |v, _| v.clear_intro());
         if let Some(win) = window {
             if is_search {
                 let handle = self.search_input.read(cx).focus_handle().clone();
@@ -80,6 +92,7 @@ impl TimbreApp {
         } else if !is_search {
             self.state.needs_root_focus = true;
         }
+        self.sync_sidebar_rail(Instant::now(), cx);
         self.sync_leaf_views(cx);
         cx.notify();
     }
@@ -112,13 +125,15 @@ impl TimbreApp {
         if self.state.expand_open == next && !self.state.settings_open {
             return;
         }
-        let now = Instant::now();
-        if self.state.expand_open != next {
-            self.state.motion.on_expand(next, now);
-        }
+        let was_open = self.state.expand_open;
         self.state.expand_open = next;
         self.state.settings_open = false;
-        self.state.motion.on_settings(false, now);
+        if !was_open && next {
+            self.expand_lyrics
+                .update(cx, |v, cx| v.begin_intro(Instant::now(), cx));
+        } else if was_open && !next {
+            self.expand_lyrics.update(cx, |v, _| v.clear_intro());
+        }
         self.focus.focus(window);
         self.sync_leaf_views(cx);
         cx.notify();
@@ -129,23 +144,26 @@ impl TimbreApp {
         let now = Instant::now();
         let was_open = self.state.right_drawer_open;
         let was_visible = was_open && !self.state.expand_open;
-        let prev_tab = self.state.right_tab;
         self.state.expand_open = false;
-        self.state.motion.on_expand(false, now);
+        self.expand_lyrics.update(cx, |v, _| v.clear_intro());
         if was_visible && self.state.right_tab == tab {
             self.state.right_drawer_open = false;
         } else {
             self.state.right_drawer_open = true;
             self.state.right_tab = tab;
         }
-        let tab_switch =
-            (was_visible && self.state.right_drawer_open && prev_tab != self.state.right_tab)
-                .then_some(self.state.right_tab == RightTab::Lyrics);
-        self.state
-            .motion
-            .on_drawer(was_visible, self.state.right_drawer_open, tab_switch, now);
+        if self.state.right_drawer_open {
+            let active_tab = self.state.right_tab;
+            self.drawer_rail.update(cx, |rail, cx| {
+                rail.set_drawer_tab(active_tab, !was_visible, now, cx);
+            });
+        }
         if was_open != self.state.right_drawer_open {
-            self.measured_stage_width_px.set(None);
+            let shifted = shift_stage_width_for_drawer(
+                self.measured_stage_width_px.get(),
+                self.state.right_drawer_open,
+            );
+            self.measured_stage_width_px.set(shifted);
         }
         self.sync_leaf_views(cx);
         self.persist_ui_prefs();
@@ -158,10 +176,8 @@ impl TimbreApp {
             return;
         }
         self.state.right_drawer_open = false;
-        self.state
-            .motion
-            .on_drawer(true, false, None, Instant::now());
-        self.measured_stage_width_px.set(None);
+        let shifted = shift_stage_width_for_drawer(self.measured_stage_width_px.get(), false);
+        self.measured_stage_width_px.set(shifted);
         self.persist_ui_prefs();
         cx.notify();
     }
@@ -172,12 +188,9 @@ impl TimbreApp {
             return;
         }
         self.state.right_tab = tab;
-        self.state.motion.on_drawer(
-            self.state.right_drawer_open,
-            self.state.right_drawer_open,
-            Some(tab == RightTab::Lyrics),
-            Instant::now(),
-        );
+        self.drawer_rail.update(cx, |rail, cx| {
+            rail.set_drawer_tab(tab, false, Instant::now(), cx);
+        });
         self.persist_ui_prefs();
         cx.notify();
     }
@@ -191,9 +204,6 @@ impl TimbreApp {
         cx: &mut Context<Self>,
     ) {
         let next = open.unwrap_or(!self.state.settings_open);
-        if self.state.settings_open != next {
-            self.state.motion.on_settings(next, Instant::now());
-        }
         self.state.settings_open = next;
         if next {
             if let Some(win) = window {
@@ -274,6 +284,8 @@ impl TimbreApp {
         if let Some(win) = window {
             self.focus.focus(win);
         }
+        self.expand_lyrics.update(cx, |v, _| v.clear_intro());
+        self.sync_sidebar_rail(Instant::now(), cx);
         self.sync_leaf_views(cx);
         cx.notify();
     }

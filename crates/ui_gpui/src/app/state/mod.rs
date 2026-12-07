@@ -4,7 +4,6 @@
 pub mod catalog;
 mod format;
 mod helpers;
-pub mod motion;
 pub mod selection;
 mod substates;
 
@@ -19,12 +18,10 @@ pub use format::{
 pub use helpers::{
     AlbumFilter, NavSection, Route, SearchFilter, ShortcutAction, TrackSort, resolve_shortcut,
 };
-pub use motion::{MotionState, NavTransitionKind};
-pub use selection::Selection;
+pub use selection::{LoadPhase, Selection};
 pub use substates::{ConnectionState, PendingTlsPrompt, PlaybackUiState, RecoveryUiState};
 
 use crate::host::derive_server_id;
-use std::time::Instant;
 use timbre_client_core::{
     RecoveryContext, RecoveryRouter, RecoverySurface, RightTab, ToastRecovery,
 };
@@ -43,10 +40,10 @@ pub struct AppViewState {
     /// Monotonically incremented on logout, server switch, and connect so stale
     /// background callbacks never write into a newer session.
     pub session_epoch: u64,
-    /// Pure clock-driven transition state for stage, sidebar, drawer, and overlays.
-    pub motion: MotionState,
     /// Active visual theme (`Mono`, `Song`, `Light`).
     pub theme: ThemeMode,
+    /// Whether reduced-motion mode is enabled (snaps rails, freezes ambient/sphere drift).
+    pub reduce_motion: bool,
     /// Single authoritative active route for the main content stage.
     pub route: Route,
     /// Whether the left sidebar is open.
@@ -69,6 +66,8 @@ pub struct AppViewState {
     pub selected_playlist: Selection<PlaylistId, (Playlist, Vec<Track>)>,
     /// Stale-safe active Folder selection.
     pub current_folder: Selection<FolderId, Folder>,
+    /// Display name of the clicked folder while its detail is still loading.
+    pub pending_folder_name: Option<(FolderId, String)>,
     /// Folder navigation breadcrumb stack.
     pub folder_history: Vec<FolderId>,
     /// Current search query string.
@@ -89,8 +88,8 @@ impl Default for AppViewState {
     fn default() -> Self {
         Self {
             session_epoch: 0,
-            motion: MotionState::default(),
             theme: ThemeMode::Mono,
+            reduce_motion: false,
             route: Route::default(),
             sidebar_open: true,
             right_drawer_open: false,
@@ -102,6 +101,7 @@ impl Default for AppViewState {
             selected_artist: Selection::default(),
             selected_playlist: Selection::default(),
             current_folder: Selection::default(),
+            pending_folder_name: None,
             folder_history: Vec::new(),
             search_query: String::new(),
             search_filter: SearchFilter::All,
@@ -120,39 +120,24 @@ impl AppViewState {
     }
 
     /// Apply a navigation route change: clears full-page recovery, closes
-    /// transient overlays (`Expand` and `Settings`), updates [`Self::route`],
-    /// and records route and sidebar-indicator motion clocks at `now`.
-    pub fn apply_route(&mut self, next: Route, now: Instant) -> bool {
-        let before_idx = self
-            .recovery
-            .full_page
-            .is_none()
-            .then(|| self.route.section().sidebar_index())
-            .flatten();
+    /// transient overlays (`Expand` and `Settings`), and updates [`Self::route`].
+    pub fn apply_route(&mut self, next: Route) -> bool {
         let prev = std::mem::replace(&mut self.route, next);
         let changed = prev != self.route;
         self.recovery.full_page = None;
         self.expand_open = false;
         self.settings_open = false;
-        self.motion.on_expand(false, now);
-        self.motion.on_settings(false, now);
-        let after_idx = self.route.section().sidebar_index();
-        self.motion
-            .on_route(&prev, &self.route, before_idx, after_idx, now);
         changed
     }
 
-    /// Show a recovery toast, starting its entrance clock only on a `None -> Some` transition.
-    pub fn show_toast(&mut self, toast: ToastRecovery, now: Instant) {
-        let was_visible = self.recovery.toast.is_some();
+    /// Show a recovery toast.
+    pub fn show_toast(&mut self, toast: ToastRecovery) {
         self.recovery.toast = Some(toast);
-        self.motion.on_toast_shown(was_visible, now);
     }
 
-    /// Dismiss any visible recovery toast and clear its entrance clock.
+    /// Dismiss any visible recovery toast.
     pub fn clear_toast(&mut self) {
         self.recovery.toast = None;
-        self.motion.on_toast_cleared();
     }
 
     /// Advance [`Self::session_epoch`] to invalidate all in-flight session tasks
@@ -226,17 +211,19 @@ impl AppViewState {
     }
 
     /// Clear all server-scoped state on sign-out or server switch while
-    /// preserving global theme, saved server profiles, output device selection,
-    /// and advancing [`Self::session_epoch`].
+    /// preserving global theme, reduced-motion preference, saved server
+    /// profiles, output device selection, and advancing [`Self::session_epoch`].
     pub fn reset_server_data(&mut self) {
         let next_epoch = self.session_epoch.wrapping_add(1);
         let theme = self.theme;
+        let reduce_motion = self.reduce_motion;
         let saved_servers = std::mem::take(&mut self.connection.saved_servers);
         let output_devices = std::mem::take(&mut self.playback.output_devices);
         let selected_output_device_id = self.playback.selected_output_device_id.take();
         *self = Self {
             session_epoch: next_epoch,
             theme,
+            reduce_motion,
             connection: ConnectionState {
                 saved_servers,
                 ..ConnectionState::default()
@@ -253,7 +240,7 @@ impl AppViewState {
 
     /// Route a [`ClientFailure`] into the appropriate recovery surface
     /// (`full_page`, `toast`, `folder_banner`, or `tls_prompt`).
-    pub fn apply_failure(&mut self, failure: &ClientFailure, fallback_url: &str, now: Instant) {
+    pub fn apply_failure(&mut self, failure: &ClientFailure, fallback_url: &str) {
         let downloaded_tracks = if self.catalog.offline_track_ids.is_empty() {
             self.connection.recovery_offline_count
         } else {
@@ -273,34 +260,22 @@ impl AppViewState {
         };
         match RecoveryRouter::route(failure, &ctx) {
             RecoverySurface::FullPage(full) => {
-                let before_idx = self
-                    .recovery
-                    .full_page
-                    .is_none()
-                    .then(|| self.route.section().sidebar_index())
-                    .flatten();
                 self.expand_open = false;
                 self.settings_open = false;
-                self.motion.on_expand(false, now);
-                self.motion.on_settings(false, now);
                 self.needs_root_focus = true;
                 self.recovery.full_page = Some(full);
-                self.motion.retarget_indicator(before_idx, None, now);
             }
             RecoverySurface::Toast(toast) => {
-                self.show_toast(toast, now);
+                self.show_toast(toast);
             }
             RecoverySurface::Banner(banner) => {
                 if self.route != Route::Folders {
-                    self.show_toast(
-                        ToastRecovery {
-                            sphere_mode: banner.sphere_mode,
-                            title: "Library scan issue".to_owned(),
-                            detail: banner.message.clone(),
-                            actions: banner.actions.clone(),
-                        },
-                        now,
-                    );
+                    self.show_toast(ToastRecovery {
+                        sphere_mode: banner.sphere_mode,
+                        title: "Library scan issue".to_owned(),
+                        detail: banner.message.clone(),
+                        actions: banner.actions.clone(),
+                    });
                 }
                 self.recovery.folder_banner = Some(banner);
             }
