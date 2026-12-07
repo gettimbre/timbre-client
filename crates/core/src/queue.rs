@@ -1,6 +1,7 @@
 //! Headless playback queue state machine with non-destructive shuffle,
 //! 3-state repeat, and monotonic generation tracking.
 
+use std::collections::HashMap;
 use timbre_client_kernel::TrackId;
 
 /// Playhead threshold above which "previous" restarts the active track.
@@ -51,6 +52,7 @@ struct QueueItem {
 #[derive(Clone, Debug)]
 pub struct QueueEngine {
     original: Vec<QueueItem>,
+    uid_index: HashMap<u64, usize>,
     shuffled_uids: Option<Vec<u64>>,
     current_pos: Option<usize>,
     repeat: RepeatMode,
@@ -69,6 +71,7 @@ impl QueueEngine {
     pub fn new() -> Self {
         Self {
             original: Vec::new(),
+            uid_index: HashMap::new(),
             shuffled_uids: None,
             current_pos: None,
             repeat: RepeatMode::Off,
@@ -146,9 +149,11 @@ impl QueueEngine {
     ) {
         let was_shuffled = self.shuffled_uids.is_some();
         self.original.clear();
-        for track in tracks {
+        self.uid_index.clear();
+        for (idx, track) in tracks.into_iter().enumerate() {
             let uid = self.alloc_uid();
             self.original.push(QueueItem { uid, track });
+            self.uid_index.insert(uid, idx);
         }
         self.shuffled_uids = None;
         self.current_pos = start_index.filter(|idx| *idx < self.original.len());
@@ -172,8 +177,7 @@ impl QueueEngine {
             (false, true) => {
                 let active_uid = self.current_uid();
                 self.shuffled_uids = None;
-                self.current_pos = active_uid
-                    .and_then(|uid| self.original.iter().position(|item| item.uid == uid));
+                self.current_pos = active_uid.and_then(|uid| self.uid_index.get(&uid).copied());
                 self.bump_generation();
             }
             _ => {}
@@ -185,10 +189,11 @@ impl QueueEngine {
         let uid = self.alloc_uid();
         let insert_orig = self
             .current_uid()
-            .and_then(|active| self.original.iter().position(|item| item.uid == active))
+            .and_then(|active| self.uid_index.get(&active).copied())
             .map_or(0, |pos| pos + 1)
             .min(self.original.len());
         self.original.insert(insert_orig, QueueItem { uid, track });
+        self.rebuild_uid_index();
 
         if let Some(uids) = &mut self.shuffled_uids {
             let insert_vis = self.current_pos.map_or(0, |pos| pos + 1).min(uids.len());
@@ -200,7 +205,9 @@ impl QueueEngine {
     /// Append `track` to the end of the queue.
     pub fn add_to_queue(&mut self, track: TrackId) {
         let uid = self.alloc_uid();
+        let idx = self.original.len();
         self.original.push(QueueItem { uid, track });
+        self.uid_index.insert(uid, idx);
         if let Some(uids) = &mut self.shuffled_uids {
             uids.push(uid);
         }
@@ -213,8 +220,9 @@ impl QueueEngine {
         if let Some(uids) = &mut self.shuffled_uids {
             uids.remove(index);
         }
-        let orig_pos = self.original.iter().position(|item| item.uid == uid)?;
+        let orig_pos = self.uid_index.get(&uid).copied()?;
         let removed = self.original.remove(orig_pos);
+        self.rebuild_uid_index();
 
         if let Some(cur) = self.current_pos {
             if self.original.is_empty() {
@@ -246,8 +254,8 @@ impl QueueEngine {
         } else {
             let item = self.original.remove(from);
             self.original.insert(to, item);
-            self.current_pos =
-                active_uid.and_then(|id| self.original.iter().position(|item| item.uid == id));
+            self.rebuild_uid_index();
+            self.current_pos = active_uid.and_then(|id| self.uid_index.get(&id).copied());
         }
         self.bump_generation();
         true
@@ -348,10 +356,15 @@ impl QueueEngine {
     }
 
     fn track_by_uid(&self, uid: u64) -> Option<&TrackId> {
-        self.original
-            .iter()
-            .find(|item| item.uid == uid)
-            .map(|item| &item.track)
+        let idx = *self.uid_index.get(&uid)?;
+        self.original.get(idx).map(|item| &item.track)
+    }
+
+    fn rebuild_uid_index(&mut self) {
+        self.uid_index.clear();
+        for (idx, item) in self.original.iter().enumerate() {
+            self.uid_index.insert(item.uid, idx);
+        }
     }
 
     fn alloc_uid(&mut self) -> u64 {

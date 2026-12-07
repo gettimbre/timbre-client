@@ -2,12 +2,12 @@
 
 use timbre_client_core::RecoveryAction;
 use timbre_client_kernel::{
-    AlbumSort, AuthMode, ClientFailure, FailureCode, RecoveryKind, ServerId, ThemeMode, TrackId,
+    AuthMode, ClientFailure, FailureCode, RecoveryKind, ServerId, ThemeMode, TrackId,
 };
 use timbre_ui_gpui::app::art_cache::{THUMB_ART_SIZE_PX, decode_to_render_image};
 use timbre_ui_gpui::app::state::{
-    AppViewState, album_sort_short_label, format_album_count, format_album_runtime, format_count,
-    format_track_count, join_meta_parts, next_album_sort,
+    AppViewState, ConnectionState, format_album_count, format_album_runtime, format_count,
+    format_track_count, join_meta_parts,
 };
 use timbre_ui_gpui::host::{SavedServer, derive_server_id};
 
@@ -87,19 +87,22 @@ fn derive_server_id_distinguishes_scheme_path_and_long_hostnames() {
 }
 
 #[test]
-fn apply_failure_uses_recovery_offline_count_and_reset_clears_server_state() {
+fn apply_failure_uses_recovery_offline_count_and_reset_clears_server_state_and_bumps_epoch() {
     let server_id = ServerId::new("srv-offline-check").expect("valid server id");
     let mut state = AppViewState {
         theme: ThemeMode::Song,
-        saved_servers: vec![SavedServer {
-            server_id: server_id.clone(),
-            name: "Home".to_owned(),
-            base_url: "https://home.example.com:4533".to_owned(),
-            auth_mode: AuthMode::ApiKey,
-            username: Some("alice".to_owned()),
-        }],
-        recovery_server_id: Some(server_id.clone()),
-        recovery_offline_count: 14,
+        connection: ConnectionState {
+            saved_servers: vec![SavedServer {
+                server_id: server_id.clone(),
+                name: "Home".to_owned(),
+                base_url: "https://home.example.com:4533".to_owned(),
+                auth_mode: AuthMode::ApiKey,
+                username: Some("alice".to_owned()),
+            }],
+            recovery_server_id: Some(server_id.clone()),
+            recovery_offline_count: 14,
+            ..ConnectionState::default()
+        },
         ..AppViewState::default()
     };
 
@@ -107,33 +110,37 @@ fn apply_failure_uses_recovery_offline_count_and_reset_clears_server_state() {
     state.apply_failure(&failure, "https://home.example.com:4533");
 
     let full = state
-        .full_page_recovery
+        .recovery
+        .full_page
         .as_ref()
-        .expect("offline failure must populate full_page_recovery");
+        .expect("offline failure must populate recovery.full_page");
     assert!(full.actions.contains(&RecoveryAction::PlayOffline {
         downloaded_tracks: 14
     }));
 
     state
+        .catalog
         .offline_track_ids
         .insert(TrackId::new("t1").expect("valid track id"));
     state.search_query = "drift".to_owned();
-    state.elapsed_secs = 95;
+    state.playback.elapsed_secs = 95;
+    let prev_epoch = state.session_epoch;
     state.reset_server_data();
 
+    assert_eq!(state.session_epoch, prev_epoch + 1);
     assert_eq!(state.theme, ThemeMode::Song);
-    assert_eq!(state.saved_servers.len(), 1);
-    assert!(state.offline_track_ids.is_empty());
+    assert_eq!(state.connection.saved_servers.len(), 1);
+    assert!(state.catalog.offline_track_ids.is_empty());
     assert_eq!(state.search_query, "");
-    assert_eq!(state.elapsed_secs, 0);
-    assert!(state.full_page_recovery.is_none());
-    assert!(state.recovery_server_id.is_none());
-    assert_eq!(state.recovery_offline_count, 0);
+    assert_eq!(state.playback.elapsed_secs, 0);
+    assert!(state.recovery.full_page.is_none());
+    assert!(state.connection.recovery_server_id.is_none());
+    assert_eq!(state.connection.recovery_offline_count, 0);
     assert!(state.needs_root_focus);
 }
 
 #[test]
-fn editorial_album_formatters_and_sort_cycle_handle_singular_runtime_and_empty_parts() {
+fn editorial_album_formatters_handle_singular_runtime_and_empty_parts() {
     assert_eq!(format_count(0), "0");
     assert_eq!(format_count(999), "999");
     assert_eq!(format_count(36_221), "36,221");
@@ -150,8 +157,4 @@ fn editorial_album_formatters_and_sort_cycle_handle_singular_runtime_and_empty_p
         join_meta_parts(&["", "2013", " ", "1 song"]),
         "2013  \u{00b7}  1 song"
     );
-    assert_eq!(AppViewState::default().album_sort, AlbumSort::Newest);
-    assert_eq!(album_sort_short_label(AlbumSort::Name), "A-Z");
-    assert_eq!(next_album_sort(AlbumSort::Name), AlbumSort::Newest);
-    assert_eq!(next_album_sort(AlbumSort::Year), AlbumSort::Name);
 }

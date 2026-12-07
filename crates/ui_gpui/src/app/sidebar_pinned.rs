@@ -5,21 +5,21 @@ use crate::app::TimbreApp;
 use crate::app::art_cache::ArtSize;
 use crate::app::cover_art::render_cover_box;
 use crate::app::ellipsis::EllipsisExt;
-use crate::app::state::{NavSection, format_track_count};
+use crate::app::state::format_track_count;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px};
 use timbre_client_kernel::Album;
 
 impl TimbreApp {
     pub(crate) fn render_sidebar_pinned(
-        &mut self,
+        &self,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let albums: Vec<Album> = if self.state.favorite_albums.is_empty() {
-            self.state.recent_albums.iter().take(4).cloned().collect()
+        let source: &[Album] = if self.state.catalog.favorite_albums.is_empty() {
+            &self.state.catalog.recent_albums
         } else {
-            self.state.favorite_albums.iter().take(4).cloned().collect()
+            &self.state.catalog.favorite_albums
         };
 
         let mut section = div()
@@ -31,7 +31,7 @@ impl TimbreApp {
             .flex()
             .flex_col()
             .gap(px(2.0));
-        if albums.is_empty() {
+        if source.is_empty() {
             return section.into_any_element();
         }
         section = section.child(
@@ -43,23 +43,21 @@ impl TimbreApp {
                 .text_color(tokens.ink_secondary)
                 .child("Pinned"),
         );
-        for (idx, album) in albums.into_iter().enumerate() {
-            section = section.child(self.render_pinned_album_row(idx, &album, tokens, cx));
+        for (idx, album) in source.iter().take(4).enumerate() {
+            section = section.child(self.render_pinned_album_row(idx, album, tokens, cx));
         }
         section.into_any_element()
     }
 
     fn render_pinned_album_row(
-        &mut self,
+        &self,
         idx: usize,
         album: &Album,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.state.theme;
-        let active = self.state.nav == NavSection::Albums
-            && self.state.album_detail_open
-            && self.state.selected_album_id.as_ref() == Some(&album.id);
+        let active = self.state.route.detail_album() == Some(&album.id);
         let art = self.cover_image(album.cover_art_id.as_ref(), ArtSize::Mini, cx);
         let aid = album.id.clone();
         let sub = if album.display_artist.trim().is_empty() {
@@ -69,7 +67,7 @@ impl TimbreApp {
         };
 
         div()
-            .id(SharedString::from(format!("side-pin-{idx}")))
+            .id(("side-pin", idx))
             .w_full()
             .h(px(46.0))
             .px(px(8.0))
@@ -85,13 +83,7 @@ impl TimbreApp {
             .gap(px(10.0))
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.state.nav = NavSection::Albums;
-                this.state.full_page_recovery = None;
-                this.state.album_detail_open = true;
-                this.state.grid_showing_detail = true;
-                this.focus.focus(window);
-                this.action_select_album(aid.clone(), cx);
-                cx.notify();
+                this.open_album(aid.clone(), Some(window), cx);
             }))
             .child(render_cover_box(
                 art,

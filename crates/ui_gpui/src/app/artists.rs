@@ -2,38 +2,50 @@
 //! inside the content card (`36px` rows, sentence-case headings, gallery cards).
 
 use crate::app::TimbreApp;
-use crate::app::album_tracks::render_secondary_track_row;
+use crate::app::actions_playback::TrackListSource;
+use crate::app::album_tracks::{SecondaryRowIds, render_secondary_track_row};
 use crate::app::albums_grid::{GalleryCardArgs, render_gallery_album_card};
 use crate::app::art_cache::ArtSize;
 use crate::app::artists_header::artist_display_name;
 use crate::app::ellipsis::EllipsisExt;
+use crate::app::layout::{SPLIT_LIST_WIDTH_PX, content_card_inner_width};
 use crate::app::state::format_count;
 use crate::app::surface::card_page_header;
-use crate::app::widgets::{empty_stage, with_tnum};
+use crate::app::widgets::{empty_stage, titled_section, with_tnum};
 use crate::theme::ThemeTokens;
 use gpui::{
-    AnyElement, Context, FontWeight, SharedString, WeakEntity, Window, div, prelude::*, px,
-    uniform_list,
+    AnyElement, Context, FontWeight, WeakEntity, Window, div, prelude::*, px, uniform_list,
 };
+use std::sync::Arc;
 use timbre_client_kernel::{Album, Artist, ArtistDetail, ArtistId, PlaybackState, Track};
+
+const ARTIST_TRACK_IDS: SecondaryRowIds = SecondaryRowIds {
+    row: "ar-tr",
+    fav: "ar-tr-fav",
+    queue: "ar-tr-q",
+};
 
 impl TimbreApp {
     pub(crate) fn render_artists_view(
-        &mut self,
-        window: &mut Window,
+        &self,
+        window: &Window,
+        tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let tokens = self.theme_tokens(cx);
-        let total = self.state.artists.len();
+        let total = self.state.catalog.artists.len();
         let count_str = (total > 0).then(|| format_count(total));
-        let page_header = card_page_header("Artists", count_str, None, &tokens);
+        let page_header = card_page_header("Artists", count_str, None, tokens);
 
-        let left_list = self.render_artists_list(&tokens, cx);
-        let detail_stage = match self.state.selected_artist.clone() {
-            Some((detail, tracks)) => {
-                self.render_artist_detail(&detail, &tracks, window, &tokens, cx)
-            }
-            None => empty_stage("Select an artist", &tokens),
+        let left_list = self.render_artists_list(tokens, cx);
+        let detail_stage = if let Some((detail, tracks)) = self.state.selected_artist.value() {
+            self.render_artist_detail(detail, tracks, window, tokens, cx)
+        } else {
+            let label = if self.state.selected_artist.id().is_some() {
+                "Loading artist..."
+            } else {
+                "Select an artist"
+            };
+            empty_stage(label, tokens)
         };
 
         div()
@@ -57,15 +69,15 @@ impl TimbreApp {
     }
 
     fn render_artists_list(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
-        let artists = self.state.artists.clone();
-        let selected_id = self.state.selected_artist_id.clone();
+        let artists = Arc::clone(&self.state.catalog.artists);
+        let selected_id = self.state.selected_artist.id().cloned();
         let total = artists.len();
         let tok = *tokens;
         let scroll = self.artists_scroll.clone();
         let view = cx.entity().downgrade();
 
         div()
-            .w(px(260.0))
+            .w(px(SPLIT_LIST_WIDTH_PX))
             .h_full()
             .flex_shrink_0()
             .pl(px(12.0))
@@ -89,10 +101,10 @@ impl TimbreApp {
     }
 
     fn render_artist_detail(
-        &mut self,
+        &self,
         detail: &ArtistDetail,
         tracks: &[Track],
-        window: &mut Window,
+        window: &Window,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -118,10 +130,10 @@ impl TimbreApp {
                     .gap(px(24.0))
                     .child(header)
                     .when(!detail.albums.items.is_empty(), |col| {
-                        col.child(artist_section("Albums", albums_row, 14.0, tokens))
+                        col.child(titled_section("Albums", albums_row, 14.0, tokens))
                     })
                     .when(!tracks.is_empty(), |col| {
-                        col.child(artist_section("Tracks", tracks_col, 8.0, tokens))
+                        col.child(titled_section("Tracks", tracks_col, 8.0, tokens))
                     })
                     .child(div().h(px(24.0)).flex_shrink_0()),
             )
@@ -129,7 +141,7 @@ impl TimbreApp {
     }
 
     fn render_artist_albums(
-        &mut self,
+        &self,
         albums: &[Album],
         window: &Window,
         tokens: &ThemeTokens,
@@ -137,15 +149,14 @@ impl TimbreApp {
     ) -> AnyElement {
         let theme = self.state.theme;
         let active_album_id = self.playback.active_track().map(|t| t.album_id.clone());
-        let is_playing = self.state.playback_state == PlaybackState::Playing;
-        let vp_w = f32::from(window.viewport_size().width);
-        let sidebar_w = if self.state.sidebar_open { 232.0 } else { 8.0 };
-        let drawer_w = if self.state.right_drawer_open {
-            308.0
-        } else {
-            0.0
-        };
-        let detail_w = (vp_w - sidebar_w - drawer_w - 260.0 - 8.0 - 48.0).max(176.0);
+        let is_playing = self.state.playback.playback_state == PlaybackState::Playing;
+        let inner_w = content_card_inner_width(
+            window,
+            self.state.sidebar_open,
+            self.state.right_drawer_open,
+            self.measured_stage_width_px.get(),
+        );
+        let detail_w = (inner_w - SPLIT_LIST_WIDTH_PX).max(176.0);
         let cover_side = ((detail_w - 3.0 * 24.0) / 4.0).clamp(176.0, 212.0);
         let view = cx.entity().downgrade();
 
@@ -155,6 +166,7 @@ impl TimbreApp {
             let is_active = active_album_id.as_ref() == Some(&al.id);
             albums_row = albums_row.child(render_gallery_album_card(
                 "ar-al",
+                "ar-al-play",
                 idx,
                 &GalleryCardArgs {
                     album: al,
@@ -181,10 +193,10 @@ impl TimbreApp {
         for (idx, tr) in tracks.iter().enumerate() {
             tracks_col = tracks_col.child(render_secondary_track_row(
                 self,
-                "ar-tr",
+                ARTIST_TRACK_IDS,
                 idx,
                 tr,
-                tracks,
+                TrackListSource::ArtistTracks,
                 tr.album.clone(),
                 tokens,
                 cx,
@@ -212,7 +224,7 @@ fn render_artist_row(
     let label = artist_display_name(&artist.name);
 
     div()
-        .id(SharedString::from(format!("ar-row-{idx}")))
+        .id(("ar-row", idx))
         .w_full()
         .h(px(36.0))
         .px(px(12.0))
@@ -259,26 +271,5 @@ fn render_artist_row(
                 usize::try_from(artist.album_count).unwrap_or(0),
             )),
         )
-        .into_any_element()
-}
-
-fn artist_section(
-    title: &'static str,
-    body: AnyElement,
-    gap: f32,
-    tokens: &ThemeTokens,
-) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(gap))
-        .child(
-            div()
-                .text_size(px(17.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(tokens.ink_primary)
-                .child(title),
-        )
-        .child(body)
         .into_any_element()
 }

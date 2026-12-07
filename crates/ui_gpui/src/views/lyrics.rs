@@ -1,0 +1,130 @@
+//! Isolated `LyricsView` animating leaf and shared empty-lyrics engine builder.
+
+use crate::lyrics_element::SpringLyricsElement;
+use crate::scrubber_element::SeekCallback;
+use gpui::{Context, Render, SharedString, Window, prelude::*};
+use std::sync::Arc;
+#[cfg(all(test, feature = "spike"))]
+use std::sync::atomic::{AtomicU64, Ordering};
+use timbre_client_core::LyricsEngine;
+use timbre_client_kernel::{LyricsTrack, PlaybackClock, ThemeMode};
+
+/// Construct an empty [`LyricsEngine`] for tracks with no lyrics or while loading.
+pub fn empty_lyrics_engine() -> Arc<LyricsEngine> {
+    Arc::new(LyricsEngine::new(LyricsTrack {
+        language: None,
+        description: None,
+        synced: false,
+        lines: Vec::new(),
+    }))
+}
+
+/// Dedicated leaf view hosting `SpringLyricsElement`.
+pub struct LyricsView {
+    id: SharedString,
+    track_key: u64,
+    engine: Arc<LyricsEngine>,
+    clock: Arc<PlaybackClock>,
+    theme: ThemeMode,
+    font_size_px: f32,
+    line_height_px: f32,
+    on_seek: Option<SeekCallback>,
+    #[cfg(all(test, feature = "spike"))]
+    renders: Arc<AtomicU64>,
+}
+
+impl LyricsView {
+    /// Create a living lyrics leaf view with default spike typography.
+    #[cfg(feature = "spike")]
+    pub fn new(
+        track_key: u64,
+        engine: Arc<LyricsEngine>,
+        clock: Arc<PlaybackClock>,
+        theme: ThemeMode,
+    ) -> Self {
+        Self::with_options(
+            "living-lyrics",
+            track_key,
+            engine,
+            clock,
+            theme,
+            26.0,
+            48.0,
+            None,
+        )
+    }
+
+    /// Create a living lyrics leaf view with custom id, typography, and seek callback.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "lyrics leaf configuration bundles id, timing engine, typography, and seek hook"
+    )]
+    pub fn with_options(
+        id: impl Into<SharedString>,
+        track_key: u64,
+        engine: Arc<LyricsEngine>,
+        clock: Arc<PlaybackClock>,
+        theme: ThemeMode,
+        font_size_px: f32,
+        line_height_px: f32,
+        on_seek: Option<SeekCallback>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            track_key,
+            engine,
+            clock,
+            theme,
+            font_size_px,
+            line_height_px,
+            on_seek,
+            #[cfg(all(test, feature = "spike"))]
+            renders: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    #[cfg(all(test, feature = "spike"))]
+    pub(crate) fn render_counter(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.renders)
+    }
+
+    /// Replace the active lyrics engine on track change and notify only this leaf view.
+    pub fn set_lyrics(
+        &mut self,
+        track_key: u64,
+        engine: Arc<LyricsEngine>,
+        cx: &mut Context<Self>,
+    ) {
+        self.track_key = track_key;
+        self.engine = engine;
+        cx.notify();
+    }
+
+    /// Update theme and notify only this leaf view.
+    pub fn set_theme(&mut self, theme: ThemeMode, cx: &mut Context<Self>) {
+        if self.theme == theme {
+            return;
+        }
+        self.theme = theme;
+        cx.notify();
+    }
+}
+
+impl Render for LyricsView {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(all(test, feature = "spike"))]
+        self.renders.fetch_add(1, Ordering::Relaxed);
+        let mut el = SpringLyricsElement::new(
+            self.id.clone(),
+            self.track_key,
+            Arc::clone(&self.engine),
+            Arc::clone(&self.clock),
+            self.theme,
+        )
+        .typography(self.font_size_px, self.line_height_px);
+        if let Some(cb) = &self.on_seek {
+            el = el.on_seek(Arc::clone(cb));
+        }
+        el
+    }
+}

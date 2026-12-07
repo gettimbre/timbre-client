@@ -49,6 +49,7 @@ fn default_data_dir() -> PathBuf {
 }
 
 fn main() {
+    #[cfg(feature = "spike")]
     if std::env::var_os("TIMBRE_SPIKE").is_some() {
         timbre_ui_gpui::run_spike();
         return;

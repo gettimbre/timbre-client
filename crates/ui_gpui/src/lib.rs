@@ -2,6 +2,7 @@
 
 pub mod ambient_element;
 pub mod app;
+#[cfg(feature = "spike")]
 mod chrome_views;
 pub mod failures;
 pub mod host;
@@ -11,9 +12,11 @@ pub mod lyrics_element;
 pub mod lyrics_paint;
 pub mod scrubber_element;
 pub mod sphere_element;
+#[cfg(feature = "spike")]
 pub mod spike;
+#[cfg(feature = "spike")]
 pub mod spike_data;
-#[cfg(test)]
+#[cfg(all(test, feature = "spike"))]
 mod spike_runtime_test;
 pub mod theme;
 mod theme_color;
@@ -27,20 +30,27 @@ pub use lyrics_element::SpringLyricsElement;
 pub use lyrics_paint::{ACTIVE_WORD_LIFT_PX, line_word_tokens};
 pub use scrubber_element::{ScrubberElement, SeekCallback};
 pub use sphere_element::MatrixSphereElement;
+#[cfg(feature = "spike")]
 pub use spike_data::{PALETTE_PRESETS, PalettePreset, sample_enhanced_lyrics};
 pub use theme::{ThemeTokens, lyric_word_color, tokens_for, tokens_for_with_palette};
 pub use views::{AmbientView, ClockLabelView, LyricsView, ScrubberView, SphereView};
 
 use crate::failures::WINDOW_OPEN_FAILED;
-use crate::log_events::{APP_WINDOW_OPENED, SPIKE_WINDOW_OPENED};
+use crate::log_events::APP_WINDOW_OPENED;
+#[cfg(feature = "spike")]
+use crate::log_events::SPIKE_WINDOW_OPENED;
+#[cfg(feature = "spike")]
 use crate::spike::SpikeView;
+#[cfg(feature = "spike")]
 use crate::spike_data::StderrLogger;
 use gpui::{
     App, Application, Bounds, SharedString, TitlebarOptions, WindowBackgroundAppearance,
     WindowBounds, WindowOptions, prelude::*, px, size,
 };
 use std::sync::Arc;
-use timbre_client_kernel::{ClientFailure, Level, Logger, RecoveryKind, Value};
+#[cfg(feature = "spike")]
+use timbre_client_kernel::Logger;
+use timbre_client_kernel::{ClientFailure, Level, RecoveryKind, Value};
 
 /// Launch the full Round 5 Timbre desktop GPUI application wired to `host`.
 pub fn run_app(host: Arc<dyn AppHost>) {
@@ -105,6 +115,7 @@ pub fn run_app(host: Arc<dyn AppHost>) {
 }
 
 /// Launch the interactive Round 5 GPUI desktop rendering spike.
+#[cfg(feature = "spike")]
 pub fn run_spike() {
     let logger: Arc<dyn Logger> = Arc::new(StderrLogger);
     Application::new()

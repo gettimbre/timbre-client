@@ -11,23 +11,41 @@ impl TimbreApp {
             self.action_play_tracks(vec![track], 0, false, cx);
             return;
         }
-        let host = Arc::clone(&self.host);
-        cx.spawn(async move |this, cx| {
-            let loaded = cx
-                .background_executor()
-                .spawn(async move { host.track_by_id(&track_id) })
-                .await;
-            let _ = this.update(cx, |app, cx| {
+        self.spawn_scoped(
+            move |host| host.track_by_id(&track_id),
+            |app, loaded, cx| {
                 if let Ok(Some(track)) = loaded {
                     app.action_play_tracks(vec![track], 0, false, cx);
                 }
-            });
-        })
-        .detach();
+            },
+            cx,
+        );
+    }
+
+    /// Resolve `track_id` locally or hydrate from the host before appending to
+    /// the queue so row click handlers never clone full `Track` structs on render.
+    pub(crate) fn action_add_track_id_to_queue(
+        &mut self,
+        track_id: TrackId,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(track) = self.resolve_track_local(&track_id) {
+            self.action_add_to_queue(track, cx);
+            return;
+        }
+        self.spawn_scoped(
+            move |host| host.track_by_id(&track_id),
+            |app, loaded, cx| {
+                if let Ok(Some(track)) = loaded {
+                    app.action_add_to_queue(track, cx);
+                }
+            },
+            cx,
+        );
     }
 
     /// Start playback of `track_id` at `start_ms`, hydrating metadata via
-    /// `host.track_by_id` whenever the track is not in the local 5,000-track page.
+    /// `host.track_by_id` whenever the track is absent from the in-memory catalog.
     pub(crate) fn play_or_hydrate_track_id(
         &mut self,
         track_id: TrackId,
@@ -38,26 +56,29 @@ impl TimbreApp {
             self.start_playback_of_track(track, start_ms, cx);
             return;
         }
-        let host = Arc::clone(&self.host);
         let expected_id = track_id.clone();
-        cx.spawn(async move |this, cx| {
-            let loaded = cx
-                .background_executor()
-                .spawn(async move { host.track_by_id(&track_id) })
-                .await;
-            let _ = this.update(cx, |app, cx| {
+        self.spawn_scoped(
+            move |host| host.track_by_id(&track_id),
+            move |app, loaded, cx| {
                 if app.playback.queue().current_track() != Some(&expected_id) {
                     return;
                 }
                 if let Ok(Some(track)) = loaded {
-                    if !app.state.queue_tracks.iter().any(|t| t.id == track.id) {
-                        app.state.queue_tracks.push(track.clone());
+                    if !app
+                        .state
+                        .catalog
+                        .queue_tracks
+                        .iter()
+                        .any(|t| t.id == track.id)
+                    {
+                        app.state.catalog.queue_tracks.push(track.clone());
+                        app.state.catalog.cached_queue_rows = None;
                     }
                     app.start_playback_of_track(track, start_ms, cx);
                 }
-            });
-        })
-        .detach();
+            },
+            cx,
+        );
     }
 
     pub(crate) fn action_add_to_queue(&mut self, track: Track, cx: &mut Context<Self>) {
@@ -65,9 +86,16 @@ impl TimbreApp {
         self.playback.clear_pending_preload();
         self.host
             .set_queue_generation(self.playback.queue().generation_id());
-        if !self.state.queue_tracks.iter().any(|t| t.id == track.id) {
-            self.state.queue_tracks.push(track);
+        if !self
+            .state
+            .catalog
+            .queue_tracks
+            .iter()
+            .any(|t| t.id == track.id)
+        {
+            self.state.catalog.queue_tracks.push(track);
         }
+        self.state.catalog.cached_queue_rows = None;
         self.sync_play_queue_remote(cx);
         self.persist_ui_prefs();
         cx.notify();
@@ -111,15 +139,16 @@ impl TimbreApp {
         self.host.set_stopped_clock(0, 0);
         self.playback.queue_mut().set_queue(Vec::new(), None, 1);
         self.playback.clear_active_track();
-        self.state.queue_tracks.clear();
-        self.state.has_lyrics = false;
-        self.state.pending_resume_ms = None;
-        self.state.awaiting_gapless_key = None;
-        self.state.fallback_in_flight_key = None;
-        self.state.loading_track_key = None;
-        self.state.engine_has_track = false;
-        self.state.pending_toggle = None;
-        self.state.playback_state = PlaybackState::Stopped;
+        self.state.catalog.queue_tracks.clear();
+        self.state.catalog.cached_queue_rows = None;
+        self.clear_lyrics_leaves(0, cx);
+        self.state.playback.pending_resume_ms = None;
+        self.state.playback.awaiting_gapless_key = None;
+        self.state.playback.fallback_in_flight_key = None;
+        self.state.playback.loading_track_key = None;
+        self.state.playback.engine_has_track = false;
+        self.state.playback.pending_toggle = None;
+        self.state.playback.playback_state = PlaybackState::Stopped;
         self.sync_clock_labels(0, 0, cx);
         self.sync_play_queue_remote(cx);
         self.persist_ui_prefs();
@@ -131,6 +160,7 @@ impl TimbreApp {
         let host = Arc::clone(&self.host);
         let pos_ms = self
             .state
+            .playback
             .pending_resume_ms
             .unwrap_or_else(|| self.host.clock().position_ms());
         let payload = SavePlayQueue {
@@ -139,12 +169,10 @@ impl TimbreApp {
             position_ms: pos_ms,
             client: Some("timbre-desktop".to_owned()),
         };
-        cx.spawn(async move |_, cx| {
-            let _ = cx
-                .background_executor()
-                .spawn(async move { host.save_play_queue(&payload) })
-                .await;
-        })
-        .detach();
+        cx.background_executor()
+            .spawn(async move {
+                let _ = host.save_play_queue(&payload);
+            })
+            .detach();
     }
 }

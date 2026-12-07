@@ -1,25 +1,32 @@
 //! Pure GPUI desktop shell (`TimbreApp`).
 //!
-//! Preserves strict zero-rebuild isolation for all continuously animating leaf
+//! Preserves strict zero-rebuild isolation for continuously animating leaf
 //! elements (`AmbientView`, `SphereView`, `LyricsView`, `ScrubberView`,
-//! `ClockLabelView`) via `AnyView::cached(...)`, while running all host
-//! network/storage work off the UI thread via `background_executor()`.
+//! `ClockLabelView`) and cached workspace panes (`SidebarPaneView`,
+//! `StagePaneView`, `DrawerPaneView`) via `AnyView::cached(...)`, while
+//! running all host network/storage work off the UI thread.
 
 mod actions_connect;
 mod actions_library;
 mod actions_library_sort;
 mod actions_mutations;
+mod actions_nav;
 mod actions_playback;
+mod actions_playback_load;
 mod actions_poll;
 mod actions_queue;
 mod actions_recovery;
+mod actions_stream;
 mod album_detail;
 mod album_tracks;
 mod albums;
 mod albums_grid;
 pub mod art_cache;
+mod art_decode;
+mod art_lru;
 mod artists;
 mod artists_header;
+mod cached_panes;
 pub mod cover_art;
 mod drawer;
 mod drawer_queue;
@@ -30,13 +37,16 @@ mod favorites;
 mod folders;
 mod init;
 mod init_leaves;
+mod layout;
 mod onboarding;
 mod playlists;
 mod recovery;
+mod recovery_tls;
 mod search;
-mod search_results;
+pub mod search_results;
 mod settings;
 mod sidebar;
+mod sidebar_nav;
 mod sidebar_pinned;
 pub mod state;
 mod surface;
@@ -44,12 +54,15 @@ pub mod text_input;
 mod tracks;
 mod tracks_row;
 mod transport;
+mod transport_controls;
 mod volume_slider;
 pub mod widgets;
+mod widgets_buttons;
 mod window_chrome;
 
 use crate::app::art_cache::ArtGpuCache;
-use crate::app::state::{AppViewState, NavSection, ShortcutAction, resolve_shortcut};
+use crate::app::cached_panes::{DrawerPaneView, SidebarPaneView, StagePaneView};
+use crate::app::state::{AppViewState, Route, ShortcutAction, resolve_shortcut};
 use crate::app::text_input::TextInput;
 use crate::host::AppHost;
 use crate::theme::{ThemeTokens, tokens_for_with_palette};
@@ -57,15 +70,20 @@ use crate::views::{
     AmbientView, ClockLabelView, LyricsView, ScrubberView, SphereView, cached_fill,
 };
 use gpui::{
-    AnyView, Context, Entity, FocusHandle, KeyDownEvent, Render, Subscription,
+    AnyElement, AnyView, Context, Entity, FocusHandle, KeyDownEvent, Render, Subscription,
     UniformListScrollHandle, Window, div, prelude::*, px,
 };
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 use timbre_client_core::PlaybackSession;
 use timbre_client_kernel::{SmokedPalette, ThemeMode};
 
-/// Root GPUI desktop application view hosting onboarding, workspace panes,
-/// zero-rebuild animating leaves, recovery surfaces, and Expand overlay.
+pub use init_leaves::{should_animate_ambient, should_animate_sphere};
+pub use tracks_row::tracks_window_range;
+
+/// Root GPUI desktop application view hosting onboarding, cached workspace
+/// panes, zero-rebuild animating leaves, recovery surfaces, and Expand overlay.
 pub struct TimbreApp {
     pub(crate) host: Arc<dyn AppHost>,
     pub(crate) focus: FocusHandle,
@@ -73,6 +91,10 @@ pub struct TimbreApp {
     pub(crate) state: AppViewState,
     pub(crate) playback: PlaybackSession,
     pub(crate) art_cache: Entity<ArtGpuCache>,
+    pub(crate) sidebar_pane: Entity<SidebarPaneView>,
+    pub(crate) stage_pane: Entity<StagePaneView>,
+    pub(crate) drawer_pane: Entity<DrawerPaneView>,
+    pub(crate) measured_stage_width_px: Rc<Cell<Option<f32>>>,
     pub(crate) ambient: Entity<AmbientView>,
     pub(crate) brand_sphere: Entity<SphereView>,
     pub(crate) onboarding_sphere: Entity<SphereView>,
@@ -93,6 +115,8 @@ pub struct TimbreApp {
     pub(crate) album_grid_scroll: UniformListScrollHandle,
     pub(crate) artists_scroll: UniformListScrollHandle,
     pub(crate) tracks_scroll: UniformListScrollHandle,
+    pub(crate) playlist_scroll: UniformListScrollHandle,
+    pub(crate) folders_scroll: UniformListScrollHandle,
     pub(crate) queue_scroll: UniformListScrollHandle,
 }
 
@@ -104,22 +128,13 @@ impl TimbreApp {
             || self.new_playlist_input.read(cx).is_focused(window)
     }
 
-    /// Detect when a `TextInput` still owns GPUI window focus after the view
-    /// hosting it was unmounted (for example switching tabs from Search or
-    /// opening Expand), which would otherwise drop all root keyboard shortcuts.
     fn has_stranded_input_focus(&self, window: &Window, cx: &Context<Self>) -> bool {
-        let connected = self.state.connected_server.is_some();
-        let onboarding_mounted = !connected && self.state.full_page_recovery.is_none();
-        let workspace_mounted =
-            connected && !self.state.expand_open && self.state.full_page_recovery.is_none();
-        let search_mounted = workspace_mounted && self.state.nav == NavSection::Search;
-        let playlist_mounted = workspace_mounted && self.state.nav == NavSection::Playlists;
-
-        (!onboarding_mounted
-            && (self.server_url_input.read(cx).is_focused(window)
-                || self.credential_input.read(cx).is_focused(window)))
-            || (!search_mounted && self.search_input.read(cx).is_focused(window))
-            || (!playlist_mounted && self.new_playlist_input.read(cx).is_focused(window))
+        self.state.has_stranded_input_focus(
+            self.server_url_input.read(cx).is_focused(window),
+            self.credential_input.read(cx).is_focused(window),
+            self.search_input.read(cx).is_focused(window),
+            self.new_playlist_input.read(cx).is_focused(window),
+        )
     }
 
     pub(crate) fn active_song_palette(&self, cx: &Context<Self>) -> Option<SmokedPalette> {
@@ -194,23 +209,13 @@ impl TimbreApp {
         match action {
             ShortcutAction::TogglePlay => self.action_toggle_play(cx),
             ShortcutAction::OpenSearch => {
-                if self.state.connected_server.is_some() {
-                    self.state.nav = NavSection::Search;
-                    self.state.expand_open = false;
-                    self.state.settings_open = false;
-                    let handle = self.search_input.read(cx).focus_handle().clone();
-                    handle.focus(window);
-                    self.sync_leaf_views(cx);
-                    cx.notify();
+                if self.state.connection.connected_server.is_some() {
+                    self.navigate(Route::Search, Some(window), cx);
                 }
             }
             ShortcutAction::ToggleExpand => {
-                if self.state.connected_server.is_some() {
-                    self.state.expand_open = !self.state.expand_open;
-                    self.state.settings_open = false;
-                    self.focus.focus(window);
-                    self.sync_leaf_views(cx);
-                    cx.notify();
+                if self.state.connection.connected_server.is_some() {
+                    self.toggle_expand(None, window, cx);
                 }
             }
             ShortcutAction::SeekBackward => {
@@ -227,37 +232,40 @@ impl TimbreApp {
                 };
                 self.action_seek_ms(target, cx);
             }
-            ShortcutAction::Escape => {
-                if self.state.tls_prompt.is_some() {
-                    self.state.tls_prompt = None;
-                } else if self.state.expand_open {
-                    self.state.expand_open = false;
-                } else if self.state.settings_open {
-                    self.state.settings_open = false;
-                }
-                self.focus.focus(window);
-                self.sync_leaf_views(cx);
-                cx.notify();
-            }
+            ShortcutAction::Escape => self.handle_escape(window, cx),
         }
     }
 
     pub(crate) fn render_main_stage(
         &mut self,
         window: &mut Window,
+        tokens: &ThemeTokens,
         cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        if let Some(full) = self.state.full_page_recovery.clone() {
-            return self.render_full_page_recovery(&full, cx).into_any_element();
+    ) -> AnyElement {
+        if let Some(full) = self.state.recovery.full_page.as_ref() {
+            return self
+                .render_full_page_recovery(full, tokens, cx)
+                .into_any_element();
         }
-        match self.state.nav {
-            NavSection::Search => self.render_search_view(window, cx).into_any_element(),
-            NavSection::Albums => self.render_albums_view(window, cx).into_any_element(),
-            NavSection::Artists => self.render_artists_view(window, cx).into_any_element(),
-            NavSection::Tracks => self.render_tracks_view(window, cx).into_any_element(),
-            NavSection::Folders => self.render_folders_view(cx).into_any_element(),
-            NavSection::Favorites => self.render_favorites_view(window, cx).into_any_element(),
-            NavSection::Playlists => self.render_playlists_view(cx).into_any_element(),
+        match &self.state.route {
+            Route::Albums { detail: Some(_) } => self.render_album_detail_stage(tokens, cx),
+            Route::Albums { detail: None } => self
+                .render_albums_view(window, tokens, cx)
+                .into_any_element(),
+            Route::Tracks => self
+                .render_tracks_view(window, tokens, cx)
+                .into_any_element(),
+            Route::Artists => self
+                .render_artists_view(window, tokens, cx)
+                .into_any_element(),
+            Route::Folders => self.render_folders_view(tokens, cx).into_any_element(),
+            Route::Favorites => self
+                .render_favorites_view(window, tokens, cx)
+                .into_any_element(),
+            Route::Playlists => self.render_playlists_view(tokens, cx).into_any_element(),
+            Route::Search => self
+                .render_search_view(window, tokens, cx)
+                .into_any_element(),
         }
     }
 }
@@ -269,15 +277,15 @@ impl Render for TimbreApp {
             self.focus.focus(window);
         }
         let tokens = self.theme_tokens(cx);
-        let connected = self.state.connected_server.is_some();
+        let connected = self.state.connection.connected_server.is_some();
 
         // Keep the root div transparent so `AmbientGradientElement`'s straight-alpha
         // pixels let Windows Acrylic blur shine through smoothly.
         let body = if connected && self.state.expand_open {
             self.render_expand_shell(window, cx)
         } else if connected {
-            self.render_connected_shell(window, &tokens, cx)
-        } else if let Some(full) = self.state.full_page_recovery.clone() {
+            self.render_connected_shell(&tokens, cx)
+        } else if let Some(full) = self.state.recovery.full_page.as_ref() {
             div()
                 .relative()
                 .size_full()
@@ -290,11 +298,12 @@ impl Render for TimbreApp {
                     div()
                         .flex_1()
                         .min_h(px(0.0))
-                        .child(self.render_full_page_recovery(&full, cx)),
+                        .child(self.render_full_page_recovery(full, &tokens, cx)),
                 )
                 .into_any_element()
         } else {
-            self.render_onboarding(window, cx).into_any_element()
+            self.render_onboarding(window, &tokens, cx)
+                .into_any_element()
         };
 
         let mut root = div()
@@ -314,13 +323,13 @@ impl Render for TimbreApp {
             .child(body);
 
         if self.state.settings_open && connected {
-            root = root.child(self.render_settings_popover(cx));
+            root = root.child(self.render_settings_popover(&tokens, cx));
         }
-        if let Some(toast) = self.state.toast_recovery.clone() {
-            root = root.child(self.render_toast_recovery(&toast, cx));
+        if let Some(toast) = self.state.recovery.toast.as_ref() {
+            root = root.child(self.render_toast_recovery(toast, &tokens, cx));
         }
-        if let Some(tls) = self.state.tls_prompt.clone() {
-            root = root.child(self.render_tls_dialog(&tls, cx));
+        if let Some(tls) = self.state.recovery.tls_prompt.as_ref() {
+            root = root.child(self.render_tls_dialog(tls, &tokens, cx));
         }
         root
     }

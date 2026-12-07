@@ -224,25 +224,15 @@ mod tests {
         assert!(matches!(clean, Cow::Borrowed(_)));
         assert_eq!(clean.as_ref(), cyrillic);
 
+        assert_eq!(sanitize_single_line("").as_ref(), "");
         assert_eq!(sanitize_single_line("line1\nline2").as_ref(), "line1 line2");
         assert_eq!(
             sanitize_single_line("line1\r\nline2\rline3").as_ref(),
             "line1 line2 line3"
         );
-    }
-
-    #[test]
-    fn multibyte_utf8_truncation_boundaries_never_split_codepoints() {
-        let samples = [
-            "ЛУЧШАЯ русская арт-инди-альт-рок ГРУППА // конец солнечных дней / ксд",
-            "日本語のタイトルとテスト文字列",
-            "Café ☕🔥✨ Noir",
-        ];
-        for sample in samples {
-            for (ix, _) in sample.char_indices() {
-                let truncated = format!("{}\u{2026}", &sample[..ix]);
-                assert!(truncated.is_char_boundary(truncated.len()));
-            }
-        }
+        assert_eq!(
+            EllipsisText::new("Café ☕\r\nNoir").text.as_ref(),
+            "Café ☕ Noir"
+        );
     }
 }

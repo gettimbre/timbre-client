@@ -1,7 +1,9 @@
 //! `44px` Album Detail tracklist rows with unpadded tabular `#`, Sonora-style
-//! inline favorite heart right after the title, and shared secondary track rows.
+//! inline favorite heart right after the title, zero-clone `TrackId` queue
+//! actions, and shared secondary track rows.
 
 use crate::app::TimbreApp;
+use crate::app::actions_playback::TrackListSource;
 use crate::app::ellipsis::EllipsisExt;
 use crate::app::state::format_duration_ms;
 use crate::app::widgets::{
@@ -9,9 +11,10 @@ use crate::app::widgets::{
 };
 use crate::icons::Icon;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px};
-use std::collections::HashSet;
-use timbre_client_kernel::{Album, FavoriteKind, PlaybackState, Track, TrackId};
+use gpui::{AnyElement, Context, ElementId, FontWeight, div, prelude::*, px};
+use timbre_client_kernel::{Album, PlaybackState, Track, TrackId};
+
+const TRACK_ROW_GROUP: &str = "track-row-grp";
 
 impl TimbreApp {
     pub(crate) fn render_album_track_list(
@@ -22,13 +25,12 @@ impl TimbreApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let active_track_id = self.playback.active_track().map(|t| t.id.clone());
-        let playing = self.state.playback_state == PlaybackState::Playing;
-        let distinct_discs: usize = tracks
-            .iter()
-            .map(|t| t.disc_number.unwrap_or(1))
-            .collect::<HashSet<_>>()
-            .len();
-        let show_discs = distinct_discs > 1 || !album.disc_titles.is_empty();
+        let playing = self.state.playback.playback_state == PlaybackState::Playing;
+        let first_disc = tracks.first().map(|t| t.disc_number.unwrap_or(1));
+        let show_discs = !album.disc_titles.is_empty()
+            || tracks
+                .iter()
+                .any(|t| Some(t.disc_number.unwrap_or(1)) != first_disc);
 
         let mut track_list = div().w_full().min_w(px(0.0)).flex().flex_col().gap(px(2.0));
         let mut last_disc: Option<u32> = None;
@@ -59,7 +61,6 @@ impl TimbreApp {
             track_list = track_list.child(self.render_album_track_row(
                 idx,
                 track,
-                tracks,
                 active_track_id.as_ref(),
                 playing,
                 tokens,
@@ -69,72 +70,61 @@ impl TimbreApp {
         track_list.into_any_element()
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "renders one album track row with active equalizer, inline heart, queue add, and duration"
-    )]
     fn render_album_track_row(
         &self,
         idx: usize,
         track: &Track,
-        tracks: &[Track],
         active_track_id: Option<&TrackId>,
         playing: bool,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let is_active = active_track_id == Some(&track.id);
-        let is_fav = self.is_favorite(FavoriteKind::Track, track.id.as_str());
-        let all_tracks = tracks.to_vec();
+        let is_fav = self.state.catalog.is_track_favorite(&track.id);
         let num = track
             .track_number
             .unwrap_or_else(|| u32::try_from(idx + 1).unwrap_or(u32::MAX));
-        let group_name = SharedString::from(format!("al-tr-grp-{idx}"));
 
-        track_row_shell(
-            SharedString::from(format!("al-tr-{idx}")),
-            group_name.clone(),
-            is_active,
-            tokens,
-        )
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.action_play_tracks(all_tracks.clone(), idx, false, cx);
-        }))
-        .child(track_row_leading(is_active, playing, num, tokens))
-        .child(track_title_with_heart(
-            SharedString::from(format!("al-tr-fav-{idx}")),
-            track,
-            is_active,
-            is_fav,
-            14.0,
-            group_name.clone(),
-            tokens,
-            cx,
-        ))
-        .child(track_queue_add_btn(
-            SharedString::from(format!("al-tr-q-{idx}")),
-            track,
-            group_name,
-            tokens,
-            cx,
-        ))
-        .child(track_row_duration(track.duration_ms, 13.0, tokens))
-        .into_any_element()
+        track_row_shell(("al-tr", idx), is_active, tokens)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.action_play_source(TrackListSource::AlbumDetail, idx, false, cx);
+            }))
+            .child(track_row_leading(is_active, playing, num, tokens))
+            .child(track_title_with_heart(
+                ("al-tr-fav", idx),
+                track,
+                is_active,
+                is_fav,
+                14.0,
+                tokens,
+                cx,
+            ))
+            .child(track_queue_add_btn(("al-tr-q", idx), &track.id, tokens, cx))
+            .child(track_row_duration(track.duration_ms, 13.0, tokens))
+            .into_any_element()
     }
+}
+
+/// Static `(row, fav, queue)` element-id prefixes for [`render_secondary_track_row`].
+#[derive(Clone, Copy)]
+pub(crate) struct SecondaryRowIds {
+    pub(crate) row: &'static str,
+    pub(crate) fav: &'static str,
+    pub(crate) queue: &'static str,
 }
 
 /// Shared active-aware track row with inline heart, hover `+` queue toggle,
 /// and tabular duration used by Artists, Favorites, and Playlists views.
 #[expect(
     clippy::too_many_arguments,
-    reason = "shared track row accepts id prefix, index, track, queue, secondary context label, and tokens"
+    reason = "shared track row accepts static id prefixes, index, track, playback source, context label, and tokens"
 )]
 pub(crate) fn render_secondary_track_row(
     app: &TimbreApp,
-    prefix: &'static str,
+    ids: SecondaryRowIds,
     idx: usize,
     track: &Track,
-    queue: &[Track],
+    source: TrackListSource,
     context_col: String,
     tokens: &ThemeTokens,
     cx: &mut Context<TimbreApp>,
@@ -143,54 +133,39 @@ pub(crate) fn render_secondary_track_row(
         .playback
         .active_track()
         .is_some_and(|t| t.id == track.id);
-    let playing = app.state.playback_state == PlaybackState::Playing;
-    let is_fav = app.is_favorite(FavoriteKind::Track, track.id.as_str());
-    let play_queue = queue.to_vec();
+    let playing = app.state.playback.playback_state == PlaybackState::Playing;
+    let is_fav = app.state.catalog.is_track_favorite(&track.id);
     let num = u32::try_from(idx + 1).unwrap_or(u32::MAX);
-    let group_name = SharedString::from(format!("{prefix}-grp-{idx}"));
 
-    track_row_shell(
-        SharedString::from(format!("{prefix}-{idx}")),
-        group_name.clone(),
-        is_active,
-        tokens,
-    )
-    .on_click(cx.listener(move |this, _, _, cx| {
-        this.action_play_tracks(play_queue.clone(), idx, false, cx);
-    }))
-    .child(track_row_leading(is_active, playing, num, tokens))
-    .child(track_title_with_heart(
-        SharedString::from(format!("{prefix}-fav-{idx}")),
-        track,
-        is_active,
-        is_fav,
-        13.5,
-        group_name.clone(),
-        tokens,
-        cx,
-    ))
-    .child(
-        div()
-            .w(px(180.0))
-            .flex_shrink_0()
-            .text_size(px(12.5))
-            .text_color(tokens.ink_secondary)
-            .child_ellipsis(context_col),
-    )
-    .child(track_queue_add_btn(
-        SharedString::from(format!("{prefix}-q-{idx}")),
-        track,
-        group_name,
-        tokens,
-        cx,
-    ))
-    .child(track_row_duration(track.duration_ms, 12.5, tokens))
-    .into_any_element()
+    track_row_shell((ids.row, idx), is_active, tokens)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.action_play_source(source, idx, false, cx);
+        }))
+        .child(track_row_leading(is_active, playing, num, tokens))
+        .child(track_title_with_heart(
+            (ids.fav, idx),
+            track,
+            is_active,
+            is_fav,
+            13.5,
+            tokens,
+            cx,
+        ))
+        .child(
+            div()
+                .w(px(180.0))
+                .flex_shrink_0()
+                .text_size(px(12.5))
+                .text_color(tokens.ink_secondary)
+                .child_ellipsis(context_col),
+        )
+        .child(track_queue_add_btn((ids.queue, idx), &track.id, tokens, cx))
+        .child(track_row_duration(track.duration_ms, 12.5, tokens))
+        .into_any_element()
 }
 
 fn track_row_shell(
-    id: SharedString,
-    group_name: SharedString,
+    id: impl Into<ElementId>,
     is_active: bool,
     tokens: &ThemeTokens,
 ) -> gpui::Stateful<gpui::Div> {
@@ -198,7 +173,7 @@ fn track_row_shell(
     let hover_bg = tokens.hover_fill;
     div()
         .id(id)
-        .group(group_name)
+        .group(TRACK_ROW_GROUP)
         .w_full()
         .h(px(44.0))
         .px(px(12.0))
@@ -233,28 +208,23 @@ fn track_row_leading(is_active: bool, playing: bool, num: u32, tokens: &ThemeTok
         .into_any_element()
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "inline favorite heart sits directly beside variable-width track title"
-)]
 fn track_title_with_heart(
-    heart_id: SharedString,
+    heart_id: impl Into<ElementId>,
     track: &Track,
     is_active: bool,
     is_fav: bool,
     title_px: f32,
-    group_name: SharedString,
     tokens: &ThemeTokens,
     cx: &mut Context<TimbreApp>,
 ) -> AnyElement {
-    let tid_fav = track.id.as_str().to_owned();
+    let tid_fav = track.id.clone();
     let heart_btn = favorite_icon_button(heart_id, is_fav, 14.0, 24.0, tokens);
     let inline_heart = if is_fav {
         heart_btn
     } else {
         heart_btn
             .opacity(0.0)
-            .group_hover(group_name, |s| s.opacity(1.0))
+            .group_hover(TRACK_ROW_GROUP, |s| s.opacity(1.0))
     };
 
     div()
@@ -282,25 +252,24 @@ fn track_title_with_heart(
         )
         .child(inline_heart.on_click(cx.listener(move |this, _, _, cx| {
             cx.stop_propagation();
-            this.action_toggle_favorite(FavoriteKind::Track, tid_fav.clone(), cx);
+            this.action_toggle_track_favorite(&tid_fav, cx);
         })))
         .into_any_element()
 }
 
 fn track_queue_add_btn(
-    id: SharedString,
-    track: &Track,
-    group_name: SharedString,
+    id: impl Into<ElementId>,
+    track_id: &TrackId,
     tokens: &ThemeTokens,
     cx: &mut Context<TimbreApp>,
 ) -> AnyElement {
-    let tr_add = track.clone();
+    let tid = track_id.clone();
     borderless_icon_button(id, Icon::Plus, 14.0, 28.0, false, tokens)
         .opacity(0.0)
-        .group_hover(group_name, |s| s.opacity(1.0))
+        .group_hover(TRACK_ROW_GROUP, |s| s.opacity(1.0))
         .on_click(cx.listener(move |this, _, _, cx| {
             cx.stop_propagation();
-            this.action_add_to_queue(tr_add.clone(), cx);
+            this.action_add_track_id_to_queue(tid.clone(), cx);
         }))
         .into_any_element()
 }

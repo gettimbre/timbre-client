@@ -1,13 +1,16 @@
-//! `TimbreApp` constructor wiring isolated leaf views, text inputs, GPU texture
-//! release hooks, and background polling.
+//! `TimbreApp` constructor wiring cached workspace panes, isolated leaf views,
+//! text inputs, GPU texture release hooks, artwork subscriptions, and polling.
 
 use crate::app::TimbreApp;
-use crate::app::art_cache::ArtGpuCache;
+use crate::app::art_cache::{ArtGpuCache, ArtLoaded};
+use crate::app::cached_panes::{DrawerPaneView, SidebarPaneView, StagePaneView};
 use crate::app::init_leaves::{InputEntities, create_inputs, create_leaf_views};
-use crate::app::state::AppViewState;
+use crate::app::state::{AppViewState, ConnectionState, PlaybackUiState};
 use crate::app::text_input::EscapeCallback;
 use crate::host::AppHost;
-use gpui::{Context, Timer, UniformListScrollHandle, Window, prelude::*};
+use gpui::{Context, Entity, Timer, UniformListScrollHandle, Window, prelude::*};
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 use timbre_client_core::PlaybackSession;
@@ -31,24 +34,23 @@ impl TimbreApp {
             sidebar_open: ui_prefs.session.sidebar_open,
             right_drawer_open: ui_prefs.session.right_drawer_open,
             right_tab: ui_prefs.session.right_tab,
-            saved_servers: ui_prefs.servers,
-            selected_output_device_id: ui_prefs.session.output_device_id,
-            elapsed_secs: resume_ms / 1_000,
-            pending_resume_ms: (resume_ms > 0).then_some(resume_ms),
+            connection: ConnectionState {
+                saved_servers: ui_prefs.servers,
+                ..ConnectionState::default()
+            },
+            playback: PlaybackUiState {
+                selected_output_device_id: ui_prefs.session.output_device_id,
+                elapsed_secs: resume_ms / 1_000,
+                pending_resume_ms: (resume_ms > 0).then_some(resume_ms),
+                ..PlaybackUiState::default()
+            },
             ..AppViewState::default()
         };
 
-        let art_cache = cx.new(|_| ArtGpuCache::new());
-        // Register on `App` directly (not `Context<TimbreApp>`) so GPU textures
-        // are always dropped when `art_cache` is released after `TimbreApp` drops.
-        (**cx)
-            .observe_release(&art_cache, ArtGpuCache::clear_and_drop)
-            .detach();
-        cx.observe(&art_cache, |this, _, cx| {
-            this.sync_ambient_palette(cx);
-            cx.notify();
-        })
-        .detach();
+        let art_cache = create_art_cache(cx);
+        let measured_stage_width_px = Rc::new(Cell::new(None));
+        let (sidebar_pane, stage_pane, drawer_pane) =
+            create_cached_panes(&measured_stage_width_px, cx);
 
         let leaves = create_leaf_views(
             &host,
@@ -57,7 +59,7 @@ impl TimbreApp {
             resume_ms / 1_000,
             cx,
         );
-        let initial_url = state.saved_servers.first().map_or_else(
+        let initial_url = state.connection.saved_servers.first().map_or_else(
             || "https://127.0.0.1:4533".to_owned(),
             |s| s.base_url.clone(),
         );
@@ -74,12 +76,16 @@ impl TimbreApp {
         focus.focus(window);
 
         let app = Self {
-            host: Arc::clone(&host),
+            host,
             focus,
             _focus_subs: focus_subs,
             state,
             playback,
             art_cache,
+            sidebar_pane,
+            stage_pane,
+            drawer_pane,
+            measured_stage_width_px,
             ambient: leaves.ambient,
             brand_sphere: leaves.brand_sphere,
             onboarding_sphere: leaves.onboarding_sphere,
@@ -100,10 +106,12 @@ impl TimbreApp {
             album_grid_scroll: UniformListScrollHandle::new(),
             artists_scroll: UniformListScrollHandle::new(),
             tracks_scroll: UniformListScrollHandle::new(),
+            playlist_scroll: UniformListScrollHandle::new(),
+            folders_scroll: UniformListScrollHandle::new(),
             queue_scroll: UniformListScrollHandle::new(),
         };
 
-        spawn_initial_device_enum(host, cx);
+        app.spawn_device_enum(false, cx);
         start_polling_loop(cx);
         if let Some(last_id) = ui_prefs.last_server_id {
             cx.spawn(async move |this, cx| {
@@ -115,22 +123,54 @@ impl TimbreApp {
     }
 }
 
-fn spawn_initial_device_enum(host: Arc<dyn AppHost>, cx: &mut Context<TimbreApp>) {
-    cx.spawn(async move |this, cx| {
-        let devices = cx
-            .background_executor()
-            .spawn(async move { host.list_output_devices() })
-            .await;
-        if let Ok(devs) = devices {
-            let _ = this.update(cx, |app, cx| {
-                app.state.output_devices = devs;
-                if app.state.settings_open {
-                    cx.notify();
-                }
-            });
+fn create_art_cache(cx: &mut Context<TimbreApp>) -> Entity<ArtGpuCache> {
+    let art_cache = cx.new(|_| ArtGpuCache::new());
+    // Register on `App` directly (not `Context<TimbreApp>`) so GPU textures
+    // are always dropped when `art_cache` is released after `TimbreApp` drops.
+    (**cx)
+        .observe_release(&art_cache, ArtGpuCache::clear_and_drop)
+        .detach();
+    // Only sync ambient/sphere/scrubber leaf views when the active playing
+    // track's cover art finishes decoding; gallery thumbnails only trigger a redraw.
+    cx.subscribe(&art_cache, |this, _, ev: &ArtLoaded, cx| {
+        let matches_active = this
+            .playback
+            .active_track()
+            .and_then(|t| t.cover_art_id.as_ref())
+            == Some(&ev.art_id);
+        if matches_active {
+            this.sync_ambient_palette(cx);
         }
+        cx.notify();
     })
     .detach();
+    art_cache
+}
+
+fn create_cached_panes(
+    measured_stage_width_px: &Rc<Cell<Option<f32>>>,
+    cx: &mut Context<TimbreApp>,
+) -> (
+    Entity<SidebarPaneView>,
+    Entity<StagePaneView>,
+    Entity<DrawerPaneView>,
+) {
+    let self_entity = cx.entity();
+    let weak_app = cx.weak_entity();
+    let sidebar_pane = cx.new(|cx| {
+        cx.observe(&self_entity, |_, _, cx| cx.notify()).detach();
+        SidebarPaneView::new(weak_app.clone())
+    });
+    let stage_width_slot = Rc::clone(measured_stage_width_px);
+    let stage_pane = cx.new(|cx| {
+        cx.observe(&self_entity, |_, _, cx| cx.notify()).detach();
+        StagePaneView::new(weak_app.clone(), stage_width_slot)
+    });
+    let drawer_pane = cx.new(|cx| {
+        cx.observe(&self_entity, |_, _, cx| cx.notify()).detach();
+        DrawerPaneView::new(weak_app)
+    });
+    (sidebar_pane, stage_pane, drawer_pane)
 }
 
 fn start_polling_loop(cx: &mut Context<TimbreApp>) {
@@ -158,8 +198,13 @@ fn wire_input_callbacks(inputs: &InputEntities, cx: &mut Context<TimbreApp>) {
         input.set_on_change(Arc::new(move |val, _window, cx| {
             let query = val.to_owned();
             let _ = weak_search.update(cx, |this, cx| {
+                let was_active = !this.state.search_query.trim().is_empty();
+                let now_active = !query.trim().is_empty();
                 this.state.search_query = query;
-                this.sync_leaf_views(cx);
+                this.state.catalog.cached_search = None;
+                if was_active != now_active {
+                    this.sync_leaf_views(cx);
+                }
                 cx.notify();
             });
         }));

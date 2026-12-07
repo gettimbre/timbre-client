@@ -3,6 +3,7 @@
 //! `Shuffle` buttons).
 
 use crate::app::TimbreApp;
+use crate::app::actions_playback::TrackListSource;
 use crate::app::art_cache::ArtSize;
 use crate::app::ellipsis::EllipsisExt;
 use crate::app::state::{format_album_count, format_track_count, join_meta_parts};
@@ -15,7 +16,7 @@ use timbre_client_kernel::{ArtistDetail, Track};
 
 impl TimbreApp {
     pub(crate) fn render_artist_detail_header(
-        &mut self,
+        &self,
         detail: &ArtistDetail,
         tracks: &[Track],
         tokens: &ThemeTokens,
@@ -26,15 +27,13 @@ impl TimbreApp {
             .items
             .iter()
             .find_map(|al| al.cover_art_id.as_ref())
-            .cloned()
-            .and_then(|art_id| self.cover_image(Some(&art_id), ArtSize::Thumb, cx));
+            .and_then(|art_id| self.cover_image(Some(art_id), ArtSize::Thumb, cx));
 
         let artist_title = artist_display_name(&detail.artist.name);
         let album_count_str = format_album_count(detail.albums.items.len());
         let track_count_str = format_track_count(tracks.len());
         let meta_str = join_meta_parts(&[&album_count_str, &track_count_str]);
-        let play_all = tracks.to_vec();
-        let shf_all = tracks.to_vec();
+        let has_tracks = !tracks.is_empty();
 
         div()
             .w_full()
@@ -43,30 +42,7 @@ impl TimbreApp {
             .items_center()
             .gap(px(20.0))
             .when_some(avatar_art, |row, render_img| {
-                row.child(
-                    div()
-                        .w(px(72.0))
-                        .h(px(72.0))
-                        .flex_shrink_0()
-                        .rounded_full()
-                        .overflow_hidden()
-                        .relative()
-                        .child(
-                            img(render_img)
-                                .w(px(72.0))
-                                .h(px(72.0))
-                                .rounded_full()
-                                .object_fit(gpui::ObjectFit::Cover),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .rounded_full()
-                                .border_1()
-                                .border_color(tokens.surface_line),
-                        ),
-                )
+                row.child(render_artist_avatar(render_img, tokens))
             })
             .child(
                 div()
@@ -87,7 +63,7 @@ impl TimbreApp {
                         with_tnum(div().text_size(px(13.0)).text_color(tokens.ink_secondary))
                             .child(meta_str),
                     )
-                    .when(!play_all.is_empty(), |col| {
+                    .when(has_tracks, |col| {
                         col.child(
                             div()
                                 .pt(px(6.0))
@@ -96,8 +72,13 @@ impl TimbreApp {
                                 .gap(px(8.0))
                                 .child(
                                     primary_icon_button("ar-play-all", Icon::Play, "Play", tokens)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.action_play_tracks(play_all.clone(), 0, false, cx);
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.action_play_source(
+                                                TrackListSource::ArtistTracks,
+                                                0,
+                                                false,
+                                                cx,
+                                            );
                                         })),
                                 )
                                 .child(
@@ -109,8 +90,13 @@ impl TimbreApp {
                                         tokens,
                                     )
                                     .on_click(cx.listener(
-                                        move |this, _, _, cx| {
-                                            this.action_play_tracks(shf_all.clone(), 0, true, cx);
+                                        |this, _, _, cx| {
+                                            this.action_play_source(
+                                                TrackListSource::ArtistTracks,
+                                                0,
+                                                true,
+                                                cx,
+                                            );
                                         },
                                     )),
                                 ),
@@ -119,6 +105,32 @@ impl TimbreApp {
             )
             .into_any_element()
     }
+}
+
+fn render_artist_avatar(render_img: Arc<RenderImage>, tokens: &ThemeTokens) -> AnyElement {
+    div()
+        .w(px(72.0))
+        .h(px(72.0))
+        .flex_shrink_0()
+        .rounded_full()
+        .overflow_hidden()
+        .relative()
+        .child(
+            img(render_img)
+                .w(px(72.0))
+                .h(px(72.0))
+                .rounded_full()
+                .object_fit(gpui::ObjectFit::Cover),
+        )
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded_full()
+                .border_1()
+                .border_color(tokens.surface_line),
+        )
+        .into_any_element()
 }
 
 pub(crate) fn artist_display_name(raw: &str) -> String {

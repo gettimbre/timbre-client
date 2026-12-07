@@ -93,3 +93,38 @@ fn play_next_move_and_remove_preserve_active_track_and_bump_generation() {
     assert_eq!(q.current_index(), Some(1));
     assert_eq!(q.current_track().map(TrackId::as_str), Some("a"));
 }
+
+#[test]
+fn shuffled_queue_mutations_keep_uid_lookup_and_unshuffle_exact() {
+    let mut q = QueueEngine::new();
+    q.set_queue(tracks(&["t1", "t2", "t3", "t4", "t5"]), Some(1), 17);
+    q.set_shuffle(true, 17);
+    assert_eq!(q.current_track().map(TrackId::as_str), Some("t2"));
+
+    q.play_next(TrackId::new("next").unwrap());
+    let after_play_next = q.visible_tracks();
+    assert_eq!(after_play_next.len(), 6);
+    assert_eq!(after_play_next[0].as_str(), "t2");
+    assert_eq!(after_play_next[1].as_str(), "next");
+
+    assert!(q.move_item(1, 4));
+    let after_move = q.visible_tracks();
+    assert_eq!(after_move[0].as_str(), "t2");
+    assert_eq!(after_move[4].as_str(), "next");
+
+    let removed = q.remove_at(2);
+    assert!(removed.is_some());
+    let after_remove = q.visible_tracks();
+    assert_eq!(after_remove.len(), 5);
+    assert_eq!(after_remove[0].as_str(), "t2");
+    assert!(after_remove.iter().any(|id| id.as_str() == "next"));
+    if let Some(rm) = removed {
+        assert!(!after_remove.contains(&rm));
+    }
+
+    q.set_shuffle(false, 17);
+    let restored = q.visible_tracks();
+    assert_eq!(restored.len(), 5);
+    assert_eq!(q.current_track().map(TrackId::as_str), Some("t2"));
+    assert!(restored.iter().any(|id| id.as_str() == "next"));
+}

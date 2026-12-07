@@ -4,54 +4,30 @@
 
 use crate::app::TimbreApp;
 use crate::app::ellipsis::EllipsisExt;
-use crate::app::state::NavSection;
+use crate::app::state::Route;
 use crate::app::widgets::borderless_icon_button;
 use crate::icons::{Icon, icon};
 use crate::theme::ThemeTokens;
 use crate::views::cached_fixed;
 use gpui::{
-    AnyElement, AnyView, Context, FontWeight, SharedString, WindowControlArea, div, hsla,
-    prelude::*, px,
+    AnyElement, AnyView, Context, FontWeight, WindowControlArea, div, hsla, prelude::*, px,
 };
-use std::sync::Arc;
 use timbre_client_kernel::ThemeMode;
 
-const SIDEBAR_NAV: [NavSection; 6] = [
-    NavSection::Albums,
-    NavSection::Tracks,
-    NavSection::Artists,
-    NavSection::Folders,
-    NavSection::Favorites,
-    NavSection::Playlists,
-];
-
-impl NavSection {
-    fn icon(self) -> Icon {
-        match self {
-            Self::Search => Icon::Search,
-            Self::Albums => Icon::Albums,
-            Self::Artists => Icon::Artists,
-            Self::Tracks => Icon::Tracks,
-            Self::Folders => Icon::Folders,
-            Self::Favorites => Icon::Heart,
-            Self::Playlists => Icon::Playlists,
-        }
-    }
-}
-
 impl TimbreApp {
-    pub(crate) fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let tokens = self.theme_tokens(cx);
-        let header = self.render_sidebar_header(&tokens);
-        let search_trigger = self.render_sidebar_search_trigger(&tokens, cx);
-        let nav_list = self.render_sidebar_nav(&tokens, cx);
-        let pinned = self.render_sidebar_pinned(&tokens, cx);
-        let footer = self.render_sidebar_footer(&tokens, cx);
+    pub(crate) fn render_sidebar(
+        &self,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let header = self.render_sidebar_header(tokens);
+        let search_trigger = self.render_sidebar_search_trigger(tokens, cx);
+        let nav_list = self.render_sidebar_nav(tokens, cx);
+        let pinned = self.render_sidebar_pinned(tokens, cx);
+        let footer = self.render_sidebar_footer(tokens, cx);
 
         div()
-            .w(px(232.0))
-            .flex_shrink_0()
-            .h_full()
+            .size_full()
             .flex()
             .flex_col()
             .overflow_hidden()
@@ -65,9 +41,9 @@ impl TimbreApp {
 
     fn render_sidebar_header(&self, tokens: &ThemeTokens) -> AnyElement {
         let status_badge = match (
-            self.state.offline_mode,
-            self.state.busy_scanning,
-            self.state.busy_syncing,
+            self.state.connection.offline_mode,
+            self.state.connection.busy_scanning,
+            self.state.connection.busy_syncing,
         ) {
             (true, _, _) => Some("Offline"),
             (_, true, _) => Some("Scanning"),
@@ -116,8 +92,7 @@ impl TimbreApp {
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let active =
-            self.state.nav == NavSection::Search && self.state.full_page_recovery.is_none();
+        let active = self.state.route == Route::Search && self.state.recovery.full_page.is_none();
         let query = self.state.search_query.trim();
         let placeholder_text = if query.is_empty() {
             "Search...".to_owned()
@@ -156,14 +131,7 @@ impl TimbreApp {
                     .gap(px(8.0))
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.state.nav = NavSection::Search;
-                        this.state.full_page_recovery = None;
-                        this.state.album_detail_open = false;
-                        this.state.grid_showing_detail = false;
-                        let handle = this.search_input.read(cx).focus_handle().clone();
-                        handle.focus(window);
-                        this.sync_leaf_views(cx);
-                        cx.notify();
+                        this.navigate(Route::Search, Some(window), cx);
                     }))
                     .child(
                         div()
@@ -197,80 +165,10 @@ impl TimbreApp {
             .into_any_element()
     }
 
-    fn render_sidebar_nav(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
-        let mut nav_list = div().flex().flex_col().gap(px(2.0)).px(px(14.0));
-        for section in SIDEBAR_NAV {
-            let active = self.state.nav == section && self.state.full_page_recovery.is_none();
-            let (fg, icon_fg, bg, weight) = if active {
-                (
-                    tokens.ink_primary,
-                    tokens.accent,
-                    tokens.active_fill,
-                    FontWeight::SEMIBOLD,
-                )
-            } else {
-                (
-                    tokens.ink_secondary,
-                    tokens.ink_secondary,
-                    gpui::transparent_black(),
-                    FontWeight::MEDIUM,
-                )
-            };
-            nav_list = nav_list.child(
-                div()
-                    .id(SharedString::from(format!("nav-{}", section.label())))
-                    .relative()
-                    .w_full()
-                    .h(px(34.0))
-                    .px(px(10.0))
-                    .rounded(px(8.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.0))
-                    .bg(bg)
-                    .text_size(px(13.5))
-                    .font_weight(weight)
-                    .text_color(fg)
-                    .cursor_pointer()
-                    .hover(move |s| {
-                        s.bg(if active {
-                            tokens.active_fill
-                        } else {
-                            tokens.hover_fill
-                        })
-                        .text_color(tokens.ink_primary)
-                    })
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.state.nav = section;
-                        this.state.full_page_recovery = None;
-                        this.state.album_detail_open = false;
-                        this.state.grid_showing_detail = false;
-                        this.focus.focus(window);
-                        this.sync_leaf_views(cx);
-                        cx.notify();
-                    }))
-                    .when(active, |pill| {
-                        pill.child(
-                            div()
-                                .absolute()
-                                .left(px(4.0))
-                                .top(px(9.0))
-                                .w(px(3.0))
-                                .h(px(16.0))
-                                .rounded(px(2.0))
-                                .bg(tokens.accent),
-                        )
-                    })
-                    .child(icon(section.icon(), 16.0, icon_fg))
-                    .child(section.label()),
-            );
-        }
-        nav_list.into_any_element()
-    }
-
     fn render_sidebar_footer(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
         let user_label = self
             .state
+            .connection
             .connected_server
             .as_ref()
             .and_then(|s| s.username.as_deref().or(Some(s.name.as_str())))
@@ -303,7 +201,7 @@ impl TimbreApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut row = div().flex_shrink_0().flex().items_center().gap(px(2.0));
-        if !self.state.offline_mode {
+        if !self.state.connection.offline_mode {
             row = row
                 .child(
                     borderless_icon_button(
@@ -311,7 +209,7 @@ impl TimbreApp {
                         Icon::Refresh,
                         14.0,
                         28.0,
-                        self.state.busy_syncing,
+                        self.state.connection.busy_syncing,
                         tokens,
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.action_sync_now(cx))),
@@ -322,7 +220,7 @@ impl TimbreApp {
                         Icon::Scan,
                         14.0,
                         28.0,
-                        self.state.busy_scanning,
+                        self.state.connection.busy_scanning,
                         tokens,
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.action_trigger_scan(false, cx))),
@@ -337,12 +235,8 @@ impl TimbreApp {
                 self.state.settings_open,
                 tokens,
             )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.state.settings_open = !this.state.settings_open;
-                if this.state.settings_open {
-                    spawn_device_refresh(this, cx);
-                }
-                cx.notify();
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.toggle_settings(None, Some(window), cx);
             })),
         )
         .child(
@@ -351,21 +245,4 @@ impl TimbreApp {
         )
         .into_any_element()
     }
-}
-
-fn spawn_device_refresh(app: &TimbreApp, cx: &mut Context<TimbreApp>) {
-    let host = Arc::clone(&app.host);
-    cx.spawn(async move |this, cx| {
-        let res = cx
-            .background_executor()
-            .spawn(async move { host.list_output_devices() })
-            .await;
-        if let Ok(devs) = res {
-            let _ = this.update(cx, |app, cx| {
-                app.state.output_devices = devs;
-                cx.notify();
-            });
-        }
-    })
-    .detach();
 }

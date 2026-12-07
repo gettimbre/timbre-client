@@ -1,14 +1,14 @@
-//! Pure navigation enums, keyboard shortcut dispatch, grid virtualization row
-//! math, and minimal Round 5 audio tag / duration / editorial formatters.
+//! Pure navigation enums (`Route`, `NavSection`), filter/sort enums, and
+//! keyboard shortcut dispatch.
 
-use timbre_client_kernel::{AlbumSort, Track};
+use timbre_client_kernel::AlbumId;
 
 /// Left sidebar navigation sections.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum NavSection {
     /// Dedicated instant local search (`Ctrl/Cmd+K`).
     Search,
-    /// Albums split/grid browser.
+    /// Albums cover gallery and album detail browser.
     #[default]
     Albums,
     /// Artists browser and detail.
@@ -24,12 +24,11 @@ pub enum NavSection {
 }
 
 impl NavSection {
-    /// All sidebar navigation items in Round 5 order.
-    pub const ALL: [Self; 7] = [
-        Self::Search,
+    /// Primary library sidebar items in display order (excludes Search trigger).
+    pub const SIDEBAR: [Self; 6] = [
         Self::Albums,
-        Self::Artists,
         Self::Tracks,
+        Self::Artists,
         Self::Folders,
         Self::Favorites,
         Self::Playlists,
@@ -47,19 +46,91 @@ impl NavSection {
             Self::Playlists => "Playlists",
         }
     }
+
+    /// 0-based row index inside [`Self::SIDEBAR`], or `None` for [`Self::Search`].
+    pub const fn sidebar_index(self) -> Option<usize> {
+        match self {
+            Self::Albums => Some(0),
+            Self::Tracks => Some(1),
+            Self::Artists => Some(2),
+            Self::Folders => Some(3),
+            Self::Favorites => Some(4),
+            Self::Playlists => Some(5),
+            Self::Search => None,
+        }
+    }
 }
 
-/// Album workspace presentation mode.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum AlbumLayoutMode {
-    /// Fixed 320px album list paired with Album Detail stage.
-    #[default]
-    Split,
-    /// Virtualized row-based album cover grid.
-    Grid,
+/// Single authoritative navigation route for the main content stage.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Route {
+    /// Albums cover gallery (`detail: None`) or drilled-in Album Detail (`detail: Some(id)`).
+    Albums {
+        /// Selected album id when viewing Album Detail.
+        detail: Option<AlbumId>,
+    },
+    /// Virtualized Tracks table.
+    Tracks,
+    /// Artists list + detail stage.
+    Artists,
+    /// Multi-library root folders browser.
+    Folders,
+    /// Starred albums and tracks.
+    Favorites,
+    /// User playlists list + detail stage.
+    Playlists,
+    /// Dedicated local instant search (`Ctrl/Cmd+K`).
+    Search,
 }
 
-/// Filter applied to the Lumina Stage Albums gallery.
+impl Default for Route {
+    fn default() -> Self {
+        Self::Albums { detail: None }
+    }
+}
+
+impl Route {
+    /// Construct the top-level route for `section`.
+    pub const fn from_section(section: NavSection) -> Self {
+        match section {
+            NavSection::Albums => Self::Albums { detail: None },
+            NavSection::Tracks => Self::Tracks,
+            NavSection::Artists => Self::Artists,
+            NavSection::Folders => Self::Folders,
+            NavSection::Favorites => Self::Favorites,
+            NavSection::Playlists => Self::Playlists,
+            NavSection::Search => Self::Search,
+        }
+    }
+
+    /// Return the sidebar [`NavSection`] highlighted for this route.
+    pub const fn section(&self) -> NavSection {
+        match self {
+            Self::Albums { .. } => NavSection::Albums,
+            Self::Tracks => NavSection::Tracks,
+            Self::Artists => NavSection::Artists,
+            Self::Folders => NavSection::Folders,
+            Self::Favorites => NavSection::Favorites,
+            Self::Playlists => NavSection::Playlists,
+            Self::Search => NavSection::Search,
+        }
+    }
+
+    /// Return the drilled-in album id when viewing Album Detail.
+    pub fn detail_album(&self) -> Option<&AlbumId> {
+        match self {
+            Self::Albums { detail } => detail.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// `true` when viewing an Album Detail page.
+    pub const fn is_album_detail(&self) -> bool {
+        matches!(self, Self::Albums { detail: Some(_) })
+    }
+}
+
+/// Filter applied to the Albums cover gallery.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum AlbumFilter {
     /// Show every mirrored album.
@@ -67,12 +138,12 @@ pub enum AlbumFilter {
     All,
     /// Show albums with fetched cover artwork.
     Artwork,
-    /// Show coverless albums rendered with satin sleeves.
+    /// Show coverless albums rendered with understated placeholders.
     Coverless,
 }
 
 impl AlbumFilter {
-    /// All filter pills in display order.
+    /// All filter tabs in display order.
     pub const ALL: [Self; 3] = [Self::All, Self::Artwork, Self::Coverless];
 
     /// Short display label.
@@ -111,39 +182,18 @@ impl TrackSort {
     }
 }
 
-/// Search scope or genre filter pill selection.
+/// Search scope or genre filter tab selection.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum SearchFilter {
     /// Show all matching categories.
     #[default]
     All,
-    /// Show matching albums first.
+    /// Show matching albums only.
     Albums,
-    /// Show matching tracks.
+    /// Show matching tracks only.
     Tracks,
     /// Filter results to a specific genre tag.
     Genre(String),
-}
-
-/// Short human label for an [`AlbumSort`] cycle pill.
-pub const fn album_sort_short_label(sort: AlbumSort) -> &'static str {
-    match sort {
-        AlbumSort::Name => "A-Z",
-        AlbumSort::Newest => "New",
-        AlbumSort::Artist => "Artist",
-        AlbumSort::Year => "Year",
-        _ => "Sort",
-    }
-}
-
-/// Advance to the next desktop album sort option (`Name -> Newest -> Artist -> Year`).
-pub const fn next_album_sort(sort: AlbumSort) -> AlbumSort {
-    match sort {
-        AlbumSort::Name => AlbumSort::Newest,
-        AlbumSort::Newest => AlbumSort::Artist,
-        AlbumSort::Artist => AlbumSort::Year,
-        _ => AlbumSort::Name,
-    }
 }
 
 /// Global keyboard shortcut action resolved from a keydown event.
@@ -159,7 +209,7 @@ pub enum ShortcutAction {
     SeekBackward,
     /// Seek forward 5 seconds (`Right`).
     SeekForward,
-    /// Close active overlay, modal, or popover (`Escape`).
+    /// Close active overlay, modal, popover, or leave Album Detail (`Escape`).
     Escape,
 }
 
@@ -186,192 +236,4 @@ pub fn resolve_shortcut(
         "right" => Some(ShortcutAction::SeekForward),
         _ => None,
     }
-}
-
-/// Minimum pixel width allocated per album card in Grid view.
-pub const ALBUM_GRID_CARD_MIN_W: f32 = 188.0;
-
-/// Compute the number of album grid columns fitting inside `available_width_px`.
-pub fn grid_column_count(available_width_px: f32) -> usize {
-    if !available_width_px.is_finite() || available_width_px <= ALBUM_GRID_CARD_MIN_W {
-        return 1;
-    }
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "positive finite ratio clamped to 1..=12 grid columns"
-    )]
-    let cols = ((available_width_px / ALBUM_GRID_CARD_MIN_W).floor() as usize).clamp(1, 12);
-    cols
-}
-
-/// Compute the number of virtualized `uniform_list` rows needed for `item_count` cards.
-pub const fn grid_row_count(item_count: usize, cols: usize) -> usize {
-    let safe_cols = if cols == 0 { 1 } else { cols };
-    item_count.div_ceil(safe_cols)
-}
-
-/// Compute the inclusive-start / exclusive-end item index range for virtualized `row_idx`.
-pub fn grid_row_slice(row_idx: usize, cols: usize, item_count: usize) -> (usize, usize) {
-    let safe_cols = cols.max(1);
-    let start = row_idx.saturating_mul(safe_cols).min(item_count);
-    let end = start.saturating_add(safe_cols).min(item_count);
-    (start, end)
-}
-
-/// Format milliseconds as `m:ss` (or `h:mm:ss` for tracks >= 1 hour).
-pub fn format_duration_ms(ms: u64) -> String {
-    let total_secs = ms / 1_000;
-    let hours = total_secs / 3_600;
-    let mins = (total_secs % 3_600) / 60;
-    let secs = total_secs % 60;
-    if hours > 0 {
-        format!("{hours}:{mins:02}:{secs:02}")
-    } else {
-        format!("{mins}:{secs:02}")
-    }
-}
-
-/// Format an integer with comma thousands separators (`36221` -> `"36,221"`).
-pub fn format_count(n: usize) -> String {
-    let raw = n.to_string();
-    let len = raw.len();
-    if len <= 3 {
-        return raw;
-    }
-    let mut out = String::with_capacity(len + (len - 1) / 3);
-    for (idx, ch) in raw.chars().enumerate() {
-        if idx > 0 && (len - idx).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    out
-}
-
-/// Format song count with singular/plural grammar (`"1 song"`, `"36,221 songs"`).
-pub fn format_track_count(count: usize) -> String {
-    if count == 1 {
-        "1 song".to_owned()
-    } else {
-        format!("{} songs", format_count(count))
-    }
-}
-
-/// Format album count with singular/plural grammar (`"1 album"`, `"4,381 albums"`).
-pub fn format_album_count(count: usize) -> String {
-    if count == 1 {
-        "1 album".to_owned()
-    } else {
-        format!("{} albums", format_count(count))
-    }
-}
-
-/// Format combined album runtime for editorial hero badges (`"< 1 min"`, `"28 min"`, `"2h 02m"`).
-pub fn format_album_runtime(ms: u64) -> String {
-    let total_mins = ms / 60_000;
-    if total_mins == 0 {
-        "< 1 min".to_owned()
-    } else if total_mins < 60 {
-        format!("{total_mins} min")
-    } else {
-        let hours = total_mins / 60;
-        let mins = total_mins % 60;
-        format!("{hours}h {mins:02}m")
-    }
-}
-
-/// Join non-empty metadata segments with middle-dot separators, omitting blanks.
-pub fn join_meta_parts(parts: &[&str]) -> String {
-    let mut out = String::new();
-    for part in parts {
-        let trimmed = part.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if !out.is_empty() {
-            out.push_str("  \u{00b7}  ");
-        }
-        out.push_str(trimmed);
-    }
-    out
-}
-
-/// Format a minimal Round 5 audiophile signal tag (e.g. `FLAC 24/48`, `OPUS 160`).
-pub fn format_audio_tag(track: &Track, fallback_opus: bool) -> Option<String> {
-    if fallback_opus {
-        return Some("OPUS 160".to_owned());
-    }
-    let codec = track
-        .codec
-        .as_deref()
-        .filter(|s| !s.is_empty())
-        .unwrap_or(&track.suffix)
-        .to_ascii_uppercase();
-    if codec.is_empty() {
-        return None;
-    }
-    match (track.bit_depth, track.sample_rate) {
-        (Some(bits), Some(rate)) if rate >= 1_000 => {
-            if rate % 1_000 == 0 {
-                Some(format!("{codec} {bits}/{}", rate / 1_000))
-            } else {
-                let khz_tenths = rate / 100;
-                Some(format!(
-                    "{codec} {bits}/{}.{}",
-                    khz_tenths / 10,
-                    khz_tenths % 10
-                ))
-            }
-        }
-        (_, Some(rate)) if rate >= 1_000 && matches!(codec.as_str(), "FLAC" | "ALAC" | "PCM") => {
-            Some(format!("{codec} 16/{}", rate / 1_000))
-        }
-        _ => match track.bitrate_kbps {
-            Some(kbps) if kbps > 0 => Some(format!("{codec} {kbps}")),
-            _ => Some(codec),
-        },
-    }
-}
-
-/// Format an audiophile signal tag with explicit `kbps` units for lossy codecs
-/// (e.g. `MP3 233 kbps`, `FLAC 24/48`).
-pub fn format_album_footer_audio(track: &Track, fallback_opus: bool) -> Option<String> {
-    if fallback_opus {
-        return Some("OPUS 160 kbps".to_owned());
-    }
-    let base = format_audio_tag(track, false)?;
-    if track.bit_depth.is_none()
-        && !matches!(
-            track
-                .codec
-                .as_deref()
-                .unwrap_or(&track.suffix)
-                .to_ascii_uppercase()
-                .as_str(),
-            "FLAC" | "ALAC" | "PCM"
-        )
-        && track.bitrate_kbps.is_some_and(|k| k > 0)
-    {
-        Some(format!("{base} kbps"))
-    } else {
-        Some(base)
-    }
-}
-
-/// Format a 64-char SHA-256 hex digest with colon pairs for the TLS trust prompt.
-pub fn format_fingerprint_hex(hex: &str) -> String {
-    let clean: String = hex
-        .chars()
-        .filter(char::is_ascii_hexdigit)
-        .map(|c| c.to_ascii_uppercase())
-        .collect();
-    let mut out = String::with_capacity(clean.len() + clean.len() / 2);
-    for (idx, ch) in clean.chars().enumerate() {
-        if idx > 0 && idx % 2 == 0 {
-            out.push(':');
-        }
-        out.push(ch);
-    }
-    out
 }

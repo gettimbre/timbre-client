@@ -3,41 +3,38 @@
 //! icons, inline Sonora hearts, and quiet release/audio footer.
 
 use crate::app::TimbreApp;
+use crate::app::actions_playback::TrackListSource;
 use crate::app::art_cache::ArtSize;
 use crate::app::cover_art::render_cover_box;
 use crate::app::state::{
-    NavSection, format_album_footer_audio, format_album_runtime, format_track_count,
-    join_meta_parts,
+    Route, format_album_footer_audio, format_album_runtime, format_track_count, join_meta_parts,
 };
-use crate::app::widgets::{primary_icon_button, square_icon_button};
+use crate::app::widgets::{empty_stage, primary_icon_button, square_icon_button};
 use crate::icons::Icon;
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px};
-use timbre_client_kernel::{Album, FavoriteKind, PlaybackState, Track};
+use timbre_client_kernel::{Album, PlaybackState, Track};
 
 impl TimbreApp {
-    pub(crate) fn render_album_detail_stage(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let tokens = self.theme_tokens(cx);
-        let Some(detail) = self.state.selected_album.clone() else {
-            return div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(tokens.ink_faint)
-                        .child("Select an album"),
-                )
-                .into_any_element();
+    pub(crate) fn render_album_detail_stage(
+        &self,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(detail) = self.state.selected_album.value() else {
+            let label = if self.state.selected_album.id().is_some() {
+                "Loading album..."
+            } else {
+                "Select an album"
+            };
+            return empty_stage(label, tokens);
         };
 
-        let album = detail.album;
-        let tracks = detail.tracks.items;
-        let hero = self.render_album_hero(&album, &tracks, &tokens, cx);
-        let track_list = self.render_album_track_list(&album, &tracks, &tokens, cx);
-        let footer = render_album_detail_footer(&album, &tracks, &tokens);
+        let album = &detail.album;
+        let tracks = &detail.tracks.items;
+        let hero = self.render_album_hero(album, tracks, tokens, cx);
+        let track_list = self.render_album_track_list(album, tracks, tokens, cx);
+        let footer = render_album_detail_footer(album, tracks, tokens);
 
         div()
             .id("album-detail-scroll")
@@ -63,7 +60,7 @@ impl TimbreApp {
     }
 
     fn render_album_hero(
-        &mut self,
+        &self,
         album: &Album,
         tracks: &[Track],
         tokens: &ThemeTokens,
@@ -101,19 +98,18 @@ impl TimbreApp {
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let album_fav = self.is_favorite(FavoriteKind::Album, album.id.as_str());
+        let album_fav = self.state.catalog.is_album_favorite(&album.id);
         let is_active_album = self
             .playback
             .active_track()
             .is_some_and(|t| t.album_id == album.id);
-        let playing_here = is_active_album && self.state.playback_state == PlaybackState::Playing;
+        let playing_here =
+            is_active_album && self.state.playback.playback_state == PlaybackState::Playing;
         let all_offline = !tracks.is_empty()
             && tracks
                 .iter()
-                .all(|t| self.state.offline_track_ids.contains(&t.id));
-        let tracks_play = tracks.to_vec();
-        let tracks_shf = tracks.to_vec();
-        let aid_fav = album.id.as_str().to_owned();
+                .all(|t| self.state.catalog.offline_track_ids.contains(&t.id));
+        let aid_fav = album.id.clone();
         let aid_dl = album.id.clone();
 
         div()
@@ -137,14 +133,14 @@ impl TimbreApp {
                     if is_active_album {
                         this.action_toggle_play(cx);
                     } else {
-                        this.action_play_tracks(tracks_play.clone(), 0, false, cx);
+                        this.action_play_source(TrackListSource::AlbumDetail, 0, false, cx);
                     }
                 })),
             )
             .child(
                 square_icon_button("al-shf-btn", Icon::Shuffle, false, tokens).on_click(
-                    cx.listener(move |this, _, _, cx| {
-                        this.action_play_tracks(tracks_shf.clone(), 0, true, cx);
+                    cx.listener(|this, _, _, cx| {
+                        this.action_play_source(TrackListSource::AlbumDetail, 0, true, cx);
                     }),
                 ),
             )
@@ -160,10 +156,10 @@ impl TimbreApp {
                     tokens,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.action_toggle_favorite(FavoriteKind::Album, aid_fav.clone(), cx);
+                    this.action_toggle_album_favorite(&aid_fav, cx);
                 })),
             )
-            .when(!self.state.offline_mode, |row| {
+            .when(!self.state.connection.offline_mode, |row| {
                 let dl_icon = if all_offline {
                     Icon::Check
                 } else {
@@ -173,7 +169,7 @@ impl TimbreApp {
                     square_icon_button(
                         "al-dl-btn",
                         dl_icon,
-                        all_offline || self.state.busy_downloading,
+                        all_offline || self.state.connection.busy_downloading,
                         tokens,
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -244,13 +240,10 @@ fn render_album_hero_meta(
                             .text_color(tokens.ink_primary)
                             .cursor_pointer()
                             .hover(|s| s.opacity(0.82))
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 if let Some(ar_id) = primary_artist_id.clone() {
-                                    this.state.nav = NavSection::Artists;
-                                    this.state.album_detail_open = false;
-                                    this.state.grid_showing_detail = false;
+                                    this.navigate(Route::Artists, Some(window), cx);
                                     this.action_select_artist(ar_id, cx);
-                                    cx.notify();
                                 }
                             }))
                             .child(artist_name.clone()),

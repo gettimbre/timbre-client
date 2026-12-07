@@ -13,13 +13,11 @@ pub use types::{
 
 use std::sync::Arc;
 use timbre_client_kernel::{
-    Album, AlbumDetail, AlbumId, AlbumSort, ArtId, Artist, ArtistDetail, ArtistId, Capabilities,
-    Fallible, FavoriteKind, Folder, FolderId, LibraryRoot, Logger, LyricsTrack, PlaybackClock,
-    Playlist, PlaylistId, PlaylistSummary, ReplayGainMode, SavePlayQueue, ScanStatus, SearchEntry,
-    ServerId, Track, TrackId,
+    Album, AlbumDetail, AlbumId, AlbumSort, ArtId, Artist, ArtistDetail, ArtistId, AudioDeviceInfo,
+    AudioEvent, Capabilities, Fallible, FavoriteKind, Folder, FolderId, LibraryRoot, Logger,
+    LyricsTrack, PlaybackClock, Playlist, PlaylistId, PlaylistSummary, ReplayGainMode,
+    SavePlayQueue, ScanStatus, SearchEntry, ServerId, Track, TrackId,
 };
-use timbre_edge_audio_desktop::AudioDeviceInfo;
-use timbre_edge_audio_dsp::AudioEvent;
 
 /// Presentation-facing application host port implemented by `apps/timbre-desktop`.
 pub trait AppHost: Send + Sync {

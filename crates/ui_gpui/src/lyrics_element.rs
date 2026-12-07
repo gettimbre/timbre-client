@@ -23,6 +23,7 @@ use timbre_client_kernel::{PlaybackClock, PlaybackState, ThemeMode};
 
 struct LyricsPaintState {
     track_id: Option<u64>,
+    engine: Option<Arc<LyricsEngine>>,
     font_size_bits: u32,
     last_width_bits: u32,
     lines: Vec<ShapedLyricLine>,
@@ -34,6 +35,7 @@ impl LyricsPaintState {
     fn empty() -> Self {
         Self {
             track_id: None,
+            engine: None,
             font_size_bits: 0,
             last_width_bits: 0,
             lines: Vec::new(),
@@ -165,12 +167,17 @@ impl Element for SpringLyricsElement {
             |prev, window| {
                 let mut state = prev.unwrap_or_else(LyricsPaintState::empty);
                 let font_bits = font_size_px.to_bits();
+                let engine_changed = !state
+                    .engine
+                    .as_ref()
+                    .is_some_and(|prev_eng| Arc::ptr_eq(prev_eng, &engine));
                 let track_changed = state.track_id != Some(track_key)
-                    || state.font_size_bits != font_bits
-                    || state.lines.len() != engine.line_count();
+                    || engine_changed
+                    || state.font_size_bits != font_bits;
                 if track_changed {
                     state.lines = shape_lyrics_once(&engine, font_size_px, window);
                     state.track_id = Some(track_key);
+                    state.engine = Some(Arc::clone(&engine));
                     state.font_size_bits = font_bits;
                     state.last_frame = None;
                 }

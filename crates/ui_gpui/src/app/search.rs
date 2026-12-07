@@ -1,40 +1,38 @@
 //! Dedicated instant local Search view (`Ctrl+K`, `max-w: 1080px`) powered by
-//! `core::SearchIndex` with borderless `control_fill` search input and underline tabs.
+//! `core::SearchIndex` with borderless `control_fill` search input, precomputed
+//! genre tabs, and memoized search results.
 
 use crate::app::TimbreApp;
-use crate::app::search_results::collect_search_matches;
+use crate::app::search_results::ensure_cached_search;
 use crate::app::state::SearchFilter;
 use crate::app::surface::card_page_header;
-use crate::app::widgets::{borderless_icon_button, secondary_button, text_tab};
+use crate::app::widgets::{borderless_icon_button, secondary_button, section_heading, text_tab};
 use crate::icons::{Icon, icon};
 use crate::theme::ThemeTokens;
 use crate::views::cached_fixed;
 use gpui::{
-    AnyElement, AnyView, Context, FontWeight, MouseButton, SharedString, Window, div, hsla,
-    prelude::*, px,
+    AnyElement, AnyView, Context, FontWeight, MouseButton, Window, div, hsla, prelude::*, px,
 };
-use std::collections::BTreeSet;
 use timbre_client_kernel::ThemeMode;
 
 impl TimbreApp {
     pub(crate) fn render_search_view(
         &mut self,
-        window: &mut Window,
+        window: &Window,
+        tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let tokens = self.theme_tokens(cx);
-        let query = self.state.search_query.clone();
-        let trimmed = query.trim();
+        let trimmed = self.state.search_query.trim().to_owned();
         let has_filter = self.state.search_filter != SearchFilter::All;
 
-        let page_header = card_page_header("Search", None, None, &tokens);
-        let search_box = self.render_search_box(trimmed, window, &tokens, cx);
-        let filter_tabs = self.render_search_tabs(&tokens, cx);
+        let page_header = card_page_header("Search", None, None, tokens);
+        let search_box = self.render_search_box(&trimmed, window, tokens, cx);
+        let filter_tabs = self.render_search_tabs(tokens, cx);
 
         let body = if trimmed.is_empty() && !has_filter {
-            self.render_search_idle_card(&tokens)
+            self.render_search_idle_card(tokens)
         } else {
-            self.render_search_results(trimmed, &tokens, cx)
+            self.render_search_results(&trimmed, tokens, cx)
         };
 
         div()
@@ -121,6 +119,7 @@ impl TimbreApp {
                     )
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.state.search_query.clear();
+                        this.state.catalog.cached_search = None;
                         this.search_input
                             .update(cx, |input, cx| input.set_value("", cx));
                         let handle = this.search_input.read(cx).focus_handle().clone();
@@ -180,25 +179,13 @@ impl TimbreApp {
     }
 
     fn render_search_tabs(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
-        let genres: Vec<String> = self
-            .state
-            .albums
-            .iter()
-            .flat_map(|al| al.genres.iter())
-            .filter(|g| !g.trim().is_empty())
-            .cloned()
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .take(5)
-            .collect();
-
         let mut filters = vec![
             ("All".to_owned(), SearchFilter::All),
             ("Albums".to_owned(), SearchFilter::Albums),
             ("Tracks".to_owned(), SearchFilter::Tracks),
         ];
-        for g in genres {
-            filters.push((g.clone(), SearchFilter::Genre(g)));
+        for g in self.state.catalog.genres.iter() {
+            filters.push((g.clone(), SearchFilter::Genre(g.clone())));
         }
 
         let mut row = div()
@@ -210,16 +197,13 @@ impl TimbreApp {
         for (idx, (label, target)) in filters.into_iter().enumerate() {
             let active = self.state.search_filter == target;
             row = row.child(
-                text_tab(
-                    SharedString::from(format!("srch-pill-{idx}")),
-                    label,
-                    active,
-                    tokens,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.state.search_filter = target.clone();
-                    cx.notify();
-                })),
+                text_tab(("srch-pill", idx), label, active, tokens).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.state.search_filter = target.clone();
+                        this.state.catalog.cached_search = None;
+                        cx.notify();
+                    },
+                )),
             );
         }
         row.into_any_element()
@@ -257,6 +241,7 @@ impl TimbreApp {
                     cx.listener(|this, _, _, cx| {
                         this.state.search_query.clear();
                         this.state.search_filter = SearchFilter::All;
+                        this.state.catalog.cached_search = None;
                         this.search_input
                             .update(cx, |input, cx| input.set_value("", cx));
                         this.sync_leaf_views(cx);
@@ -273,7 +258,12 @@ impl TimbreApp {
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (hits, matching_albums) = collect_search_matches(&self.state, trimmed);
+        ensure_cached_search(&mut self.state, trimmed);
+        let Some(cached) = self.state.catalog.cached_search.as_ref() else {
+            return self.render_search_no_match(tokens, cx);
+        };
+        let hits = &cached.hits;
+        let matching_albums = &cached.albums;
         if hits.is_empty() && matching_albums.is_empty() {
             return self.render_search_no_match(tokens, cx);
         }
@@ -284,8 +274,8 @@ impl TimbreApp {
             hits.first()
                 .map(|top| self.render_search_top_track(top, tokens, cx))
         };
-        let album_cards = self.render_search_albums(&matching_albums, tokens, cx);
-        let track_rows = self.render_search_tracks(&hits, tokens, cx);
+        let album_cards = self.render_search_albums(matching_albums, tokens, cx);
+        let track_rows = self.render_search_tracks(hits, tokens, cx);
 
         div()
             .w_full()
@@ -307,7 +297,7 @@ impl TimbreApp {
                                     .flex()
                                     .flex_col()
                                     .gap(px(10.0))
-                                    .child(search_section_heading("Top result", tokens))
+                                    .child(section_heading("Top result", tokens))
                                     .child(card),
                             )
                         })
@@ -319,7 +309,7 @@ impl TimbreApp {
                                     .flex()
                                     .flex_col()
                                     .gap(px(10.0))
-                                    .child(search_section_heading("Tracks", tokens))
+                                    .child(section_heading("Tracks", tokens))
                                     .child(track_rows),
                             )
                         }),
@@ -331,18 +321,10 @@ impl TimbreApp {
                         .flex()
                         .flex_col()
                         .gap(px(12.0))
-                        .child(search_section_heading("Albums", tokens))
+                        .child(section_heading("Albums", tokens))
                         .child(album_cards),
                 )
             })
             .into_any_element()
     }
-}
-
-fn search_section_heading(label: &'static str, tokens: &ThemeTokens) -> gpui::Div {
-    div()
-        .text_size(px(17.0))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(tokens.ink_primary)
-        .child(label)
 }

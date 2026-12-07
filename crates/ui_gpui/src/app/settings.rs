@@ -7,8 +7,8 @@ use crate::app::widgets::{borderless_icon_button, popover_shadow};
 use crate::icons::{Icon, icon};
 use crate::theme::ThemeTokens;
 use gpui::{
-    AnyElement, BoxShadow, Context, FontWeight, MouseButton, SharedString, div, hsla, point,
-    prelude::*, px,
+    AnyElement, BoxShadow, Context, ElementId, FontWeight, MouseButton, SharedString, div, hsla,
+    point, prelude::*, px,
 };
 use timbre_client_kernel::{ReplayGainMode, ThemeMode};
 
@@ -21,11 +21,14 @@ const fn theme_display_label(mode: ThemeMode) -> &'static str {
 }
 
 impl TimbreApp {
-    pub(crate) fn render_settings_popover(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let tokens = self.theme_tokens(cx);
-        let appearance_row = self.render_appearance_row(&tokens, cx);
-        let rg_row = self.render_replay_gain_row(&tokens, cx);
-        let dev_list = self.render_output_device_list(&tokens, cx);
+    pub(crate) fn render_settings_popover(
+        &self,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let appearance_row = self.render_appearance_row(tokens, cx);
+        let rg_row = self.render_replay_gain_row(tokens, cx);
+        let dev_list = self.render_output_device_list(tokens, cx);
 
         let border_col = if self.state.theme == ThemeMode::Light {
             tokens.surface_line
@@ -62,19 +65,10 @@ impl TimbreApp {
                             .child("Settings"),
                     )
                     .child(
-                        borderless_icon_button(
-                            "set-close",
-                            Icon::Close,
-                            14.0,
-                            28.0,
-                            false,
-                            &tokens,
-                        )
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.state.settings_open = false;
-                            this.focus.focus(window);
-                            cx.notify();
-                        })),
+                        borderless_icon_button("set-close", Icon::Close, 14.0, 28.0, false, tokens)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.toggle_settings(Some(false), Some(window), cx);
+                            })),
                     ),
             )
             .child(
@@ -82,7 +76,7 @@ impl TimbreApp {
                     .flex()
                     .flex_col()
                     .gap(px(6.0))
-                    .child(section_label("Appearance", &tokens))
+                    .child(section_label("Appearance", tokens))
                     .child(appearance_row),
             )
             .child(
@@ -90,7 +84,7 @@ impl TimbreApp {
                     .flex()
                     .flex_col()
                     .gap(px(6.0))
-                    .child(section_label("ReplayGain", &tokens))
+                    .child(section_label("ReplayGain", tokens))
                     .child(rg_row),
             )
             .child(
@@ -98,7 +92,7 @@ impl TimbreApp {
                     .flex()
                     .flex_col()
                     .gap(px(6.0))
-                    .child(section_label("Output device", &tokens))
+                    .child(section_label("Output device", tokens))
                     .child(dev_list),
             );
 
@@ -109,9 +103,7 @@ impl TimbreApp {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
-                    this.state.settings_open = false;
-                    this.focus.focus(window);
-                    cx.notify();
+                    this.toggle_settings(Some(false), Some(window), cx);
                 }),
             )
             .child(card)
@@ -119,10 +111,10 @@ impl TimbreApp {
 
     fn render_appearance_row(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
         let mut track = segmented_track(tokens);
-        for mode in ThemeMode::ALL {
+        for (idx, mode) in ThemeMode::ALL.into_iter().enumerate() {
             track = track.child(
                 segment_item(
-                    SharedString::from(format!("set-theme-{}", mode.as_str())),
+                    ("set-theme", idx),
                     theme_display_label(mode),
                     self.state.theme == mode,
                     self.state.theme,
@@ -139,10 +131,10 @@ impl TimbreApp {
     fn render_replay_gain_row(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
         let active_rg = self.playback.replay_gain();
         let mut track = segmented_track(tokens);
-        for mode in ReplayGainMode::ALL {
+        for (idx, mode) in ReplayGainMode::ALL.into_iter().enumerate() {
             track = track.child(
                 segment_item(
-                    SharedString::from(format!("set-rg-{}", mode.as_str())),
+                    ("set-rg", idx),
                     mode.label(),
                     active_rg == mode,
                     self.state.theme,
@@ -161,7 +153,7 @@ impl TimbreApp {
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if self.state.output_devices.is_empty() {
+        if self.state.playback.output_devices.is_empty() {
             return div()
                 .w_full()
                 .px(px(12.0))
@@ -174,7 +166,7 @@ impl TimbreApp {
                 .into_any_element();
         }
 
-        let selected_dev = self.state.selected_output_device_id.clone();
+        let selected_dev = self.state.playback.selected_output_device_id.as_deref();
         let mut dev_list = div()
             .id("set-dev-scroll")
             .w_full()
@@ -195,20 +187,16 @@ impl TimbreApp {
                 })),
             );
 
-        for (idx, dev) in self.state.output_devices.iter().enumerate() {
-            let is_sel = selected_dev.as_deref() == Some(dev.id.as_str());
+        for (idx, dev) in self.state.playback.output_devices.iter().enumerate() {
+            let is_sel = selected_dev == Some(dev.id.as_str());
             let dev_id = dev.id.clone();
             let label = format!("{} ({} Hz)", dev.name, dev.default_sample_rate);
             dev_list = dev_list.child(
-                device_row_button(
-                    SharedString::from(format!("set-dev-{idx}")),
-                    label,
-                    is_sel,
-                    tokens,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.action_switch_output_device(Some(dev_id.clone()), cx);
-                })),
+                device_row_button(("set-dev", idx), label, is_sel, tokens).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.action_switch_output_device(Some(dev_id.clone()), cx);
+                    },
+                )),
             );
         }
         dev_list.into_any_element()
@@ -227,14 +215,14 @@ fn segmented_track(tokens: &ThemeTokens) -> gpui::Div {
 }
 
 fn segment_item(
-    id: impl Into<SharedString>,
+    id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     selected: bool,
     theme: ThemeMode,
     tokens: &ThemeTokens,
 ) -> gpui::Stateful<gpui::Div> {
     let mut item = div()
-        .id(id.into())
+        .id(id)
         .flex_1()
         .h(px(28.0))
         .rounded(px(6.0))
@@ -281,7 +269,7 @@ fn section_label(title: &'static str, tokens: &ThemeTokens) -> gpui::Div {
 }
 
 fn device_row_button(
-    id: impl Into<SharedString>,
+    id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     selected: bool,
     tokens: &ThemeTokens,
@@ -304,7 +292,7 @@ fn device_row_button(
         });
 
     div()
-        .id(id.into())
+        .id(id)
         .w_full()
         .h(px(32.0))
         .px(px(10.0))

@@ -8,6 +8,7 @@ pub mod failure;
 pub mod ids;
 pub mod log;
 pub mod model;
+pub mod model_audio;
 pub mod model_browse;
 pub mod model_media;
 pub mod model_sync;
@@ -30,6 +31,7 @@ pub use model::{
     ItemDate, LyricsLine, LyricsTrack, Movement, PlayQueue, Playlist, PlaylistSummary, ReplayGain,
     Track, WordCue,
 };
+pub use model_audio::{AudioDeviceInfo, AudioEvent};
 pub use model_browse::{
     AlbumDetail, AlbumListQuery, AlbumSort, ArtistDetail, FavoriteKind, Folder, FolderFetch, Genre,
     LibraryRoot, NowPlayingReport, Page, PageQuery, PatchField, PlaylistCreate, PlaylistUpdate,

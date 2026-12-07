@@ -1,9 +1,10 @@
-//! Playlist edits, favorites, offline downloads, artwork cache fetches,
-//! audio output device switching, and UI preference persistence.
+//! Playlist edits, favorites with rollback, offline downloads, artwork cache
+//! fetches, audio output device switching, and UI preference persistence.
 
 use crate::app::TimbreApp;
 use crate::app::art_cache::{
-    ArtSize, HERO_ART_SIZE_PX, MINI_ART_SIZE_PX, THUMB_ART_SIZE_PX, decode_square_cover_image,
+    ArtFetchOutcome, ArtSize, HERO_ART_SIZE_PX, MINI_ART_SIZE_PX, THUMB_ART_SIZE_PX,
+    decode_square_cover_image,
 };
 use crate::host::UiPrefs;
 use gpui::{Context, RenderImage};
@@ -20,23 +21,19 @@ impl TimbreApp {
         }
         self.new_playlist_input
             .update(cx, |input, cx| input.set_value("", cx));
-        let host = Arc::clone(&self.host);
-        cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(async move { host.create_playlist(&name, Vec::new()) })
-                .await;
-            let _ = this.update(cx, |app, cx| match res {
+        self.spawn_scoped(
+            move |host| host.create_playlist(&name, Vec::new()),
+            |app, res, cx| match res {
                 Ok(summary) => {
                     let pid = summary.id.clone();
-                    app.state.playlists.push(summary);
+                    app.state.catalog.playlists.push(summary);
                     app.action_select_playlist(pid, cx);
                     cx.notify();
                 }
                 Err(err) => app.route_failure(&err, cx),
-            });
-        })
-        .detach();
+            },
+            cx,
+        );
     }
 
     pub(crate) fn action_delete_playlist(
@@ -44,92 +41,113 @@ impl TimbreApp {
         playlist_id: PlaylistId,
         cx: &mut Context<Self>,
     ) {
-        let host = Arc::clone(&self.host);
         let pid = playlist_id.clone();
-        cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(async move { host.delete_playlist(&pid) })
-                .await;
-            let _ = this.update(cx, |app, cx| match res {
+        self.spawn_scoped(
+            move |host| host.delete_playlist(&pid),
+            move |app, res, cx| match res {
                 Ok(()) => {
-                    app.state.playlists.retain(|p| p.id != playlist_id);
-                    if app.state.selected_playlist_id.as_ref() == Some(&playlist_id) {
-                        app.state.selected_playlist = None;
-                        app.state.selected_playlist_id = None;
-                    }
+                    app.state.catalog.playlists.retain(|p| p.id != playlist_id);
+                    app.state.selected_playlist.clear_if(&playlist_id);
                     cx.notify();
                 }
                 Err(err) => app.route_failure(&err, cx),
-            });
-        })
-        .detach();
+            },
+            cx,
+        );
     }
 
-    pub(crate) fn action_toggle_favorite(
-        &mut self,
+    pub(crate) fn action_toggle_track_favorite(&mut self, id: &TrackId, cx: &mut Context<Self>) {
+        let next_starred = !self.state.catalog.is_track_favorite(id);
+        set_track_fav(&mut self.state.catalog.favorite_track_ids, id, next_starred);
+        cx.notify();
+        let rollback_id = id.clone();
+        self.commit_favorite_mutation(
+            FavoriteKind::Track,
+            id.as_str().to_owned(),
+            next_starred,
+            move |app| {
+                set_track_fav(
+                    &mut app.state.catalog.favorite_track_ids,
+                    &rollback_id,
+                    !next_starred,
+                );
+            },
+            cx,
+        );
+    }
+
+    pub(crate) fn action_toggle_album_favorite(&mut self, id: &AlbumId, cx: &mut Context<Self>) {
+        let next_starred = !self.state.catalog.is_album_favorite(id);
+        set_album_fav(&mut self.state.catalog.favorite_album_ids, id, next_starred);
+        cx.notify();
+        let rollback_id = id.clone();
+        self.commit_favorite_mutation(
+            FavoriteKind::Album,
+            id.as_str().to_owned(),
+            next_starred,
+            move |app| {
+                set_album_fav(
+                    &mut app.state.catalog.favorite_album_ids,
+                    &rollback_id,
+                    !next_starred,
+                );
+            },
+            cx,
+        );
+    }
+
+    fn commit_favorite_mutation(
+        &self,
         kind: FavoriteKind,
         entity_id: String,
+        next_starred: bool,
+        rollback: impl FnOnce(&mut Self) + 'static,
         cx: &mut Context<Self>,
     ) {
-        let key = (kind, entity_id.clone());
-        let next_starred = !self.state.favorite_set.contains(&key);
-        if next_starred {
-            self.state.favorite_set.insert(key);
-        } else {
-            self.state.favorite_set.remove(&key);
-        }
-        cx.notify();
-
-        let host = Arc::clone(&self.host);
-        cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(async move {
-                    host.toggle_favorite(kind, &entity_id, next_starred)?;
-                    host.list_favorites()
-                })
-                .await;
-            let _ = this.update(cx, |app, cx| match res {
+        self.spawn_scoped(
+            move |host| {
+                host.toggle_favorite(kind, &entity_id, next_starred)?;
+                host.list_favorites()
+            },
+            move |app, res, cx| match res {
                 Ok(favs) => {
-                    app.state.favorite_albums = favs.albums;
-                    app.state.favorite_tracks = favs.tracks;
-                    app.state.favorite_set = favs.favorite_ids.into_iter().collect();
+                    app.state.catalog.favorite_albums = Arc::from(favs.albums);
+                    app.state.catalog.favorite_tracks = Arc::from(favs.tracks);
+                    app.state.catalog.set_favorite_ids(favs.favorite_ids);
                     cx.notify();
                 }
-                Err(err) => app.route_failure(&err, cx),
-            });
-        })
-        .detach();
+                Err(err) => {
+                    rollback(app);
+                    app.route_failure(&err, cx);
+                }
+            },
+            cx,
+        );
     }
 
     pub(crate) fn action_download_album(&mut self, album_id: AlbumId, cx: &mut Context<Self>) {
-        self.state.busy_downloading = true;
+        self.state.connection.busy_downloading = true;
         self.sync_leaf_views(cx);
         cx.notify();
-        let host = Arc::clone(&self.host);
-        cx.spawn(async move |this, cx| {
-            let res: Fallible<(usize, Vec<TrackId>)> = cx
-                .background_executor()
-                .spawn(async move {
-                    let count = host.download_album_offline(&album_id)?;
-                    let ids = host.offline_track_ids().unwrap_or_default();
-                    Ok((count, ids))
-                })
-                .await;
-            let _ = this.update(cx, |app, cx| {
-                app.state.busy_downloading = false;
+        self.spawn_scoped(
+            move |host| -> Fallible<(usize, Vec<TrackId>)> {
+                let count = host.download_album_offline(&album_id)?;
+                let ids = host.offline_track_ids().unwrap_or_default();
+                Ok((count, ids))
+            },
+            |app, res, cx| {
+                app.state.connection.busy_downloading = false;
                 match res {
                     Ok((_, ids)) => {
-                        app.state.offline_track_ids = ids.into_iter().collect();
+                        app.state.catalog.offline_track_ids = ids.into_iter().collect();
                     }
                     Err(err) => app.route_failure(&err, cx),
                 }
                 app.sync_leaf_views(cx);
                 cx.notify();
-            });
-        })
-        .detach();
+            },
+            cx,
+        );
     }
 
     pub(crate) fn action_switch_output_device(
@@ -146,7 +164,7 @@ impl TimbreApp {
                 .await;
             let _ = this.update(cx, |app, cx| match res {
                 Ok(info) => {
-                    app.state.selected_output_device_id = if device_id.is_some() {
+                    app.state.playback.selected_output_device_id = if device_id.is_some() {
                         Some(info.id)
                     } else {
                         None
@@ -167,10 +185,10 @@ impl TimbreApp {
         cx.notify();
     }
 
-    /// Look up cover art in the tri-pool GPU cache, spawning a bounded async fetch
-    /// whenever the exact requested tier (`Mini`, `Thumb`, or `Hero`) misses.
+    /// Look up cover art in the tri-pool GPU cache using `&self`, spawning a
+    /// bounded epoch-guarded fetch whenever the exact requested tier misses.
     pub(crate) fn cover_image(
-        &mut self,
+        &self,
         art_id: Option<&ArtId>,
         size: ArtSize,
         cx: &mut Context<Self>,
@@ -182,10 +200,10 @@ impl TimbreApp {
         if exact_hit {
             return existing;
         }
-        let should_fetch = self
+        let fetch_epoch = self
             .art_cache
             .update(cx, |cache, _| cache.begin_fetch(art_id, size));
-        if should_fetch {
+        if let Some(epoch) = fetch_epoch {
             let host = Arc::clone(&self.host);
             let art_owned = art_id.clone();
             let size_px = match size {
@@ -195,21 +213,22 @@ impl TimbreApp {
             };
             let cache_entity = self.art_cache.clone();
             cx.spawn(async move |_, cx| {
-                let decoded = cx
+                let (id, outcome) = cx
                     .background_executor()
                     .spawn(async move {
-                        match host.fetch_artwork(&art_owned, size_px) {
-                            Ok(Some(asset)) => {
-                                let img = decode_square_cover_image(&asset.bytes, size_px);
-                                (art_owned, img, asset.palette)
-                            }
-                            _ => (art_owned, None, None),
-                        }
+                        let outcome = match host.fetch_artwork(&art_owned, size_px) {
+                            Ok(Some(asset)) => ArtFetchOutcome::Loaded {
+                                image: decode_square_cover_image(&asset.bytes, size_px),
+                                palette: asset.palette,
+                            },
+                            Ok(None) => ArtFetchOutcome::NotFound,
+                            Err(_) => ArtFetchOutcome::TransientError,
+                        };
+                        (art_owned, outcome)
                     })
                     .await;
-                let (id, img, pal) = decoded;
                 let _ = cache_entity.update(cx, |cache, cx| {
-                    cache.finish_fetch(id, size, img, pal, cx);
+                    cache.finish_fetch(epoch, id, size, outcome, cx);
                 });
             })
             .detach();
@@ -220,10 +239,12 @@ impl TimbreApp {
     pub(crate) fn persist_ui_prefs(&self) {
         let pos_ms = self
             .state
+            .playback
             .pending_resume_ms
             .unwrap_or_else(|| self.host.clock().position_ms());
         let server_id = self
             .state
+            .connection
             .connected_server
             .as_ref()
             .map(|s| s.server_id.clone());
@@ -234,38 +255,57 @@ impl TimbreApp {
             self.state.sidebar_open,
             self.state.right_drawer_open,
             self.state.right_tab,
-            self.state.selected_output_device_id.clone(),
+            self.state.playback.selected_output_device_id.clone(),
         );
         self.host.save_ui_prefs(&UiPrefs {
-            servers: self.state.saved_servers.clone(),
+            servers: self.state.connection.saved_servers.clone(),
             last_server_id: server_id,
             session,
         });
     }
 
-    pub(crate) fn is_favorite(&self, kind: FavoriteKind, id: &str) -> bool {
-        self.state.favorite_set.contains(&(kind, id.to_owned()))
-    }
-
     pub(crate) fn resolve_track_local(&self, id: &TrackId) -> Option<Track> {
+        if let Some(track) = self.state.catalog.queue_tracks.iter().find(|t| &t.id == id) {
+            return Some(track.clone());
+        }
+        if let Some(track) = self.state.catalog.track_by_id(id) {
+            return Some(track.clone());
+        }
         self.state
-            .queue_tracks
+            .catalog
+            .favorite_tracks
             .iter()
-            .chain(self.state.tracks.iter())
-            .chain(self.state.favorite_tracks.iter())
             .chain(
                 self.state
                     .selected_album
-                    .iter()
+                    .value()
+                    .into_iter()
                     .flat_map(|a| a.tracks.items.iter()),
             )
             .chain(
                 self.state
                     .selected_playlist
-                    .iter()
+                    .value()
+                    .into_iter()
                     .flat_map(|(_, trs)| trs.iter()),
             )
             .find(|t| &t.id == id)
             .cloned()
+    }
+}
+
+fn set_track_fav(set: &mut std::collections::HashSet<TrackId>, id: &TrackId, starred: bool) {
+    if starred {
+        set.insert(id.clone());
+    } else {
+        set.remove(id);
+    }
+}
+
+fn set_album_fav(set: &mut std::collections::HashSet<AlbumId>, id: &AlbumId, starred: bool) {
+    if starred {
+        set.insert(id.clone());
+    } else {
+        set.remove(id);
     }
 }

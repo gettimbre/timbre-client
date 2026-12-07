@@ -8,23 +8,20 @@ use crate::app::window_chrome::render_frameless_topbar;
 use crate::host::SavedServer;
 use crate::theme::ThemeTokens;
 use crate::views::cached_fixed;
-use gpui::{
-    AnyElement, AnyView, Context, FontWeight, MouseButton, SharedString, Window, div, prelude::*,
-    px,
-};
+use gpui::{AnyElement, AnyView, Context, FontWeight, MouseButton, Window, div, prelude::*, px};
 use timbre_client_kernel::AuthMode;
 
 impl TimbreApp {
     pub(crate) fn render_onboarding(
-        &mut self,
+        &self,
         window: &Window,
+        tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let tokens = self.theme_tokens(cx);
-        let auth_mode = self.state.onboarding_auth_mode;
-        let saved = self.state.saved_servers.clone();
-        let status_msg = self.state.onboarding_status.clone();
-        let connect_label = if self.state.busy_connecting {
+        let auth_mode = self.state.connection.onboarding_auth_mode;
+        let saved = &self.state.connection.saved_servers;
+        let status_msg = self.state.connection.onboarding_status.clone();
+        let connect_label = if self.state.connection.busy_connecting {
             "Connecting..."
         } else {
             "Connect"
@@ -36,10 +33,10 @@ impl TimbreApp {
             .flex_col()
             .items_center()
             .gap(px(14.0))
-            .child(self.render_onboarding_brand(&tokens))
-            .child(self.render_onboarding_server_field(window, &tokens, cx))
+            .child(self.render_onboarding_brand(tokens))
+            .child(self.render_onboarding_server_field(window, tokens, cx))
             .when(auth_mode != AuthMode::Forwarded, |col| {
-                col.child(self.render_onboarding_credential_field(window, &tokens, cx))
+                col.child(self.render_onboarding_credential_field(window, tokens, cx))
             })
             .child(
                 div()
@@ -59,7 +56,7 @@ impl TimbreApp {
                     .on_click(cx.listener(|this, _, _, cx| this.action_connect_onboarding(cx)))
                     .child(connect_label),
             )
-            .child(self.render_auth_mode_link(&tokens, cx))
+            .child(self.render_auth_mode_link(tokens, cx))
             .when_some(status_msg, |col, msg| {
                 col.child(
                     div()
@@ -73,7 +70,7 @@ impl TimbreApp {
             });
 
         if !saved.is_empty() {
-            center = center.child(render_saved_servers(&saved, &tokens, cx));
+            center = center.child(render_saved_servers(saved, tokens, cx));
         }
 
         div()
@@ -81,7 +78,7 @@ impl TimbreApp {
             .size_full()
             .flex()
             .flex_col()
-            .child(render_frameless_topbar(None, &tokens))
+            .child(render_frameless_topbar(None, tokens))
             .child(
                 div()
                     .flex_1()
@@ -147,7 +144,7 @@ impl TimbreApp {
     ) -> AnyElement {
         let focused = self.credential_input.read(cx).is_focused(window);
         let focus_handle = self.credential_input.read(cx).focus_handle().clone();
-        let label = match self.state.onboarding_auth_mode {
+        let label = match self.state.connection.onboarding_auth_mode {
             AuthMode::Bearer => "Bearer token",
             _ => "Device key",
         };
@@ -162,7 +159,7 @@ impl TimbreApp {
     }
 
     fn render_auth_mode_link(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
-        let (label, next_mode) = match self.state.onboarding_auth_mode {
+        let (label, next_mode) = match self.state.connection.onboarding_auth_mode {
             AuthMode::ApiKey => ("Use a bearer token instead", AuthMode::Bearer),
             AuthMode::Bearer | AuthMode::Forwarded => {
                 ("Use a device key instead", AuthMode::ApiKey)
@@ -177,7 +174,7 @@ impl TimbreApp {
             .hover(|s| s.text_color(tokens.ink_primary))
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.state.onboarding_auth_mode = next_mode;
+                this.state.connection.onboarding_auth_mode = next_mode;
                 let ph = match next_mode {
                     AuthMode::ApiKey => "Device key (tbk_...)",
                     AuthMode::Bearer => "Bearer access token",
@@ -247,7 +244,7 @@ fn render_saved_servers(
         .justify_center()
         .gap(px(8.0));
 
-    for srv in saved {
+    for (idx, srv) in saved.iter().enumerate() {
         let id_conn = srv.server_id.clone();
         let id_off = srv.server_id.clone();
         let host_label = srv
@@ -269,10 +266,7 @@ fn render_saved_servers(
                 .gap(px(4.0))
                 .child(
                     div()
-                        .id(SharedString::from(format!(
-                            "saved-go-{}",
-                            srv.server_id.as_str()
-                        )))
+                        .id(("saved-go", idx))
                         .max_w(px(220.0))
                         .h(px(30.0))
                         .px(px(12.0))
@@ -291,10 +285,7 @@ fn render_saved_servers(
                 )
                 .child(
                     div()
-                        .id(SharedString::from(format!(
-                            "saved-off-{}",
-                            srv.server_id.as_str()
-                        )))
+                        .id(("saved-off", idx))
                         .h(px(30.0))
                         .px(px(9.0))
                         .rounded(px(8.0))

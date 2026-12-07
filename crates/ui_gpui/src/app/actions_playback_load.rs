@@ -1,0 +1,125 @@
+//! Track playback launch, album playback hydration, lossless retry, and active
+//! duration helpers extracted from `actions_playback.rs`.
+
+use crate::app::TimbreApp;
+use crate::app::art_cache::ArtSize;
+use crate::host::PlayTrackOutcome;
+use crate::log_events::STREAM_FALLBACK_STATE;
+use gpui::Context;
+use timbre_client_kernel::{AlbumId, Fallible, Level, LogValue, PlaybackState, Track};
+
+impl TimbreApp {
+    pub(crate) fn action_retry_lossless(&mut self, cx: &mut Context<Self>) {
+        let Some(track) = self.playback.active_track().cloned() else {
+            return;
+        };
+        let pos_ms = self.host.clock().position_ms();
+        self.playback.clear_fallback();
+        self.state.playback.fallback_in_flight_key = None;
+        self.state.recovery.toast = None;
+        self.host.logger().emit(
+            Level::Info,
+            STREAM_FALLBACK_STATE,
+            &[("fallback", false.log_value())],
+        );
+        self.start_playback_of_track(track, pos_ms, cx);
+    }
+
+    pub(crate) fn start_playback_of_track(
+        &mut self,
+        track: Track,
+        start_ms: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let track_key = self.playback.allocate_track_key();
+        // Claim `track_key` synchronously on the UI thread before spawning so
+        // concurrent background tasks cannot race or overwrite a newer selection.
+        self.host.claim_track_key(track_key);
+        self.playback
+            .set_active_track(track.clone(), track_key, start_ms);
+        self.state.playback.pending_resume_ms = None;
+        self.state.playback.awaiting_gapless_key = None;
+        self.state.playback.fallback_in_flight_key = None;
+        self.state.playback.loading_track_key = Some(track_key);
+        self.state.playback.engine_has_track = false;
+        self.state.playback.pending_toggle = None;
+        self.state.playback.elapsed_secs = start_ms / 1_000;
+        self.state.recovery.toast = None;
+        self.state.playback.playback_state = PlaybackState::Buffering;
+
+        // Clear previous track lyrics synchronously before async fetch starts.
+        self.clear_lyrics_leaves(track_key, cx);
+        let art_id = track.cover_art_id.clone();
+        let _ = self.cover_image(art_id.as_ref(), ArtSize::Hero, cx);
+        self.sync_clock_labels(self.state.playback.elapsed_secs, track.duration_ms, cx);
+        self.sync_leaf_views(cx);
+
+        let track_play = track.clone();
+        self.spawn_scoped(
+            move |host| -> Fallible<PlayTrackOutcome> {
+                let outcome = host.play_track(&track_play, track_key, start_ms)?;
+                if matches!(outcome, PlayTrackOutcome::Started { .. }) {
+                    let _ = host.report_now_playing(&track_play.id, start_ms);
+                }
+                Ok(outcome)
+            },
+            move |app, res, cx| {
+                if app.playback.active_track_key() != track_key {
+                    return;
+                }
+                app.state.playback.loading_track_key = None;
+                match res {
+                    Err(err) => {
+                        app.state.playback.engine_has_track = false;
+                        app.state.playback.pending_toggle = None;
+                        app.route_failure(&err, cx);
+                    }
+                    Ok(PlayTrackOutcome::Started { .. }) => {
+                        app.state.playback.engine_has_track = true;
+                        if app.state.playback.playback_state == PlaybackState::Paused {
+                            app.host.pause();
+                        } else {
+                            app.state.playback.playback_state = PlaybackState::Playing;
+                        }
+                        app.sync_leaf_views(cx);
+                        cx.notify();
+                    }
+                    Ok(PlayTrackOutcome::Superseded) => {}
+                }
+            },
+            cx,
+        );
+
+        self.load_lyrics_for_track(track.id, track_key, cx);
+    }
+
+    pub(crate) fn action_play_album(&mut self, album_id: AlbumId, cx: &mut Context<Self>) {
+        if let Some(detail) = self.state.selected_album.value()
+            && detail.album.id == album_id
+            && !detail.tracks.items.is_empty()
+        {
+            let tracks = detail.tracks.items.clone();
+            self.action_play_tracks(tracks, 0, false, cx);
+            return;
+        }
+        self.spawn_scoped(
+            move |host| host.album_detail(&album_id),
+            |app, res, cx| match res {
+                Ok(detail) => {
+                    if !detail.tracks.items.is_empty() {
+                        app.action_play_tracks(detail.tracks.items, 0, false, cx);
+                    }
+                }
+                Err(err) => app.route_failure(&err, cx),
+            },
+            cx,
+        );
+    }
+
+    pub(crate) fn active_duration_ms(&self) -> u64 {
+        let snap_dur = self.host.clock().snapshot().duration_ms;
+        self.playback
+            .active_track()
+            .map_or(snap_dur, |t| t.duration_ms.max(snap_dur))
+    }
+}

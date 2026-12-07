@@ -1,5 +1,6 @@
 //! Virtualized `56px` Tracks row with `40x40` rounded cover art, hover Play
-//! scrim, active accent equalizer, adaptive Title/Artist stack, and coral heart.
+//! scrim, active accent equalizer, adaptive Title/Artist stack, zero-clone
+//! `TrackId` queue action, and coral heart.
 
 use crate::app::TimbreApp;
 use crate::app::cover_art::render_cover_box;
@@ -11,12 +12,11 @@ use crate::app::widgets::{
 };
 use crate::icons::{Icon, icon};
 use crate::theme::ThemeTokens;
-use gpui::{
-    AnyElement, Context, FontWeight, RenderImage, SharedString, WeakEntity, div, hsla, prelude::*,
-    px,
-};
+use gpui::{AnyElement, Context, FontWeight, RenderImage, WeakEntity, div, hsla, prelude::*, px};
 use std::sync::Arc;
-use timbre_client_kernel::{FavoriteKind, PlaybackState, ThemeMode, Track};
+use timbre_client_kernel::{PlaybackState, ThemeMode, Track};
+
+const TRACKS_ROW_GROUP: &str = "trk-row-grp";
 
 #[derive(Clone, Copy)]
 pub(crate) struct TrackRowCtx {
@@ -36,19 +36,16 @@ pub(crate) fn render_track_list_row(
     view: &WeakEntity<TimbreApp>,
 ) -> AnyElement {
     let v_play = view.clone();
-    let group_name = SharedString::from(format!("trk-grp-{idx}"));
     let cover = render_row_cover(
         track,
         art,
         ctx.is_active,
         ctx.playback == PlaybackState::Playing,
-        &group_name,
         ctx.theme,
         tokens,
     );
     let title_stack = render_title_stack(track, ctx.is_active, tokens);
-    let actions =
-        render_track_list_actions(idx, track, ctx.is_fav, group_name.clone(), tokens, view);
+    let actions = render_track_list_actions(idx, track, ctx.is_fav, tokens, view);
 
     let title_color_bg = if ctx.is_active {
         tokens.accent_soft_fill
@@ -57,8 +54,8 @@ pub(crate) fn render_track_list_row(
     };
 
     div()
-        .id(SharedString::from(format!("trk-row-{idx}")))
-        .group(group_name)
+        .id(("trk-row", idx))
+        .group(TRACKS_ROW_GROUP)
         .w_full()
         .h(px(56.0))
         .px(px(12.0))
@@ -110,7 +107,6 @@ fn render_row_cover(
     art: Option<Arc<RenderImage>>,
     is_active: bool,
     playing: bool,
-    group_name: &SharedString,
     theme: ThemeMode,
     tokens: &ThemeTokens,
 ) -> AnyElement {
@@ -142,7 +138,7 @@ fn render_row_cover(
             .rounded(px(5.0))
             .bg(hsla(0.0, 0.0, 0.0, 0.45))
             .opacity(0.0)
-            .group_hover(group_name.clone(), |s| s.opacity(1.0))
+            .group_hover(TRACKS_ROW_GROUP, |s| s.opacity(1.0))
             .flex()
             .items_center()
             .justify_center()
@@ -207,28 +203,21 @@ fn render_track_list_actions(
     idx: usize,
     track: &Track,
     is_fav: bool,
-    group_name: SharedString,
     tokens: &ThemeTokens,
     view: &WeakEntity<TimbreApp>,
 ) -> AnyElement {
-    let tr_add = track.clone();
+    let tid_add = track.id.clone();
+    let tid_fav = track.id.clone();
     let v_add = view.clone();
     let v_fav = view.clone();
-    let tid = track.id.as_str().to_owned();
 
-    let heart_btn = favorite_icon_button(
-        SharedString::from(format!("trk-fav-{idx}")),
-        is_fav,
-        14.0,
-        28.0,
-        tokens,
-    );
+    let heart_btn = favorite_icon_button(("trk-fav", idx), is_fav, 14.0, 28.0, tokens);
     let heart_el = if is_fav {
         heart_btn
     } else {
         heart_btn
             .opacity(0.0)
-            .group_hover(group_name.clone(), |s| s.opacity(1.0))
+            .group_hover(TRACKS_ROW_GROUP, |s| s.opacity(1.0))
     };
 
     div()
@@ -239,41 +228,42 @@ fn render_track_list_actions(
         .justify_end()
         .gap(px(6.0))
         .child(
-            borderless_icon_button(
-                SharedString::from(format!("trk-q-{idx}")),
-                Icon::Plus,
-                14.0,
-                28.0,
-                false,
-                tokens,
-            )
-            .opacity(0.0)
-            .group_hover(group_name, |s| s.opacity(1.0))
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                let _ = v_add.update(cx, |app, cx| {
-                    app.action_add_to_queue(tr_add.clone(), cx);
-                });
-            }),
+            borderless_icon_button(("trk-q", idx), Icon::Plus, 14.0, 28.0, false, tokens)
+                .opacity(0.0)
+                .group_hover(TRACKS_ROW_GROUP, |s| s.opacity(1.0))
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    let _ = v_add.update(cx, |app, cx| {
+                        app.action_add_track_id_to_queue(tid_add.clone(), cx);
+                    });
+                }),
         )
         .child(heart_el.on_click(move |_, _, cx| {
             cx.stop_propagation();
             let _ = v_fav.update(cx, |app, cx| {
-                app.action_toggle_favorite(FavoriteKind::Track, tid.clone(), cx);
+                app.action_toggle_track_favorite(&tid_fav, cx);
             });
         }))
         .into_any_element()
 }
 
-pub(crate) fn play_tracks_window(app: &mut TimbreApp, idx: usize, cx: &mut Context<TimbreApp>) {
-    let len = app.state.tracks.len();
-    let start = idx.saturating_sub(50);
+/// Compute `(start, end, relative_start_index)` for the bounded 500-track queue
+/// window centered around `idx` inside a catalog of length `len`.
+pub fn tracks_window_range(idx: usize, len: usize) -> (usize, usize, usize) {
+    if len == 0 {
+        return (0, 0, 0);
+    }
+    let clamped_idx = idx.min(len - 1);
+    let start = clamped_idx.saturating_sub(50);
     let end = start.saturating_add(500).min(len);
-    let window = app
-        .state
-        .tracks
-        .get(start..end)
-        .map_or_default(<[Track]>::to_vec);
-    let rel_idx = idx.saturating_sub(start);
+    (start, end, clamped_idx.saturating_sub(start))
+}
+
+pub(crate) fn play_tracks_window(app: &mut TimbreApp, idx: usize, cx: &mut Context<TimbreApp>) {
+    let len = app.state.catalog.active_track_order().len();
+    let (start, end, rel_idx) = tracks_window_range(idx, len);
+    let window: Vec<Track> = (start..end)
+        .filter_map(|pos| app.state.catalog.sorted_track_at(pos).cloned())
+        .collect();
     app.action_play_tracks(window, rel_idx, false, cx);
 }

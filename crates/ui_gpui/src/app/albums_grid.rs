@@ -1,19 +1,23 @@
 //! Responsive multi-column Cover Gallery for `Albums` (`176..232px` cards,
-//! `24x28px` gaps, `8px` radius, two-line caption, and circular Play button).
+//! `24x28px` gaps, `8px` radius, two-line caption, and circular Play button)
+//! backed by zero-clone `Arc<[Album]>` and `Arc<[u32]>` index slices.
 
 use crate::app::TimbreApp;
 use crate::app::art_cache::ArtSize;
 use crate::app::cover_art::render_cover_box;
 use crate::app::ellipsis::EllipsisExt;
-use crate::app::state::{NavSection, format_track_count};
+use crate::app::layout::content_card_inner_width;
+use crate::app::state::format_track_count;
 use crate::icons::{Icon, icon};
 use crate::theme::ThemeTokens;
 use gpui::{
-    AnyElement, Context, FontWeight, RenderImage, Rgba, SharedString, WeakEntity, Window, div,
-    hsla, prelude::*, px, uniform_list,
+    AnyElement, Context, FontWeight, RenderImage, Rgba, WeakEntity, Window, div, hsla, prelude::*,
+    px, uniform_list,
 };
 use std::sync::Arc;
 use timbre_client_kernel::{Album, PlaybackState, ThemeMode};
+
+const CARD_GROUP: &str = "gallery-card-grp";
 
 /// Inputs needed to render one cover-gallery album card across views.
 pub(crate) struct GalleryCardArgs<'a> {
@@ -30,23 +34,21 @@ pub(crate) struct GalleryCardArgs<'a> {
 impl TimbreApp {
     pub(crate) fn render_album_grid(
         &self,
-        albums: &[Album],
-        window: &mut Window,
+        window: &Window,
+        tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let tokens = self.theme_tokens(cx);
+        let tok = *tokens;
         let theme = self.state.theme;
         let active_album_id = self.playback.active_track().map(|t| t.album_id.clone());
-        let is_playing = self.state.playback_state == PlaybackState::Playing;
+        let is_playing = self.state.playback.playback_state == PlaybackState::Playing;
 
-        let vp_w = f32::from(window.viewport_size().width);
-        let sidebar_w = if self.state.sidebar_open { 232.0 } else { 8.0 };
-        let drawer_w = if self.state.right_drawer_open {
-            308.0
-        } else {
-            0.0
-        };
-        let avail_w = (vp_w - sidebar_w - drawer_w - 8.0 - 48.0).max(176.0);
+        let avail_w = content_card_inner_width(
+            window,
+            self.state.sidebar_open,
+            self.state.right_drawer_open,
+            self.measured_stage_width_px.get(),
+        );
         let gap_x = 24.0_f32;
         let gap_y = 28.0_f32;
         #[expect(
@@ -60,8 +62,9 @@ impl TimbreApp {
         let cover_side = raw_side.clamp(176.0, 232.0).min(avail_w);
         let row_h = (cover_side + 46.0 + gap_y).ceil();
 
-        let albums = albums.to_vec();
-        let row_count = albums.len().div_ceil(cols);
+        let albums = Arc::clone(&self.state.catalog.albums);
+        let indices = Arc::clone(&self.state.catalog.filtered_album_indices);
+        let row_count = indices.len().div_ceil(cols);
         let scroll = self.album_grid_scroll.clone();
         let view = cx.entity().downgrade();
 
@@ -69,8 +72,8 @@ impl TimbreApp {
             uniform_list("albums-grid-rows", row_count, move |range, _window, cx| {
                 let mut rows = Vec::with_capacity(range.len());
                 for row_idx in range {
-                    let start = row_idx.saturating_mul(cols).min(albums.len());
-                    let end = start.saturating_add(cols).min(albums.len());
+                    let start = row_idx.saturating_mul(cols).min(indices.len());
+                    let end = start.saturating_add(cols).min(indices.len());
                     let filled = end.saturating_sub(start);
                     let mut row_div = div()
                         .h(px(row_h))
@@ -80,7 +83,12 @@ impl TimbreApp {
                         .items_start()
                         .gap(px(gap_x));
                     for item_idx in start..end {
-                        let Some(album) = albums.get(item_idx) else {
+                        let Some(raw_idx) =
+                            indices.get(item_idx).and_then(|&i| usize::try_from(i).ok())
+                        else {
+                            continue;
+                        };
+                        let Some(album) = albums.get(raw_idx) else {
                             continue;
                         };
                         let art: Option<Arc<RenderImage>> = view
@@ -92,6 +100,7 @@ impl TimbreApp {
                         let is_active_album = active_album_id.as_ref() == Some(&album.id);
                         row_div = row_div.child(render_gallery_album_card(
                             "al-card",
+                            "al-card-play",
                             item_idx,
                             &GalleryCardArgs {
                                 album,
@@ -100,7 +109,7 @@ impl TimbreApp {
                                 is_active_album,
                                 is_playing,
                                 theme,
-                                tokens: &tokens,
+                                tokens: &tok,
                                 view: &view,
                             },
                         ));
@@ -119,13 +128,13 @@ impl TimbreApp {
 }
 
 pub(crate) fn render_gallery_album_card(
-    prefix: &'static str,
+    card_prefix: &'static str,
+    play_prefix: &'static str,
     idx: usize,
     args: &GalleryCardArgs<'_>,
 ) -> AnyElement {
     let aid = args.album.id.clone();
     let v_click = args.view.clone();
-    let group_name = SharedString::from(format!("{prefix}-grp-{idx}"));
 
     let sub = if args.album.display_artist.trim().is_empty() {
         format_track_count(usize::try_from(args.album.song_count).unwrap_or(0))
@@ -150,31 +159,22 @@ pub(crate) fn render_gallery_album_card(
             .rounded(px(8.0))
             .bg(hsla(0.0, 0.0, 0.0, 0.18))
             .opacity(0.0)
-            .group_hover(group_name.clone(), |s| s.opacity(1.0)),
+            .group_hover(CARD_GROUP, |s| s.opacity(1.0)),
     )
-    .child(render_card_play_circle(
-        prefix,
-        idx,
-        group_name.clone(),
-        args,
-    ));
+    .child(render_card_play_circle(play_prefix, idx, args));
 
     div()
-        .id(SharedString::from(format!("{prefix}-{idx}")))
-        .group(group_name)
+        .id((card_prefix, idx))
+        .group(CARD_GROUP)
         .w(px(args.cover_side))
         .flex_shrink_0()
         .flex()
         .flex_col()
         .gap(px(8.0))
         .cursor_pointer()
-        .on_click(move |_, _, cx| {
+        .on_click(move |_, window, cx| {
             let _ = v_click.update(cx, |app, cx| {
-                app.state.nav = NavSection::Albums;
-                app.state.album_detail_open = true;
-                app.state.grid_showing_detail = true;
-                app.action_select_album(aid.clone(), cx);
-                cx.notify();
+                app.open_album(aid.clone(), Some(window), cx);
             });
         })
         .child(cover)
@@ -201,9 +201,8 @@ pub(crate) fn render_gallery_album_card(
 }
 
 fn render_card_play_circle(
-    prefix: &'static str,
+    play_prefix: &'static str,
     idx: usize,
-    group_name: SharedString,
     args: &GalleryCardArgs<'_>,
 ) -> AnyElement {
     let album_id = args.album.id.clone();
@@ -234,7 +233,7 @@ fn render_card_play_circle(
     };
 
     div()
-        .id(SharedString::from(format!("{prefix}-play-{idx}")))
+        .id((play_prefix, idx))
         .absolute()
         .right(px(8.0))
         .bottom(px(8.0))
@@ -247,7 +246,7 @@ fn render_card_play_circle(
         .justify_center()
         .cursor_pointer()
         .opacity(if is_active { 1.0 } else { 0.0 })
-        .group_hover(group_name, |s| s.opacity(1.0))
+        .group_hover(CARD_GROUP, |s| s.opacity(1.0))
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
             let _ = view.update(cx, |app, cx| {

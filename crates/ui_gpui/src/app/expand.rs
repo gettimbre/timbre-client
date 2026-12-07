@@ -39,8 +39,8 @@ pub(crate) fn expand_backdrop(pal: Option<SmokedPalette>) -> Background {
 
 impl TimbreApp {
     pub(crate) fn render_expand_overlay(
-        &mut self,
-        window: &mut Window,
+        &self,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let (expand_theme, _) = self.expand_theme_and_palette(cx);
@@ -72,28 +72,19 @@ impl TimbreApp {
     }
 
     fn render_expand_stage(
-        &mut self,
+        &self,
         cover_side: f32,
         expand_theme: ThemeMode,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let active_track = self.playback.active_track().cloned();
+        let active_track = self.playback.active_track();
         let fallback = self.playback.is_fallback_active();
-        let audio_tag = active_track
-            .as_ref()
-            .and_then(|t| format_album_footer_audio(t, fallback));
-        let focal_cover = self.render_expand_cover_box(
-            active_track.as_ref(),
-            cover_side,
-            expand_theme,
-            tokens,
-            cx,
-        );
-        let title = active_track
-            .as_ref()
-            .map_or_else(|| "Nothing playing".to_owned(), |t| t.title.clone());
-        let artist = active_track.as_ref().map_or_default(|t| {
+        let audio_tag = active_track.and_then(|t| format_album_footer_audio(t, fallback));
+        let focal_cover =
+            self.render_expand_cover_box(active_track, cover_side, expand_theme, tokens, cx);
+        let title = active_track.map_or_else(|| "Nothing playing".to_owned(), |t| t.title.clone());
+        let artist = active_track.map_or_default(|t| {
             if t.display_artist.trim().is_empty() {
                 t.album.clone()
             } else {
@@ -101,7 +92,7 @@ impl TimbreApp {
             }
         });
 
-        if !self.state.has_lyrics {
+        if !self.state.playback.has_lyrics {
             return div()
                 .flex()
                 .flex_col()
@@ -152,7 +143,7 @@ impl TimbreApp {
     }
 
     fn render_expand_cover_box(
-        &mut self,
+        &self,
         active_track: Option<&Track>,
         cover_side: f32,
         theme: ThemeMode,
@@ -160,19 +151,15 @@ impl TimbreApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let hero_img = active_track
-            .and_then(|t| t.cover_art_id.clone())
-            .and_then(|art_id| self.cover_image(Some(&art_id), ArtSize::Hero, cx));
-        let album_id = active_track
-            .map_or("none", |t| t.album_id.as_str())
-            .to_owned();
-        let album_title = active_track
-            .map_or("Timbre", |t| t.album.as_str())
-            .to_owned();
+            .and_then(|t| t.cover_art_id.as_ref())
+            .and_then(|art_id| self.cover_image(Some(art_id), ArtSize::Hero, cx));
+        let album_id = active_track.map_or("none", |t| t.album_id.as_str());
+        let album_title = active_track.map_or("Timbre", |t| t.album.as_str());
 
         render_cover_box_with_shadow(
             hero_img,
-            &album_id,
-            &album_title,
+            album_id,
+            album_title,
             cover_side,
             14.0,
             CoverShadow::Expand,
@@ -195,10 +182,7 @@ fn render_expand_close_btn(tokens: &ThemeTokens, cx: &mut Context<TimbreApp>) ->
         .cursor_pointer()
         .hover(|s| s.bg(tokens.control_fill))
         .on_click(cx.listener(|this, _, window, cx| {
-            this.state.expand_open = false;
-            this.focus.focus(window);
-            this.sync_leaf_views(cx);
-            cx.notify();
+            this.toggle_expand(Some(false), window, cx);
         }))
         .child(icon(Icon::ChevronDown, 16.0, tokens.ink_primary))
         .into_any_element()

@@ -57,15 +57,20 @@ impl SearchIndex {
             })
             .collect();
 
-        hits.sort_by(|a, b| {
-            b.score
-                .cmp(&a.score)
-                .then_with(|| a.entry.norm_title.cmp(&b.entry.norm_title))
-                .then_with(|| a.entry.id.cmp(&b.entry.id))
-        });
-        hits.truncate(limit);
+        if hits.len() > limit {
+            hits.select_nth_unstable_by(limit, cmp_hit);
+            hits.truncate(limit);
+        }
+        hits.sort_unstable_by(cmp_hit);
         hits
     }
+}
+
+fn cmp_hit(a: &SearchHit<'_>, b: &SearchHit<'_>) -> std::cmp::Ordering {
+    b.score
+        .cmp(&a.score)
+        .then_with(|| a.entry.norm_title.cmp(&b.entry.norm_title))
+        .then_with(|| a.entry.id.cmp(&b.entry.id))
 }
 
 fn score_entry(entry: &SearchEntry, query: &str, terms: &[&str]) -> u32 {
@@ -147,5 +152,34 @@ mod tests {
         let cyrillic = index.search("звездный", 5);
         assert_eq!(cyrillic.len(), 1);
         assert_eq!(cyrillic[0].entry.id, id("t5"));
+    }
+
+    #[test]
+    fn bounded_top_k_matches_full_sort_prefix_across_many_ties() {
+        let mut entries = Vec::new();
+        for idx in 0..80_u32 {
+            let title = match idx % 4 {
+                0 => format!("song {idx:02}"),
+                1 => format!("a song {idx:02}"),
+                2 => format!("mysong{idx:02}"),
+                _ => format!("track {idx:02}"),
+            };
+            let artist = if idx % 4 == 3 {
+                format!("song artist {idx:02}")
+            } else {
+                format!("band {idx:02}")
+            };
+            entries.push(SearchEntry::new(
+                id(&format!("tr-{idx:03}")),
+                &title,
+                &artist,
+                "Album",
+            ));
+        }
+        let index = SearchIndex::new(entries);
+        let full = index.search("song", 200);
+        let top12 = index.search("song", 12);
+        assert_eq!(top12.len(), 12);
+        assert_eq!(top12, full[..12]);
     }
 }

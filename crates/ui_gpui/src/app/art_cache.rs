@@ -1,16 +1,14 @@
 //! Bounded tri-pool GPU artwork cache (`mini_lru`: 384, `thumb_lru`: 128,
-//! `hero_lru`: 16) decoding cover bytes to `Arc<RenderImage>` and freeing
-//! evicted/released textures via `cx.drop_image`.
+//! `hero_lru`: 16) with pure epoch-gated fetch tracking and zero-clone missing
+//! checks.
 
-use gpui::{App, Context, RenderImage, Window};
-use image::imageops::FilterType;
-use image::{Frame, ImageReader, Limits, RgbaImage};
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::hash::Hash;
-use std::io::Cursor;
+pub use crate::app::art_decode::{decode_square_cover_image, decode_to_render_image};
+pub use crate::app::art_lru::BoundedLru;
+
+use gpui::{App, Context, EventEmitter, RenderImage, Window};
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use timbre_client_kernel::{ArtId, SmokedPalette};
-use timbre_edge_palette::{MAX_COVER_ALLOC_BYTES, MAX_COVER_DIMENSION_PX};
 
 /// Maximum cached mini `RenderImage` textures (40px list rows & queue).
 pub const MINI_LRU_CAPACITY: usize = 384;
@@ -36,155 +34,101 @@ pub enum ArtSize {
     Hero,
 }
 
-/// Pure deterministic bounded LRU cache returning evicted values on capacity overflow.
-#[derive(Clone, Debug)]
-pub struct BoundedLru<K, V> {
-    capacity: usize,
-    order: VecDeque<K>,
-    entries: HashMap<K, V>,
-}
-
-impl<K: Eq + Hash + Clone, V> BoundedLru<K, V> {
-    /// Construct an empty LRU capped at `capacity` (minimum `1`).
-    pub fn new(capacity: usize) -> Self {
-        let cap = capacity.max(1);
-        Self {
-            capacity: cap,
-            order: VecDeque::with_capacity(cap),
-            entries: HashMap::with_capacity(cap),
+impl ArtSize {
+    const fn bit(self) -> u8 {
+        match self {
+            Self::Mini => 1 << 0,
+            Self::Thumb => 1 << 1,
+            Self::Hero => 1 << 2,
         }
     }
+}
 
-    /// Number of entries currently stored.
-    pub fn len(&self) -> usize {
-        self.entries.len()
+/// Outcome of a background artwork fetch passed into [`ArtGpuCache::finish_fetch`].
+pub enum ArtFetchOutcome {
+    /// Server returned valid image bytes and optional extracted palette.
+    Loaded {
+        /// Decoded GPU render image (`None` when bytes failed validation).
+        image: Option<Arc<RenderImage>>,
+        /// Optional extracted smoked palette.
+        palette: Option<SmokedPalette>,
+    },
+    /// Server confirmed this artwork id does not exist (`Ok(None)`).
+    NotFound,
+    /// Transient transport/IO failure; do not cache as permanently missing.
+    TransientError,
+}
+
+/// Event emitted by [`ArtGpuCache`] when an artwork fetch updates a texture or palette.
+#[derive(Clone, Debug)]
+pub struct ArtLoaded {
+    /// Artwork id that finished fetching.
+    pub art_id: ArtId,
+}
+
+/// Pure GPUI-independent epoch and bitmask tracker for in-flight and confirmed
+/// missing artwork fetches (avoids cloning `ArtId` on cache-miss checks).
+#[derive(Debug, Default)]
+pub struct ArtFetchTracker {
+    epoch: u64,
+    in_flight: HashMap<ArtId, u8>,
+    missing: HashMap<ArtId, u8>,
+}
+
+impl ArtFetchTracker {
+    /// Current cache epoch (incremented on every full teardown).
+    pub const fn epoch(&self) -> u64 {
+        self.epoch
     }
 
-    /// Returns `true` when empty.
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    /// Look up `key`, promoting it to most-recently-used on hit.
-    pub fn get(&mut self, key: &K) -> Option<&V> {
-        if !self.entries.contains_key(key) {
+    /// Claim `(art_id, size)` if not already cached, in-flight, or confirmed missing.
+    pub fn begin(&mut self, art_id: &ArtId, size: ArtSize, already_cached: bool) -> Option<u64> {
+        let bit = size.bit();
+        if already_cached
+            || (self.missing.get(art_id).copied().unwrap_or(0) & bit) != 0
+            || (self.in_flight.get(art_id).copied().unwrap_or(0) & bit) != 0
+        {
             return None;
         }
-        self.touch(key);
-        self.entries.get(key)
+        *self.in_flight.entry(art_id.clone()).or_insert(0) |= bit;
+        Some(self.epoch)
     }
 
-    /// Peek `key` without modifying recency order.
-    pub fn peek(&self, key: &K) -> Option<&V> {
-        self.entries.get(key)
-    }
-
-    /// Insert `(key, value)`, returning any replaced or evicted values so the
-    /// caller can free GPU resources immediately.
-    pub fn insert(&mut self, key: K, value: V) -> Vec<V> {
-        let mut evicted = Vec::new();
-        if let Some(prev) = self.entries.insert(key.clone(), value) {
-            evicted.push(prev);
-            self.touch(&key);
-            return evicted;
+    /// Complete a fetch for `fetch_epoch`, returning `false` when stale.
+    pub fn finish(
+        &mut self,
+        fetch_epoch: u64,
+        art_id: &ArtId,
+        size: ArtSize,
+        not_found: bool,
+    ) -> bool {
+        if fetch_epoch != self.epoch {
+            return false;
         }
-        self.order.push_back(key);
-        while self.entries.len() > self.capacity {
-            if let Some(oldest) = self.order.pop_front()
-                && let Some(val) = self.entries.remove(&oldest)
-            {
-                evicted.push(val);
+        let bit = size.bit();
+        if let Some(mask) = self.in_flight.get_mut(art_id) {
+            *mask &= !bit;
+            if *mask == 0 {
+                self.in_flight.remove(art_id);
             }
         }
-        evicted
-    }
-
-    /// Drain all entries (used on entity release or server switch).
-    pub fn drain_all(&mut self) -> Vec<V> {
-        self.order.clear();
-        self.entries.drain().map(|(_, v)| v).collect()
-    }
-
-    fn touch(&mut self, key: &K) {
-        if let Some(pos) = self.order.iter().position(|k| k == key) {
-            let _ = self.order.remove(pos);
+        if not_found {
+            *self.missing.entry(art_id.clone()).or_insert(0) |= bit;
         }
-        self.order.push_back(key.clone());
-    }
-}
-
-/// Decode encoded cover bytes (`PNG`/`JPEG`/`WebP`) into a BGRA8 `gpui::RenderImage`
-/// scaled to fit inside `max_dim x max_dim`, rejecting decompression bombs above
-/// `4096x4096` or `64 MiB` decoded allocation before allocating pixel buffers.
-pub fn decode_to_render_image(bytes: &[u8], max_dim: u32) -> Option<Arc<RenderImage>> {
-    let decoded = decode_validated_image(bytes)?;
-    let side = max_dim.max(16);
-    let resized = if decoded.width() > side || decoded.height() > side {
-        decoded.resize(side, side, FilterType::Triangle)
-    } else {
-        decoded
-    };
-    encode_bgra_render_image(&resized)
-}
-
-/// Decode cover bytes into a square `1:1` `gpui::RenderImage` (center-cropped
-/// before resizing to `max_dim`) so GPUI `ObjectFit::Cover` never shifts
-/// rounded image corners outside square cover containers.
-pub fn decode_square_cover_image(bytes: &[u8], max_dim: u32) -> Option<Arc<RenderImage>> {
-    let decoded = decode_validated_image(bytes)?;
-    let w = decoded.width();
-    let h = decoded.height();
-    let square = if w == h {
-        decoded
-    } else {
-        let crop_side = w.min(h);
-        let x = (w - crop_side) / 2;
-        let y = (h - crop_side) / 2;
-        decoded.crop_imm(x, y, crop_side, crop_side)
-    };
-    let side = max_dim.max(16);
-    let resized = if square.width() > side {
-        square.resize_exact(side, side, FilterType::Triangle)
-    } else {
-        square
-    };
-    encode_bgra_render_image(&resized)
-}
-
-fn decode_validated_image(bytes: &[u8]) -> Option<image::DynamicImage> {
-    if bytes.is_empty() {
-        return None;
-    }
-    let dim_reader = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .ok()?;
-    let (w, h) = dim_reader.into_dimensions().ok()?;
-    if w == 0 || h == 0 || w > MAX_COVER_DIMENSION_PX || h > MAX_COVER_DIMENSION_PX {
-        return None;
+        true
     }
 
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_COVER_DIMENSION_PX);
-    limits.max_image_height = Some(MAX_COVER_DIMENSION_PX);
-    limits.max_alloc = Some(MAX_COVER_ALLOC_BYTES);
-
-    let mut reader = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .ok()?;
-    reader.limits(limits);
-    reader.decode().ok()
-}
-
-fn encode_bgra_render_image(image: &image::DynamicImage) -> Option<Arc<RenderImage>> {
-    let mut rgba = image.to_rgba8();
-    // GPUI expects BGRA8 pixel order inside `RenderImage` frames.
-    for px in rgba.pixels_mut() {
-        px.0.swap(0, 2);
+    /// Advance epoch and clear all in-flight and missing markers.
+    pub fn reset(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
+        self.in_flight.clear();
+        self.missing.clear();
     }
-    let width = rgba.width();
-    let height = rgba.height();
-    let bgra_img = RgbaImage::from_raw(width, height, rgba.into_raw())?;
-    Some(Arc::new(RenderImage::new(vec![Frame::new(bgra_img)])))
+
+    /// Clear confirmed-missing markers (for example after a library rescan).
+    pub fn clear_missing(&mut self) {
+        self.missing.clear();
+    }
 }
 
 const ART_DELAYED_DROP_KEEP: usize = 4;
@@ -193,26 +137,26 @@ const ART_DELAYED_DROP_KEEP: usize = 4;
 /// textures in dedicated LRU pools so scrolling a large catalog never evicts
 /// focal artwork or causes downscale shimmer.
 pub struct ArtGpuCache {
+    tracker: ArtFetchTracker,
     minis: BoundedLru<ArtId, Arc<RenderImage>>,
     thumbs: BoundedLru<ArtId, Arc<RenderImage>>,
     heroes: BoundedLru<ArtId, Arc<RenderImage>>,
     pending_drop: VecDeque<Arc<RenderImage>>,
     palettes: HashMap<ArtId, SmokedPalette>,
-    in_flight: HashSet<(ArtId, ArtSize)>,
-    missing: HashSet<(ArtId, ArtSize)>,
 }
+
+impl EventEmitter<ArtLoaded> for ArtGpuCache {}
 
 impl ArtGpuCache {
     /// Construct a fresh tri-pool GPU cache (`384` minis, `128` thumbs, `16` heroes).
     pub fn new() -> Self {
         Self {
+            tracker: ArtFetchTracker::default(),
             minis: BoundedLru::new(MINI_LRU_CAPACITY),
             thumbs: BoundedLru::new(THUMB_LRU_CAPACITY),
             heroes: BoundedLru::new(HERO_LRU_CAPACITY),
             pending_drop: VecDeque::with_capacity(ART_DELAYED_DROP_KEEP + 1),
             palettes: HashMap::new(),
-            in_flight: HashSet::new(),
-            missing: HashSet::new(),
         }
     }
 
@@ -254,60 +198,67 @@ impl ArtGpuCache {
         self.palettes.get(art_id).copied()
     }
 
-    /// Returns `true` if `(art_id, size)` is not cached, not missing, and not yet in flight,
-    /// marking it in-flight immediately to avoid duplicate fetches.
-    pub fn begin_fetch(&mut self, art_id: &ArtId, size: ArtSize) -> bool {
+    /// Returns `Some(epoch)` if `(art_id, size)` should be fetched now.
+    pub fn begin_fetch(&mut self, art_id: &ArtId, size: ArtSize) -> Option<u64> {
         let already = match size {
             ArtSize::Mini => self.minis.peek(art_id).is_some(),
             ArtSize::Thumb => self.thumbs.peek(art_id).is_some(),
             ArtSize::Hero => self.heroes.peek(art_id).is_some(),
         };
-        if already || self.missing.contains(&(art_id.clone(), size)) {
-            return false;
-        }
-        self.in_flight.insert((art_id.clone(), size))
+        self.tracker.begin(art_id, size, already)
     }
 
-    /// Store a decoded image and optional palette, dropping any evicted GPU texture.
+    /// Store a decoded image and optional palette when `fetch_epoch` matches
+    /// the current session epoch, dropping stale or evicted GPU textures.
     pub fn finish_fetch(
         &mut self,
+        fetch_epoch: u64,
         art_id: ArtId,
         size: ArtSize,
-        image: Option<Arc<RenderImage>>,
-        palette: Option<SmokedPalette>,
+        outcome: ArtFetchOutcome,
         cx: &mut Context<Self>,
     ) {
-        self.in_flight.remove(&(art_id.clone(), size));
+        let not_found = matches!(outcome, ArtFetchOutcome::NotFound);
+        if !self.tracker.finish(fetch_epoch, &art_id, size, not_found) {
+            if let ArtFetchOutcome::Loaded {
+                image: Some(stale), ..
+            } = outcome
+            {
+                cx.drop_image(stale, None);
+            }
+            return;
+        }
+        let ArtFetchOutcome::Loaded { image, palette } = outcome else {
+            return;
+        };
+        let changed = palette.is_some() || image.is_some();
         if let Some(pal) = palette {
             self.palettes.insert(art_id.clone(), pal);
         }
-        match image {
-            Some(img) => {
-                let evicted = match size {
-                    ArtSize::Mini => self.minis.insert(art_id, img),
-                    ArtSize::Thumb => self.thumbs.insert(art_id, img),
-                    ArtSize::Hero => self.heroes.insert(art_id, img),
-                };
-                for old in evicted {
-                    self.pending_drop.push_back(old);
-                    if self.pending_drop.len() > ART_DELAYED_DROP_KEEP
-                        && let Some(stale) = self.pending_drop.pop_front()
-                    {
-                        cx.drop_image(stale, None);
-                    }
+        if let Some(img) = image {
+            let evicted = match size {
+                ArtSize::Mini => self.minis.insert(art_id.clone(), img),
+                ArtSize::Thumb => self.thumbs.insert(art_id.clone(), img),
+                ArtSize::Hero => self.heroes.insert(art_id.clone(), img),
+            };
+            for old in evicted {
+                self.pending_drop.push_back(old);
+                if self.pending_drop.len() > ART_DELAYED_DROP_KEEP
+                    && let Some(stale) = self.pending_drop.pop_front()
+                {
+                    cx.drop_image(stale, None);
                 }
             }
-            None => {
-                self.missing.insert((art_id, size));
-            }
         }
-        cx.notify();
+        if changed {
+            cx.emit(ArtLoaded { art_id });
+        }
     }
 
     /// Clear transient fetch tracking on retry or server switch and drop all GPU
-    /// textures, passing `window` whenever called inside a window event callback
-    /// (`on_click`) so GPUI 0.2.2 drops textures from the active window's atlas.
+    /// textures, passing `window` whenever called inside a window event callback.
     pub fn clear_and_drop_in(&mut self, mut window: Option<&mut Window>, cx: &mut App) {
+        self.tracker.reset();
         for img in self.minis.drain_all() {
             cx.drop_image(img, window.as_deref_mut());
         }
@@ -321,8 +272,6 @@ impl ArtGpuCache {
             cx.drop_image(stale, window.as_deref_mut());
         }
         self.palettes.clear();
-        self.in_flight.clear();
-        self.missing.clear();
     }
 
     /// Clear transient fetch tracking and drop all GPU textures across all live
@@ -331,9 +280,9 @@ impl ArtGpuCache {
         self.clear_and_drop_in(None, cx);
     }
 
-    /// Clear `missing` markers (e.g. after a library rescan).
+    /// Clear confirmed-missing markers (e.g. after a library rescan).
     pub fn clear_missing(&mut self) {
-        self.missing.clear();
+        self.tracker.clear_missing();
     }
 }
 

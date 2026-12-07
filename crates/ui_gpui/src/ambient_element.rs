@@ -25,7 +25,7 @@ pub const AMBIENT_FRAME_INTERVAL: Duration = Duration::from_millis(33);
 
 static RELEASE_DROPPED_IMAGES: AtomicU64 = AtomicU64::new(0);
 
-#[cfg(test)]
+#[cfg(all(test, feature = "spike"))]
 pub(crate) fn release_dropped_image_count() -> u64 {
     RELEASE_DROPPED_IMAGES.load(Ordering::Acquire)
 }

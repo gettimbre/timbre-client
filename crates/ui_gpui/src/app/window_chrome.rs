@@ -1,14 +1,18 @@
 //! Frameless shell chrome: `40px` top strip with borderless Album Detail back
 //! chevron, draggable titlebar region, flush Win11 `46x40` caption buttons, and
-//! single raised `content_surface` card composition.
+//! cached sidebar / raised content card / right drawer composition.
 
 use crate::app::TimbreApp;
 use crate::app::expand::expand_backdrop;
-use crate::app::state::NavSection;
+use crate::app::layout::{CARD_RIGHT_MARGIN_PX, COLLAPSED_SIDEBAR_GUTTER_PX, SIDEBAR_WIDTH_PX};
+use crate::app::state::Route;
 use crate::app::surface::content_surface;
 use crate::icons::{Icon, icon};
 use crate::theme::{ThemeTokens, palette_detail_wash_top};
-use gpui::{AnyElement, Context, Hsla, Rgba, Window, WindowControlArea, div, prelude::*, px};
+use crate::views::{cached_drawer, cached_fill, cached_fixed_w};
+use gpui::{
+    AnyElement, AnyView, Context, Hsla, Rgba, Window, WindowControlArea, div, prelude::*, px,
+};
 use timbre_client_kernel::ThemeMode;
 
 pub(crate) fn render_window_controls(tokens: &ThemeTokens) -> AnyElement {
@@ -111,8 +115,8 @@ pub(crate) fn render_frameless_topbar(
 
 impl TimbreApp {
     pub(crate) fn render_expand_shell(
-        &mut self,
-        window: &mut Window,
+        &self,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (_, expand_pal) = self.expand_theme_and_palette(cx);
@@ -142,22 +146,30 @@ impl TimbreApp {
     }
 
     pub(crate) fn render_connected_shell(
-        &mut self,
-        window: &mut Window,
+        &self,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let sidebar_open = self.state.sidebar_open;
-        let sidebar = sidebar_open.then(|| self.render_sidebar(cx));
+        let sidebar = sidebar_open.then(|| {
+            AnyView::from(self.sidebar_pane.clone())
+                .cached(cached_fixed_w(SIDEBAR_WIDTH_PX))
+                .into_any_element()
+        });
         let topbar = self.render_workspace_topbar(tokens, cx);
         let wash = self.album_detail_card_wash(tokens, cx);
-        let main_stage = self.render_main_stage(window, cx);
-        let card = content_surface(main_stage, wash, self.state.theme, tokens);
-        let right_drawer = self
-            .state
-            .right_drawer_open
-            .then(|| self.render_right_drawer(cx).into_any_element());
-        let transport_bar = self.render_transport_bar(cx).into_any_element();
+        let stage_cached = AnyView::from(self.stage_pane.clone())
+            .cached(cached_fill())
+            .into_any_element();
+        let card = content_surface(stage_cached, wash, self.state.theme, tokens);
+        let right_drawer = self.state.right_drawer_open.then(|| {
+            AnyView::from(self.drawer_pane.clone())
+                .cached(cached_drawer(300.0, 8.0))
+                .into_any_element()
+        });
+        let transport_bar = self
+            .render_transport_bar_with_tokens(tokens, cx)
+            .into_any_element();
 
         div()
             .relative()
@@ -188,14 +200,16 @@ impl TimbreApp {
                                     .min_h(px(0.0))
                                     .w_full()
                                     .overflow_hidden()
-                                    .when(!sidebar_open, |row| row.pl(px(8.0)))
+                                    .when(!sidebar_open, |row| {
+                                        row.pl(px(COLLAPSED_SIDEBAR_GUTTER_PX))
+                                    })
                                     .flex()
                                     .child(
                                         div()
                                             .flex_1()
                                             .min_w(px(0.0))
                                             .h_full()
-                                            .mr(px(8.0))
+                                            .mr(px(CARD_RIGHT_MARGIN_PX))
                                             .flex()
                                             .child(card),
                                     )
@@ -209,25 +223,23 @@ impl TimbreApp {
 
     fn album_detail_card_wash(&self, tokens: &ThemeTokens, cx: &Context<Self>) -> Option<Hsla> {
         if self.state.theme != ThemeMode::Song
-            || self.state.nav != NavSection::Albums
-            || !self.state.album_detail_open
-            || self.state.full_page_recovery.is_some()
+            || !self.state.route.is_album_detail()
+            || self.state.recovery.full_page.is_some()
         {
             return None;
         }
         let art_id = self
             .state
             .selected_album
-            .as_ref()
+            .value()
             .and_then(|d| d.album.cover_art_id.as_ref())?;
         let pal = self.art_cache.read(cx).palette(art_id)?;
         Some(palette_detail_wash_top(pal, false, tokens.surface.a))
     }
 
     fn render_workspace_topbar(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
-        let show_back = self.state.full_page_recovery.is_none()
-            && self.state.nav == NavSection::Albums
-            && self.state.album_detail_open;
+        let show_back =
+            self.state.recovery.full_page.is_none() && self.state.route.is_album_detail();
 
         let back_btn = show_back.then(|| {
             div()
@@ -240,10 +252,8 @@ impl TimbreApp {
                 .justify_center()
                 .cursor_pointer()
                 .hover(|s| s.bg(tokens.control_fill))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.state.album_detail_open = false;
-                    this.state.grid_showing_detail = false;
-                    cx.notify();
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.navigate(Route::Albums { detail: None }, Some(window), cx);
                 }))
                 .child(icon(Icon::ChevronLeft, 16.0, tokens.ink_primary))
                 .into_any_element()

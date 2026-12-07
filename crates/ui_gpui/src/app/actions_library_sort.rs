@@ -1,19 +1,22 @@
-//! Background catalog snapshot loading, `TrackSort` ordering helpers, and
-//! smart initial-artist selection for `actions_library`.
+//! Background catalog snapshot loading and smart initial-artist selection
+//! for `actions_library`. Each section preserves existing data on read errors.
 
-use crate::app::state::TrackSort;
-use crate::host::{AppHost, FavoritesSnapshot};
-use std::cmp::Reverse;
+use crate::app::state::{
+    AlbumFilter, FoldedAlbums, build_album_derived, build_track_index, build_track_sort_orders,
+    compute_filtered_album_indices,
+};
+use crate::host::AppHost;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use timbre_client_core::SearchIndex;
 use timbre_client_kernel::{
-    Album, AlbumDetail, AlbumId, AlbumSort, Artist, ArtistDetail, ArtistId, LibraryRoot, Playlist,
-    PlaylistId, PlaylistSummary, Track, TrackId, catalog_sort_key,
+    Album, AlbumDetail, AlbumId, AlbumSort, Artist, ArtistDetail, ArtistId, FavoriteKind,
+    LibraryRoot, Playlist, PlaylistId, PlaylistSummary, Track, TrackId,
 };
 
 pub(crate) struct RefreshRequest {
     pub(crate) album_sort: AlbumSort,
-    pub(crate) track_sort: TrackSort,
+    pub(crate) album_filter: AlbumFilter,
     pub(crate) selected_album: Option<AlbumId>,
     pub(crate) selected_artist: Option<ArtistId>,
     pub(crate) selected_playlist: Option<PlaylistId>,
@@ -22,16 +25,35 @@ pub(crate) struct RefreshRequest {
     pub(crate) queue_ids: Vec<TrackId>,
 }
 
+pub(crate) struct AlbumsSection {
+    pub(crate) albums: Arc<[Album]>,
+    pub(crate) folded_albums: FoldedAlbums,
+    pub(crate) genres: Arc<[String]>,
+    pub(crate) filtered_album_indices: Arc<[u32]>,
+}
+
+pub(crate) struct TracksSection {
+    pub(crate) tracks: Arc<[Track]>,
+    pub(crate) track_orders: [Arc<[u32]>; 3],
+    pub(crate) track_index: HashMap<TrackId, u32>,
+}
+
+pub(crate) struct FavoritesSection {
+    pub(crate) albums: Arc<[Album]>,
+    pub(crate) tracks: Arc<[Track]>,
+    pub(crate) ids: Vec<(FavoriteKind, String)>,
+}
+
 pub(crate) struct RefreshSnapshot {
-    pub(crate) albums: Vec<Album>,
-    pub(crate) artists: Vec<Artist>,
-    pub(crate) tracks: Vec<Track>,
-    pub(crate) favorites: FavoritesSnapshot,
-    pub(crate) recent_albums: Vec<Album>,
-    pub(crate) playlists: Vec<PlaylistSummary>,
-    pub(crate) search_index: SearchIndex,
-    pub(crate) offline_ids: Vec<TrackId>,
-    pub(crate) folders: Vec<LibraryRoot>,
+    pub(crate) albums: Option<AlbumsSection>,
+    pub(crate) artists: Option<Arc<[Artist]>>,
+    pub(crate) tracks: Option<TracksSection>,
+    pub(crate) favorites: Option<FavoritesSection>,
+    pub(crate) recent_albums: Option<Arc<[Album]>>,
+    pub(crate) playlists: Option<Vec<PlaylistSummary>>,
+    pub(crate) search_index: Option<Arc<SearchIndex>>,
+    pub(crate) offline_ids: Option<HashSet<TrackId>>,
+    pub(crate) folders: Option<Vec<LibraryRoot>>,
     pub(crate) first_album: Option<AlbumDetail>,
     pub(crate) first_artist: Option<(ArtistDetail, Vec<Track>)>,
     pub(crate) first_playlist: Option<(Playlist, Vec<Track>)>,
@@ -39,20 +61,53 @@ pub(crate) struct RefreshSnapshot {
 }
 
 pub(crate) fn load_refresh_snapshot(host: &dyn AppHost, req: RefreshRequest) -> RefreshSnapshot {
-    let albums = host.list_albums(req.album_sort).unwrap_or_default();
-    let artists = host.list_artists().unwrap_or_default();
-    let mut tracks = host.list_tracks(100_000, 0).unwrap_or_default();
-    sort_catalog_tracks(&mut tracks, req.track_sort, &albums);
-    let favorites = host.list_favorites().unwrap_or_default();
-    let recent_albums = host.recent_albums(4).unwrap_or_default();
-    let playlists = host.list_playlists().unwrap_or_default();
-    let search_index = SearchIndex::new(host.load_search_entries().unwrap_or_default());
-    let offline_ids = host.offline_track_ids().unwrap_or_default();
-    let folders = host.list_folders().unwrap_or_default();
+    let albums_vec = host.list_albums(req.album_sort).ok();
+    let albums_slice: &[Album] = albums_vec.as_deref().unwrap_or(&[]);
+    let albums = albums_vec.as_ref().map(|list| {
+        let (folded_albums, genres) = build_album_derived(list);
+        let filtered_album_indices = compute_filtered_album_indices(list, req.album_filter);
+        AlbumsSection {
+            albums: Arc::from(list.clone()),
+            folded_albums,
+            genres,
+            filtered_album_indices,
+        }
+    });
+
+    let artists_vec = host.list_artists().ok();
+    let artists_slice: &[Artist] = artists_vec.as_deref().unwrap_or(&[]);
+    let artists = artists_vec.as_ref().map(|v| Arc::from(v.as_slice()));
+
+    let tracks = host.list_tracks(100_000, 0).ok().map(|list| {
+        let track_orders = build_track_sort_orders(&list, albums_slice);
+        let track_index = build_track_index(&list);
+        TracksSection {
+            tracks: Arc::from(list),
+            track_orders,
+            track_index,
+        }
+    });
+
+    let favorites = host.list_favorites().ok().map(|favs| FavoritesSection {
+        albums: Arc::from(favs.albums),
+        tracks: Arc::from(favs.tracks),
+        ids: favs.favorite_ids,
+    });
+    let recent_albums = host.recent_albums(4).ok().map(Arc::from);
+    let playlists = host.list_playlists().ok();
+    let search_index = host
+        .load_search_entries()
+        .ok()
+        .map(|entries| Arc::new(SearchIndex::new(entries)));
+    let offline_ids = host
+        .offline_track_ids()
+        .ok()
+        .map(|ids| ids.into_iter().collect());
+    let folders = host.list_folders().ok();
 
     let first_album = req
         .selected_album
-        .or_else(|| albums.first().map(|a| a.id.clone()))
+        .or_else(|| albums_slice.first().map(|a| a.id.clone()))
         .and_then(|id| host.album_detail(&id).ok());
     let queue_artist_id = req.active_artist_id.or_else(|| {
         req.cur_queue_id.and_then(|tid| {
@@ -62,12 +117,21 @@ pub(crate) fn load_refresh_snapshot(host: &dyn AppHost, req: RefreshRequest) -> 
                 .and_then(|t| t.credits.first().map(|c| c.artist_id.clone()))
         })
     });
-    let initial_artist_id =
-        pick_initial_artist_id(req.selected_artist, queue_artist_id, &artists, &albums);
+    let initial_artist_id = pick_initial_artist_id(
+        req.selected_artist,
+        queue_artist_id,
+        artists_slice,
+        albums_slice,
+    );
     let first_artist = initial_artist_id.and_then(|id| host.artist_detail(&id).ok());
     let first_playlist = req
         .selected_playlist
-        .or_else(|| playlists.first().map(|p| p.id.clone()))
+        .or_else(|| {
+            playlists
+                .as_deref()
+                .and_then(|ps| ps.first())
+                .map(|p| p.id.clone())
+        })
         .and_then(|id| host.playlist_detail(&id).ok());
     let mut hydrated_queue = Vec::with_capacity(req.queue_ids.len());
     for tid in &req.queue_ids {
@@ -90,52 +154,6 @@ pub(crate) fn load_refresh_snapshot(host: &dyn AppHost, req: RefreshRequest) -> 
         first_artist,
         first_playlist,
         hydrated_queue,
-    }
-}
-
-pub(crate) fn sort_catalog_tracks(tracks: &mut [Track], sort: TrackSort, albums: &[Album]) {
-    match sort {
-        TrackSort::RecentlyAdded => {
-            let mut newest: Vec<(&AlbumId, u64, (u8, String))> = albums
-                .iter()
-                .map(|a| (&a.id, a.created_at_ms, catalog_sort_key(&a.name)))
-                .collect();
-            newest.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.2.cmp(&b.2)));
-            let rank: HashMap<AlbumId, usize> = newest
-                .into_iter()
-                .enumerate()
-                .map(|(idx, (id, _, _))| (id.clone(), idx))
-                .collect();
-            tracks.sort_by_key(|t| {
-                (
-                    rank.get(&t.album_id).copied().unwrap_or(usize::MAX),
-                    Reverse(t.created_at_ms),
-                    t.disc_number.unwrap_or(1),
-                    t.track_number.unwrap_or(0),
-                    catalog_sort_key(&t.title),
-                )
-            });
-        }
-        TrackSort::Title => {
-            tracks.sort_by_key(|t| {
-                (
-                    catalog_sort_key(&t.title),
-                    catalog_sort_key(&t.display_artist),
-                )
-            });
-        }
-        TrackSort::Artist => {
-            tracks.sort_by_key(|t| {
-                (
-                    t.display_artist.trim().is_empty(),
-                    catalog_sort_key(&t.display_artist),
-                    catalog_sort_key(&t.album),
-                    t.disc_number.unwrap_or(1),
-                    t.track_number.unwrap_or(0),
-                    catalog_sort_key(&t.title),
-                )
-            });
-        }
     }
 }
 

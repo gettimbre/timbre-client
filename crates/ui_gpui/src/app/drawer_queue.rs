@@ -1,26 +1,27 @@
-//! Right Queue panel with sentence-case `"Now playing"` and `"Up next"`
-//! headings, centered empty state, and `52px` rows with `40x40` mini covers.
+//! Right Queue panel backed by `CachedQueueRows` keyed on `(queue_generation,
+//! library_epoch)` so rendering performs zero track-id clones or map rebuilds.
 
 use crate::app::TimbreApp;
 use crate::app::art_cache::ArtSize;
 use crate::app::drawer_queue_row::{
-    QueueRowData, build_queue_row_data, render_now_playing_card, render_upcoming_row,
+    build_queue_row_data, render_now_playing_card, render_upcoming_row,
 };
+use crate::app::state::{CachedQueueRows, QueueRowData};
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, FontWeight, RenderImage, div, prelude::*, px, uniform_list};
 use std::collections::HashMap;
 use std::sync::Arc;
-use timbre_client_kernel::{PlaybackState, TrackId};
+use timbre_client_kernel::{PlaybackState, Track, TrackId};
 
 impl TimbreApp {
-    pub(crate) fn render_queue_panel(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let tokens = self.theme_tokens(cx);
+    pub(crate) fn render_queue_panel(
+        &mut self,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let tok = *tokens;
         let theme = self.state.theme;
-        let visible_ids = self.playback.queue().visible_tracks();
-        let current_idx = self.playback.queue().current_index();
-        let playing = self.state.playback_state == PlaybackState::Playing;
-
-        if visible_ids.is_empty() {
+        if self.playback.queue().is_empty() {
             return div()
                 .size_full()
                 .flex()
@@ -47,23 +48,22 @@ impl TimbreApp {
                 .into_any_element();
         }
 
-        let rows = self.collect_queue_rows(&visible_ids);
-        let span = (current_idx.map_or(0, |c| c + 1), rows.len());
-
-        let (now_row, upcoming): (Option<QueueRowData>, Vec<QueueRowData>) = match current_idx {
-            Some(cur) if cur < rows.len() => (
-                rows.get(cur).cloned(),
-                rows.get((cur + 1)..).unwrap_or(&[]).to_vec(),
-            ),
-            _ => (None, rows),
+        let rows = self.ensure_cached_queue_rows();
+        let current_idx = self.playback.queue().current_index();
+        let playing = self.state.playback.playback_state == PlaybackState::Playing;
+        let total = rows.len();
+        let (now_idx, upcoming_start) = match current_idx {
+            Some(cur) if cur < total => (Some(cur), cur + 1),
+            _ => (None, 0),
         };
-        let now_art = now_row
-            .as_ref()
-            .and_then(|r| self.cover_image(r.art_id.as_ref(), ArtSize::Mini, cx));
+        let span = (upcoming_start, total);
+        let now_row = now_idx.and_then(|cur| rows.get(cur));
+        let now_art = now_row.and_then(|r| self.cover_image(r.art_id.as_ref(), ArtSize::Mini, cx));
+        let upcoming_len = total.saturating_sub(upcoming_start);
 
-        let upcoming_len = upcoming.len();
         let scroll = self.queue_scroll.clone();
         let view = cx.entity().downgrade();
+        let list_rows = Arc::clone(&rows);
 
         div()
             .size_full()
@@ -73,17 +73,12 @@ impl TimbreApp {
             .flex_col()
             .gap(px(4.0))
             .when_some(now_row, |col, active_row| {
-                col.child(queue_section_heading("Now playing", &tokens))
+                col.child(queue_section_heading("Now playing", tokens))
                     .child(render_now_playing_card(
-                        &active_row,
-                        now_art,
-                        playing,
-                        theme,
-                        &tokens,
-                        &view,
+                        active_row, now_art, playing, theme, tokens, &view,
                     ))
             })
-            .child(queue_section_heading("Up next", &tokens))
+            .child(queue_section_heading("Up next", tokens))
             .child(if upcoming_len == 0 {
                 div()
                     .px(px(10.0))
@@ -101,7 +96,7 @@ impl TimbreApp {
                     .child(
                         uniform_list("queue-uniform-list", upcoming_len, move |range, _, cx| {
                             range
-                                .filter_map(|idx| upcoming.get(idx))
+                                .filter_map(|rel| list_rows.get(upcoming_start + rel))
                                 .map(|row| {
                                     let art: Option<Arc<RenderImage>> = view
                                         .update(cx, |app, cx| {
@@ -109,7 +104,7 @@ impl TimbreApp {
                                         })
                                         .ok()
                                         .flatten();
-                                    render_upcoming_row(row, art, span, theme, &tokens, &view)
+                                    render_upcoming_row(row, art, span, theme, &tok, &view)
                                 })
                                 .collect()
                         })
@@ -121,19 +116,41 @@ impl TimbreApp {
             .into_any_element()
     }
 
-    fn collect_queue_rows(&self, visible_ids: &[TrackId]) -> Vec<QueueRowData> {
-        let lookup: HashMap<TrackId, _> = self
+    fn ensure_cached_queue_rows(&mut self) -> Arc<[QueueRowData]> {
+        let queue_gen = self.playback.queue().generation_id();
+        let lib_epoch = self.state.catalog.library_epoch;
+        if let Some(cached) = self.state.catalog.cached_queue_rows.as_ref()
+            && cached.queue_generation == queue_gen
+            && cached.library_epoch == lib_epoch
+        {
+            return Arc::clone(&cached.rows);
+        }
+        let visible_ids = self.playback.queue().visible_tracks();
+        let queue_lookup: HashMap<&TrackId, &Track> = self
             .state
+            .catalog
             .queue_tracks
             .iter()
-            .chain(self.state.tracks.iter())
-            .map(|t| (t.id.clone(), t))
+            .map(|t| (&t.id, t))
             .collect();
-        visible_ids
+        let built: Vec<QueueRowData> = visible_ids
             .iter()
             .enumerate()
-            .map(|(idx, id)| build_queue_row_data(idx, id, lookup.get(id).copied()))
-            .collect()
+            .map(|(idx, id)| {
+                let track = queue_lookup
+                    .get(id)
+                    .copied()
+                    .or_else(|| self.state.catalog.track_by_id(id));
+                build_queue_row_data(idx, id, track)
+            })
+            .collect();
+        let rows: Arc<[QueueRowData]> = Arc::from(built);
+        self.state.catalog.cached_queue_rows = Some(CachedQueueRows {
+            queue_generation: queue_gen,
+            library_epoch: lib_epoch,
+            rows: Arc::clone(&rows),
+        });
+        rows
     }
 }
 

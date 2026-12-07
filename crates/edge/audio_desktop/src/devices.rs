@@ -15,18 +15,7 @@ use timbre_client_kernel::{Fallible, Level, LogValue, Logger};
 
 use crate::events::{emit, failures, log_events};
 
-/// Serializable descriptor for an available desktop audio output device.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AudioDeviceInfo {
-    /// Stable serialized `cpal::DeviceId` string (`"<host>:<id>"`).
-    pub id: String,
-    /// Human-readable device display name.
-    pub name: String,
-    /// Whether this device is currently the OS default output device.
-    pub is_default: bool,
-    /// Device default output sample rate in Hz.
-    pub default_sample_rate: u32,
-}
+pub use timbre_client_kernel::AudioDeviceInfo;
 
 /// Enumerate all available desktop audio output devices on a dedicated non-UI OS thread.
 ///

@@ -7,20 +7,22 @@ use crate::app::surface::card_page_header;
 use crate::app::widgets::text_tab;
 use crate::icons::{Icon, icon};
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px};
-use timbre_client_kernel::{Folder, FolderEntry, FolderId, TrackId};
+use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px, uniform_list};
+use timbre_client_kernel::{FolderEntry, FolderId, TrackId};
 
 impl TimbreApp {
-    pub(crate) fn render_folders_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let tokens = self.theme_tokens(cx);
-        let roots_tabs = self.render_folder_roots_tabs(&tokens, cx);
-        let page_header = card_page_header("Folders", None, roots_tabs, &tokens);
-        let banner = self
-            .state
-            .folder_banner
-            .clone()
-            .map(|b| self.render_banner_recovery(&b, cx).into_any_element());
-        let body = self.render_folders_body(banner, &tokens, cx);
+    pub(crate) fn render_folders_view(
+        &self,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let roots_tabs = self.render_folder_roots_tabs(tokens, cx);
+        let page_header = card_page_header("Folders", None, roots_tabs, tokens);
+        let banner = self.state.recovery.folder_banner.as_ref().map(|b| {
+            self.render_banner_recovery(b, tokens, cx)
+                .into_any_element()
+        });
+        let body = self.render_folders_body(banner, tokens, cx);
 
         div()
             .size_full()
@@ -38,30 +40,26 @@ impl TimbreApp {
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if self.state.folder_roots.is_empty() {
+        if self.state.catalog.folder_roots.is_empty() {
             return None;
         }
         let active_root_id = self
             .state
             .current_folder
-            .as_ref()
-            .map(|f| f.root_id.clone());
+            .value()
+            .map(|f| f.root_id.as_str());
 
         let mut row = div().flex().items_center().gap(px(14.0));
-        for (idx, root) in self.state.folder_roots.iter().enumerate() {
-            let selected = active_root_id.as_deref() == Some(root.id.as_str());
+        for (idx, root) in self.state.catalog.folder_roots.iter().enumerate() {
+            let selected = active_root_id == Some(root.id.as_str());
             let fid = root.folder_id.clone();
             row = row.child(
-                text_tab(
-                    SharedString::from(format!("fld-root-{idx}")),
-                    root.name.clone(),
-                    selected,
-                    tokens,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.state.folder_history.clear();
-                    this.action_open_folder(fid.clone(), false, cx);
-                })),
+                text_tab(("fld-root", idx), root.name.clone(), selected, tokens).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.state.folder_history.clear();
+                        this.action_open_folder(fid.clone(), false, cx);
+                    }),
+                ),
             );
         }
         Some(row.into_any_element())
@@ -73,33 +71,48 @@ impl TimbreApp {
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        match &self.state.current_folder {
+        match self.state.current_folder.value() {
             Some(folder) => {
-                let rows = render_folder_entries(folder, tokens, cx);
+                let row_count =
+                    usize::from(folder.parent_id.is_some()) + folder.children.items.len();
+                let folder_name = folder.name.clone();
+                let list = self.render_folder_entries_list(row_count, tokens, cx);
+
                 div()
-                    .id("folders-scroll")
                     .flex_1()
                     .min_h(px(0.0))
-                    .overflow_y_scroll()
+                    .overflow_hidden()
                     .px(px(24.0))
                     .pt(px(4.0))
-                    .pb(px(24.0))
+                    .pb(px(16.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.0))
                     .child(
                         div()
                             .w_full()
                             .max_w(px(1060.0))
+                            .flex_shrink_0()
                             .flex()
                             .flex_col()
-                            .gap(px(12.0))
+                            .gap(px(10.0))
                             .when_some(banner, gpui::ParentElement::child)
                             .child(
                                 div()
                                     .text_size(px(17.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(tokens.ink_primary)
-                                    .child(folder.name.clone()),
-                            )
-                            .child(rows),
+                                    .child(folder_name),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h(px(0.0))
+                            .w_full()
+                            .max_w(px(1060.0))
+                            .overflow_hidden()
+                            .child(list),
                     )
                     .into_any_element()
             }
@@ -113,8 +126,10 @@ impl TimbreApp {
                 .p(px(24.0))
                 .when_some(banner, gpui::ParentElement::child)
                 .child(div().text_xs().text_color(tokens.ink_faint).child(
-                    if self.state.offline_mode {
+                    if self.state.connection.offline_mode {
                         "Folder browsing requires an online connection"
+                    } else if self.state.current_folder.id().is_some() {
+                        "Loading folder..."
                     } else {
                         "No library roots configured"
                     },
@@ -122,36 +137,59 @@ impl TimbreApp {
                 .into_any_element(),
         }
     }
-}
 
-fn render_folder_entries(
-    folder: &Folder,
-    tokens: &ThemeTokens,
-    cx: &mut Context<TimbreApp>,
-) -> AnyElement {
-    let mut rows = div().w_full().flex().flex_col().gap(px(2.0));
-    if let Some(parent_id) = folder.parent_id.clone() {
-        rows = rows.child(render_folder_up_row(parent_id, tokens, cx));
-    }
+    fn render_folder_entries_list(
+        &self,
+        row_count: usize,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tok = *tokens;
+        let scroll = self.folders_scroll.clone();
+        let view = cx.entity().downgrade();
 
-    for (idx, entry) in folder.children.items.iter().enumerate() {
-        match entry {
-            FolderEntry::Folder { id, name } => {
-                rows = rows.child(render_folder_dir_row(idx, id.clone(), name, tokens, cx));
-            }
-            FolderEntry::Audio { name, track_id } => {
-                rows = rows.child(render_folder_audio_row(
-                    idx,
-                    track_id.clone(),
-                    name,
-                    tokens,
-                    cx,
-                ));
-            }
-            FolderEntry::Image { .. } | FolderEntry::Lyrics { .. } => {}
-        }
+        uniform_list("folders-entries-list", row_count, move |range, _, cx| {
+            view.update(cx, |app, cx| {
+                let Some(folder) = app.state.current_folder.value() else {
+                    return Vec::new();
+                };
+                let parent_offset = usize::from(folder.parent_id.is_some());
+                let mut rows = Vec::with_capacity(range.len());
+                for row_idx in range {
+                    if row_idx == 0
+                        && let Some(parent_id) = folder.parent_id.clone()
+                    {
+                        rows.push(
+                            div()
+                                .w_full()
+                                .pb(px(2.0))
+                                .child(render_folder_up_row(parent_id, &tok, cx)),
+                        );
+                        continue;
+                    }
+                    let entry_idx = row_idx.saturating_sub(parent_offset);
+                    let Some(entry) = folder.children.items.get(entry_idx) else {
+                        continue;
+                    };
+                    let el = match entry {
+                        FolderEntry::Folder { id, name } => {
+                            render_folder_dir_row(entry_idx, id.clone(), name, &tok, cx)
+                        }
+                        FolderEntry::Audio { name, track_id } => {
+                            render_folder_audio_row(entry_idx, track_id.clone(), name, &tok, cx)
+                        }
+                        FolderEntry::Image { .. } | FolderEntry::Lyrics { .. } => continue,
+                    };
+                    rows.push(div().w_full().pb(px(2.0)).child(el));
+                }
+                rows
+            })
+            .unwrap_or_default()
+        })
+        .size_full()
+        .track_scroll(scroll)
+        .into_any_element()
     }
-    rows.into_any_element()
 }
 
 fn render_folder_up_row(
@@ -189,7 +227,7 @@ fn render_folder_dir_row(
     cx: &mut Context<TimbreApp>,
 ) -> AnyElement {
     div()
-        .id(SharedString::from(format!("fld-dir-{idx}")))
+        .id(("fld-dir", idx))
         .w_full()
         .h(px(42.0))
         .px(px(12.0))
@@ -233,7 +271,7 @@ fn render_folder_audio_row(
     cx: &mut Context<TimbreApp>,
 ) -> AnyElement {
     div()
-        .id(SharedString::from(format!("fld-aud-{idx}")))
+        .id(("fld-aud", idx))
         .w_full()
         .h(px(42.0))
         .px(px(12.0))

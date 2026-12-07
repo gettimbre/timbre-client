@@ -16,20 +16,20 @@ use timbre_client_core::RightTab;
 use timbre_client_kernel::PlaybackState;
 
 impl TimbreApp {
-    pub(crate) fn render_right_drawer(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let tokens = self.theme_tokens(cx);
+    pub(crate) fn render_right_drawer(
+        &mut self,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let active_tab = self.state.right_tab;
-        let header = self.render_drawer_header(active_tab, &tokens, cx);
+        let header = self.render_drawer_header(active_tab, tokens, cx);
         let body = match active_tab {
-            RightTab::Queue => self.render_queue_panel(cx).into_any_element(),
-            RightTab::Lyrics => self.render_lyrics_panel(cx).into_any_element(),
+            RightTab::Queue => self.render_queue_panel(tokens, cx).into_any_element(),
+            RightTab::Lyrics => self.render_lyrics_panel(tokens, cx).into_any_element(),
         };
 
         div()
-            .w(px(300.0))
-            .mr(px(8.0))
-            .h_full()
-            .flex_shrink_0()
+            .size_full()
             .flex()
             .flex_col()
             .overflow_hidden()
@@ -79,10 +79,7 @@ impl TimbreApp {
                     tokens,
                 )
                 .on_click(cx.listener(|this, _, window, cx| {
-                    this.state.expand_open = true;
-                    this.focus.focus(window);
-                    this.sync_leaf_views(cx);
-                    cx.notify();
+                    this.toggle_expand(Some(true), window, cx);
                 }))
                 .into_any_element(),
             ),
@@ -113,20 +110,21 @@ impl TimbreApp {
                             tokens,
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.state.right_drawer_open = false;
-                            this.persist_ui_prefs();
-                            cx.notify();
+                            this.close_drawer(cx);
                         })),
                     ),
             )
             .into_any_element()
     }
 
-    fn render_lyrics_panel(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let tokens = self.theme_tokens(cx);
-        let now_strip = self.render_side_now_strip(&tokens, cx);
+    fn render_lyrics_panel(
+        &self,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let now_strip = self.render_side_now_strip(tokens, cx);
 
-        let lyrics_body = if self.state.has_lyrics {
+        let lyrics_body = if self.state.playback.has_lyrics {
             div()
                 .flex_1()
                 .min_h(px(0.0))
@@ -165,14 +163,11 @@ impl TimbreApp {
                         Icon::Expand,
                         "Open full stage",
                         false,
-                        &tokens,
+                        tokens,
                     )
                     .w_full()
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.state.expand_open = true;
-                        this.focus.focus(window);
-                        this.sync_leaf_views(cx);
-                        cx.notify();
+                        this.toggle_expand(Some(true), window, cx);
                     })),
                 ),
             )
@@ -180,17 +175,14 @@ impl TimbreApp {
     }
 
     fn render_side_now_strip(
-        &mut self,
+        &self,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let theme = self.state.theme;
-        let track = self.playback.active_track().cloned()?;
-        let playing = self.state.playback_state == PlaybackState::Playing;
-        let cover_img = track
-            .cover_art_id
-            .as_ref()
-            .and_then(|art_id| self.cover_image(Some(art_id), ArtSize::Mini, cx));
+        let track = self.playback.active_track()?;
+        let playing = self.state.playback.playback_state == PlaybackState::Playing;
+        let cover_img = self.cover_image(track.cover_art_id.as_ref(), ArtSize::Mini, cx);
         let sub = if track.display_artist.trim().is_empty() {
             track.album.clone()
         } else {
@@ -225,7 +217,7 @@ impl TimbreApp {
                                 .text_size(px(13.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(tokens.ink_primary)
-                                .child_ellipsis(track.title),
+                                .child_ellipsis(track.title.clone()),
                         )
                         .child(
                             div()
@@ -257,9 +249,7 @@ fn render_drawer_tabs(
                 tokens,
             )
             .on_click(cx.listener(|this, _, _, cx| {
-                this.state.right_tab = RightTab::Queue;
-                this.persist_ui_prefs();
-                cx.notify();
+                this.set_drawer_tab(RightTab::Queue, cx);
             })),
         )
         .child(
@@ -270,9 +260,7 @@ fn render_drawer_tabs(
                 tokens,
             )
             .on_click(cx.listener(|this, _, _, cx| {
-                this.state.right_tab = RightTab::Lyrics;
-                this.persist_ui_prefs();
-                cx.notify();
+                this.set_drawer_tab(RightTab::Lyrics, cx);
             })),
         )
         .into_any_element()

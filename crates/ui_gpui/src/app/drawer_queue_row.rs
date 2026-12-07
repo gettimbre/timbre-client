@@ -1,29 +1,18 @@
 //! Queue drawer `52px` row builders with `40x40` mini covers, tabular
-//! durations, and hover reorder/remove actions.
+//! durations, zero-allocation tuple element IDs, and hover reorder/remove actions.
 
 use crate::app::TimbreApp;
 use crate::app::cover_art::render_cover_box;
 use crate::app::ellipsis::EllipsisExt;
-use crate::app::state::format_duration_ms;
+use crate::app::state::{QueueRowData, format_duration_ms};
 use crate::app::widgets::{borderless_icon_button, render_equalizer_bars, with_tnum};
 use crate::icons::Icon;
 use crate::theme::ThemeTokens;
-use gpui::{
-    AnyElement, FontWeight, RenderImage, SharedString, WeakEntity, div, hsla, prelude::*, px,
-};
+use gpui::{AnyElement, FontWeight, RenderImage, WeakEntity, div, hsla, prelude::*, px};
 use std::sync::Arc;
-use timbre_client_kernel::{ArtId, ThemeMode, Track, TrackId};
+use timbre_client_kernel::{ThemeMode, Track, TrackId};
 
-#[derive(Clone)]
-pub(crate) struct QueueRowData {
-    pub(crate) q_idx: usize,
-    pub(crate) title: String,
-    pub(crate) subtitle: String,
-    pub(crate) album_id: String,
-    pub(crate) album_title: String,
-    pub(crate) art_id: Option<ArtId>,
-    pub(crate) dur_ms: u64,
-}
+const QUEUE_ROW_GROUP: &str = "q-row-grp";
 
 pub(crate) fn build_queue_row_data(
     idx: usize,
@@ -122,12 +111,11 @@ pub(crate) fn render_upcoming_row(
 ) -> AnyElement {
     let q_idx = row.q_idx;
     let v_jump = view.clone();
-    let group_name = SharedString::from(format!("q-grp-{q_idx}"));
-    let controls = render_queue_row_controls(q_idx, span, group_name.clone(), tokens, view);
+    let controls = render_queue_row_controls(q_idx, span, tokens, view);
 
     div()
-        .id(SharedString::from(format!("q-row-{q_idx}")))
-        .group(group_name.clone())
+        .id(("q-row", q_idx))
+        .group(QUEUE_ROW_GROUP)
         .w_full()
         .h(px(52.0))
         .px(px(10.0))
@@ -165,7 +153,7 @@ pub(crate) fn render_upcoming_row(
                         div()
                             .text_size(px(11.5))
                             .text_color(tokens.ink_faint)
-                            .group_hover(group_name, |s| s.opacity(0.0)),
+                            .group_hover(QUEUE_ROW_GROUP, |s| s.opacity(0.0)),
                     )
                     .child(format_duration_ms(row.dur_ms)),
                 )
@@ -204,7 +192,6 @@ fn queue_text_col(title: &str, subtitle: &str, active: bool, tokens: &ThemeToken
 fn render_queue_row_controls(
     q_idx: usize,
     span: (usize, usize),
-    group_name: SharedString,
     tokens: &ThemeTokens,
     view: &WeakEntity<TimbreApp>,
 ) -> AnyElement {
@@ -217,33 +204,26 @@ fn render_queue_row_controls(
         .absolute()
         .inset_0()
         .opacity(0.0)
-        .group_hover(group_name, |s| s.opacity(1.0))
+        .group_hover(QUEUE_ROW_GROUP, |s| s.opacity(1.0))
         .flex()
         .items_center()
         .justify_end()
         .gap(px(1.0))
         .when(q_idx > first_upcoming, |row| {
             row.child(
-                borderless_icon_button(
-                    SharedString::from(format!("q-up-{q_idx}")),
-                    Icon::ChevronUp,
-                    12.0,
-                    20.0,
-                    false,
-                    tokens,
-                )
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    let _ = v_up.update(cx, |app, cx| {
-                        app.action_move_queue(q_idx, q_idx - 1, cx);
-                    });
-                }),
+                borderless_icon_button(("q-up", q_idx), Icon::ChevronUp, 12.0, 20.0, false, tokens)
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        let _ = v_up.update(cx, |app, cx| {
+                            app.action_move_queue(q_idx, q_idx - 1, cx);
+                        });
+                    }),
             )
         })
         .when(q_idx + 1 < total, |row| {
             row.child(
                 borderless_icon_button(
-                    SharedString::from(format!("q-dn-{q_idx}")),
+                    ("q-dn", q_idx),
                     Icon::ChevronDown,
                     12.0,
                     20.0,
@@ -259,18 +239,11 @@ fn render_queue_row_controls(
             )
         })
         .child(
-            borderless_icon_button(
-                SharedString::from(format!("q-rm-{q_idx}")),
-                Icon::Close,
-                11.0,
-                20.0,
-                false,
-                tokens,
-            )
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                let _ = v_rm.update(cx, |app, cx| app.action_remove_queue_at(q_idx, cx));
-            }),
+            borderless_icon_button(("q-rm", q_idx), Icon::Close, 11.0, 20.0, false, tokens)
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    let _ = v_rm.update(cx, |app, cx| app.action_remove_queue_at(q_idx, cx));
+                }),
         )
         .into_any_element()
 }
