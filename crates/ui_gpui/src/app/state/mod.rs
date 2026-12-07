@@ -4,6 +4,7 @@
 pub mod catalog;
 mod format;
 mod helpers;
+pub mod motion;
 pub mod selection;
 mod substates;
 
@@ -18,11 +19,15 @@ pub use format::{
 pub use helpers::{
     AlbumFilter, NavSection, Route, SearchFilter, ShortcutAction, TrackSort, resolve_shortcut,
 };
+pub use motion::{MotionState, NavTransitionKind};
 pub use selection::Selection;
 pub use substates::{ConnectionState, PendingTlsPrompt, PlaybackUiState, RecoveryUiState};
 
 use crate::host::derive_server_id;
-use timbre_client_core::{RecoveryContext, RecoveryRouter, RecoverySurface, RightTab};
+use std::time::Instant;
+use timbre_client_core::{
+    RecoveryContext, RecoveryRouter, RecoverySurface, RightTab, ToastRecovery,
+};
 use timbre_client_kernel::{
     AlbumDetail, AlbumId, ArtistDetail, ArtistId, ClientFailure, Folder, FolderId, PlaybackState,
     Playlist, PlaylistId, SphereMode, ThemeMode, TlsMismatch, Track,
@@ -38,8 +43,8 @@ pub struct AppViewState {
     /// Monotonically incremented on logout, server switch, and connect so stale
     /// background callbacks never write into a newer session.
     pub session_epoch: u64,
-    /// Monotonically incremented on every route transition for view animations.
-    pub nav_transition_gen: u64,
+    /// Pure clock-driven transition state for stage, sidebar, drawer, and overlays.
+    pub motion: MotionState,
     /// Active visual theme (`Mono`, `Song`, `Light`).
     pub theme: ThemeMode,
     /// Single authoritative active route for the main content stage.
@@ -84,7 +89,7 @@ impl Default for AppViewState {
     fn default() -> Self {
         Self {
             session_epoch: 0,
-            nav_transition_gen: 0,
+            motion: MotionState::default(),
             theme: ThemeMode::Mono,
             route: Route::default(),
             sidebar_open: true,
@@ -116,17 +121,38 @@ impl AppViewState {
 
     /// Apply a navigation route change: clears full-page recovery, closes
     /// transient overlays (`Expand` and `Settings`), updates [`Self::route`],
-    /// and bumps [`Self::nav_transition_gen`] when the route changes.
-    pub fn apply_route(&mut self, next: Route) -> bool {
-        let changed = self.route != next;
+    /// and records route and sidebar-indicator motion clocks at `now`.
+    pub fn apply_route(&mut self, next: Route, now: Instant) -> bool {
+        let before_idx = self
+            .recovery
+            .full_page
+            .is_none()
+            .then(|| self.route.section().sidebar_index())
+            .flatten();
+        let prev = std::mem::replace(&mut self.route, next);
+        let changed = prev != self.route;
         self.recovery.full_page = None;
         self.expand_open = false;
         self.settings_open = false;
-        self.route = next;
-        if changed {
-            self.nav_transition_gen = self.nav_transition_gen.wrapping_add(1);
-        }
+        self.motion.on_expand(false, now);
+        self.motion.on_settings(false, now);
+        let after_idx = self.route.section().sidebar_index();
+        self.motion
+            .on_route(&prev, &self.route, before_idx, after_idx, now);
         changed
+    }
+
+    /// Show a recovery toast, starting its entrance clock only on a `None -> Some` transition.
+    pub fn show_toast(&mut self, toast: ToastRecovery, now: Instant) {
+        let was_visible = self.recovery.toast.is_some();
+        self.recovery.toast = Some(toast);
+        self.motion.on_toast_shown(was_visible, now);
+    }
+
+    /// Dismiss any visible recovery toast and clear its entrance clock.
+    pub fn clear_toast(&mut self) {
+        self.recovery.toast = None;
+        self.motion.on_toast_cleared();
     }
 
     /// Advance [`Self::session_epoch`] to invalidate all in-flight session tasks.
@@ -219,7 +245,7 @@ impl AppViewState {
 
     /// Route a [`ClientFailure`] into the appropriate recovery surface
     /// (`full_page`, `toast`, `folder_banner`, or `tls_prompt`).
-    pub fn apply_failure(&mut self, failure: &ClientFailure, fallback_url: &str) {
+    pub fn apply_failure(&mut self, failure: &ClientFailure, fallback_url: &str, now: Instant) {
         let downloaded_tracks = if self.catalog.offline_track_ids.is_empty() {
             self.connection.recovery_offline_count
         } else {
@@ -239,10 +265,17 @@ impl AppViewState {
         };
         match RecoveryRouter::route(failure, &ctx) {
             RecoverySurface::FullPage(full) => {
+                let before_idx = self
+                    .recovery
+                    .full_page
+                    .is_none()
+                    .then(|| self.route.section().sidebar_index())
+                    .flatten();
                 self.recovery.full_page = Some(full);
+                self.motion.retarget_indicator(before_idx, None, now);
             }
             RecoverySurface::Toast(toast) => {
-                self.recovery.toast = Some(toast);
+                self.show_toast(toast, now);
             }
             RecoverySurface::Banner(banner) => {
                 self.recovery.folder_banner = Some(banner);

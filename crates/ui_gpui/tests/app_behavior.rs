@@ -282,12 +282,13 @@ fn recovery_routing_handles_tls_auth_offline_fallback_and_sphere_mode_priorities
         .offline_track_ids
         .insert(TrackId::new("t2").expect("valid track id"));
 
+    let now = std::time::Instant::now();
     let unreachable = ClientFailure::new(
         FailureCode::new("ui.test_offline"),
         RecoveryKind::Offline,
         "Cannot reach server.",
     );
-    state.apply_failure(&unreachable, "https://nas.local:4533");
+    state.apply_failure(&unreachable, "https://nas.local:4533", now);
     let full = state
         .recovery
         .full_page
@@ -305,7 +306,7 @@ fn recovery_routing_handles_tls_auth_offline_fallback_and_sphere_mode_priorities
         RecoveryKind::AuthRevoked,
         "Device key revoked.",
     );
-    state.apply_failure(&revoked, "https://nas.local:4533");
+    state.apply_failure(&revoked, "https://nas.local:4533", now);
     assert_eq!(state.active_sphere_mode(false), SphereMode::Locked);
     assert_eq!(state.catalog.queue_tracks.len(), 1);
     assert_eq!(state.playback.elapsed_secs, 77);
@@ -316,7 +317,7 @@ fn recovery_routing_handles_tls_auth_offline_fallback_and_sphere_mode_priorities
         RecoveryKind::StreamFallback,
         "Switched to Opus 160.",
     );
-    state.apply_failure(&fallback, "https://nas.local:4533");
+    state.apply_failure(&fallback, "https://nas.local:4533", now);
     let toast = state
         .recovery
         .toast
@@ -336,7 +337,7 @@ fn recovery_routing_handles_tls_auth_offline_fallback_and_sphere_mode_priorities
         observed_sha256: "aa".repeat(32),
         previous_sha256: Some("bb".repeat(32)),
     });
-    state.apply_failure(&tls_err, "https://nas.local:4533");
+    state.apply_failure(&tls_err, "https://nas.local:4533", now);
     let prompt = state
         .recovery
         .tls_prompt
@@ -355,7 +356,7 @@ fn recovery_routing_handles_tls_auth_offline_fallback_and_sphere_mode_priorities
     state.connection.busy_downloading = true;
     assert_eq!(state.active_sphere_mode(false), SphereMode::Downloading);
     state.connection.busy_downloading = false;
-    state.apply_route(Route::Search);
+    state.apply_route(Route::Search, now);
     state.search_query = "kino".to_owned();
     assert_eq!(state.active_sphere_mode(false), SphereMode::Searching);
     state.search_query.clear();

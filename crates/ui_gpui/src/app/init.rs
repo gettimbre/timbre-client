@@ -3,7 +3,7 @@
 
 use crate::app::TimbreApp;
 use crate::app::art_cache::{ArtGpuCache, ArtLoaded};
-use crate::app::cached_panes::{DrawerPaneView, SidebarPaneView, StagePaneView};
+use crate::app::cached_panes::{DrawerPaneView, OverlayHostView, SidebarPaneView, StagePaneView};
 use crate::app::init_leaves::{InputEntities, create_inputs, create_leaf_views};
 use crate::app::state::{AppViewState, ConnectionState, PlaybackUiState};
 use crate::app::text_input::EscapeCallback;
@@ -51,6 +51,8 @@ impl TimbreApp {
         let measured_stage_width_px = Rc::new(Cell::new(None));
         let (sidebar_pane, stage_pane, drawer_pane) =
             create_cached_panes(&measured_stage_width_px, cx);
+        let weak_overlay = cx.weak_entity();
+        let overlay_host = cx.new(|_| OverlayHostView::new(weak_overlay));
 
         let leaves = create_leaf_views(
             &host,
@@ -85,6 +87,7 @@ impl TimbreApp {
             sidebar_pane,
             stage_pane,
             drawer_pane,
+            overlay_host,
             measured_stage_width_px,
             ambient: leaves.ambient,
             brand_sphere: leaves.brand_sphere,

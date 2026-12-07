@@ -3,8 +3,9 @@
 //! cached sidebar / raised content card / right drawer composition.
 
 use crate::app::TimbreApp;
-use crate::app::expand::expand_backdrop;
+use crate::app::expand::{ExpandFrames, expand_backdrop};
 use crate::app::layout::{CARD_RIGHT_MARGIN_PX, COLLAPSED_SIDEBAR_GUTTER_PX, SIDEBAR_WIDTH_PX};
+use crate::app::motion_layer::enter_layer;
 use crate::app::state::Route;
 use crate::app::surface::content_surface;
 use crate::icons::{Icon, icon};
@@ -13,6 +14,7 @@ use crate::views::{cached_drawer, cached_fill, cached_fixed_w};
 use gpui::{
     AnyElement, AnyView, Context, Hsla, Rgba, Window, WindowControlArea, div, prelude::*, px,
 };
+use std::time::Instant;
 use timbre_client_kernel::ThemeMode;
 
 pub(crate) fn render_window_controls(tokens: &ThemeTokens) -> AnyElement {
@@ -119,9 +121,21 @@ impl TimbreApp {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let now = Instant::now();
+        if self.state.motion.expand_busy(now) {
+            window.request_animation_frame();
+        }
+        let frames = ExpandFrames {
+            cover: self.state.motion.expand_cover_frame(now),
+            lyrics: self.state.motion.expand_lyrics_frame(now),
+            chrome: self.state.motion.expand_chrome_frame(now),
+            lyrics_fading: self.state.motion.expand_lyrics_fading(now),
+        };
         let (_, expand_pal) = self.expand_theme_and_palette(cx);
         let transport_tokens = self.expand_tokens(cx);
-        let overlay = self.render_expand_overlay(window, cx).into_any_element();
+        let overlay = self
+            .render_expand_overlay(window, frames, cx)
+            .into_any_element();
         let transport_bar = self
             .render_transport_bar_with_tokens(&transport_tokens, cx)
             .into_any_element();
@@ -240,22 +254,28 @@ impl TimbreApp {
     fn render_workspace_topbar(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
         let show_back =
             self.state.recovery.full_page.is_none() && self.state.route.is_album_detail();
+        let back_frame = show_back
+            .then(|| self.state.motion.back_chevron_frame(Instant::now()))
+            .flatten();
 
         let back_btn = show_back.then(|| {
-            div()
-                .id("top-back-library")
-                .w(px(28.0))
-                .h(px(28.0))
-                .rounded(px(8.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(|s| s.bg(tokens.control_fill))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.navigate(Route::Albums { detail: None }, Some(window), cx);
-                }))
-                .child(icon(Icon::ChevronLeft, 16.0, tokens.ink_primary))
+            enter_layer(back_frame)
+                .child(
+                    div()
+                        .id("top-back-library")
+                        .w(px(28.0))
+                        .h(px(28.0))
+                        .rounded(px(8.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(tokens.control_fill))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.navigate(Route::Albums { detail: None }, Some(window), cx);
+                        }))
+                        .child(icon(Icon::ChevronLeft, 16.0, tokens.ink_primary)),
+                )
                 .into_any_element()
         });
 

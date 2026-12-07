@@ -13,13 +13,14 @@ use timbre_client_kernel::{FolderEntry, FolderId, TrackId};
 impl TimbreApp {
     pub(crate) fn render_folders_view(
         &self,
+        stage_fading: bool,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let roots_tabs = self.render_folder_roots_tabs(tokens, cx);
         let page_header = card_page_header("Folders", None, roots_tabs, tokens);
         let banner = self.state.recovery.folder_banner.as_ref().map(|b| {
-            self.render_banner_recovery(b, tokens, cx)
+            self.render_banner_recovery(b, stage_fading, tokens, cx)
                 .into_any_element()
         });
         let body = self.render_folders_body(banner, tokens, cx);

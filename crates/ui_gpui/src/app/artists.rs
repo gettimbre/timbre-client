@@ -9,6 +9,8 @@ use crate::app::art_cache::ArtSize;
 use crate::app::artists_header::artist_display_name;
 use crate::app::ellipsis::EllipsisExt;
 use crate::app::layout::{SPLIT_LIST_WIDTH_PX, content_card_inner_width};
+use crate::app::motion::EnterFrame;
+use crate::app::motion_layer::enter_layer;
 use crate::app::state::format_count;
 use crate::app::surface::card_page_header;
 use crate::app::widgets::{empty_stage, titled_section, with_tnum};
@@ -29,6 +31,7 @@ impl TimbreApp {
     pub(crate) fn render_artists_view(
         &self,
         window: &Window,
+        detail_frame: Option<EnterFrame>,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -38,7 +41,7 @@ impl TimbreApp {
 
         let left_list = self.render_artists_list(tokens, cx);
         let detail_stage = if let Some((detail, tracks)) = self.state.selected_artist.value() {
-            self.render_artist_detail(detail, tracks, window, tokens, cx)
+            self.render_artist_detail(detail, tracks, detail_frame, window, tokens, cx)
         } else {
             let label = if self.state.selected_artist.id().is_some() {
                 "Loading artist..."
@@ -104,6 +107,7 @@ impl TimbreApp {
         &self,
         detail: &ArtistDetail,
         tracks: &[Track],
+        detail_frame: Option<EnterFrame>,
         window: &Window,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
@@ -121,7 +125,7 @@ impl TimbreApp {
             .px(px(24.0))
             .pt(px(4.0))
             .child(
-                div()
+                enter_layer(detail_frame)
                     .w_full()
                     .max_w(px(1080.0))
                     .min_w(px(0.0))

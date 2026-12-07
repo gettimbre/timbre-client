@@ -38,6 +38,8 @@ mod folders;
 mod init;
 mod init_leaves;
 mod layout;
+pub mod motion;
+mod motion_layer;
 mod onboarding;
 mod playlists;
 mod recovery;
@@ -61,7 +63,8 @@ mod widgets_buttons;
 mod window_chrome;
 
 use crate::app::art_cache::ArtGpuCache;
-use crate::app::cached_panes::{DrawerPaneView, SidebarPaneView, StagePaneView};
+use crate::app::cached_panes::{DrawerPaneView, OverlayHostView, SidebarPaneView, StagePaneView};
+use crate::app::motion::EnterFrame;
 use crate::app::state::{AppViewState, Route, ShortcutAction, resolve_shortcut};
 use crate::app::text_input::TextInput;
 use crate::host::AppHost;
@@ -94,6 +97,7 @@ pub struct TimbreApp {
     pub(crate) sidebar_pane: Entity<SidebarPaneView>,
     pub(crate) stage_pane: Entity<StagePaneView>,
     pub(crate) drawer_pane: Entity<DrawerPaneView>,
+    pub(crate) overlay_host: Entity<OverlayHostView>,
     pub(crate) measured_stage_width_px: Rc<Cell<Option<f32>>>,
     pub(crate) ambient: Entity<AmbientView>,
     pub(crate) brand_sphere: Entity<SphereView>,
@@ -239,16 +243,20 @@ impl TimbreApp {
     pub(crate) fn render_main_stage(
         &mut self,
         window: &mut Window,
+        stage_fading: bool,
+        detail_frame: Option<EnterFrame>,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if let Some(full) = self.state.recovery.full_page.as_ref() {
             return self
-                .render_full_page_recovery(full, tokens, cx)
+                .render_full_page_recovery(full, stage_fading, tokens, cx)
                 .into_any_element();
         }
         match &self.state.route {
-            Route::Albums { detail: Some(_) } => self.render_album_detail_stage(tokens, cx),
+            Route::Albums { detail: Some(_) } => {
+                self.render_album_detail_stage(detail_frame, tokens, cx)
+            }
             Route::Albums { detail: None } => self
                 .render_albums_view(window, tokens, cx)
                 .into_any_element(),
@@ -256,15 +264,19 @@ impl TimbreApp {
                 .render_tracks_view(window, tokens, cx)
                 .into_any_element(),
             Route::Artists => self
-                .render_artists_view(window, tokens, cx)
+                .render_artists_view(window, detail_frame, tokens, cx)
                 .into_any_element(),
-            Route::Folders => self.render_folders_view(tokens, cx).into_any_element(),
+            Route::Folders => self
+                .render_folders_view(stage_fading, tokens, cx)
+                .into_any_element(),
             Route::Favorites => self
                 .render_favorites_view(window, tokens, cx)
                 .into_any_element(),
-            Route::Playlists => self.render_playlists_view(tokens, cx).into_any_element(),
+            Route::Playlists => self
+                .render_playlists_view(detail_frame, tokens, cx)
+                .into_any_element(),
             Route::Search => self
-                .render_search_view(window, tokens, cx)
+                .render_search_view(window, stage_fading, tokens, cx)
                 .into_any_element(),
         }
     }
@@ -298,7 +310,7 @@ impl Render for TimbreApp {
                     div()
                         .flex_1()
                         .min_h(px(0.0))
-                        .child(self.render_full_page_recovery(full, &tokens, cx)),
+                        .child(self.render_full_page_recovery(full, false, &tokens, cx)),
                 )
                 .into_any_element()
         } else {
@@ -322,14 +334,11 @@ impl Render for TimbreApp {
             )
             .child(body);
 
-        if self.state.settings_open && connected {
-            root = root.child(self.render_settings_popover(&tokens, cx));
-        }
-        if let Some(toast) = self.state.recovery.toast.as_ref() {
-            root = root.child(self.render_toast_recovery(toast, &tokens, cx));
-        }
-        if let Some(tls) = self.state.recovery.tls_prompt.as_ref() {
-            root = root.child(self.render_tls_dialog(tls, &tokens, cx));
+        let has_overlay = (self.state.settings_open && connected)
+            || self.state.recovery.toast.is_some()
+            || self.state.recovery.tls_prompt.is_some();
+        if has_overlay {
+            root = root.child(div().absolute().inset_0().child(self.overlay_host.clone()));
         }
         root
     }

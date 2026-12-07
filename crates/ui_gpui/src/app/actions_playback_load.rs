@@ -16,7 +16,7 @@ impl TimbreApp {
         let pos_ms = self.host.clock().position_ms();
         self.playback.clear_fallback();
         self.state.playback.fallback_in_flight_key = None;
-        self.state.recovery.toast = None;
+        self.state.clear_toast();
         self.host.logger().emit(
             Level::Info,
             STREAM_FALLBACK_STATE,
@@ -44,7 +44,7 @@ impl TimbreApp {
         self.state.playback.engine_has_track = false;
         self.state.playback.pending_toggle = None;
         self.state.playback.elapsed_secs = start_ms / 1_000;
-        self.state.recovery.toast = None;
+        self.state.clear_toast();
         self.state.playback.playback_state = PlaybackState::Buffering;
 
         // Clear previous track lyrics synchronously before async fetch starts.

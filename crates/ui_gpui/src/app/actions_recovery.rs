@@ -4,6 +4,7 @@ use crate::app::TimbreApp;
 use crate::app::state::Route;
 use crate::log_events::RECOVERY_ACTION;
 use gpui::{Context, Window};
+use std::time::Instant;
 use timbre_client_core::{RecoveryAction, RecoveryRouter};
 use timbre_client_kernel::{ClientFailure, Level, LogValue};
 
@@ -78,7 +79,7 @@ impl TimbreApp {
         match action {
             RecoveryAction::RetryConnection => {
                 self.state.recovery.full_page = None;
-                self.state.recovery.toast = None;
+                self.state.clear_toast();
                 let target_id = self
                     .state
                     .connection
@@ -136,7 +137,7 @@ impl TimbreApp {
             }
             RecoveryAction::RetryLossless => self.action_retry_lossless(cx),
             RecoveryAction::Dismiss => {
-                self.state.recovery.toast = None;
+                self.state.clear_toast();
                 cx.notify();
             }
             RecoveryAction::InspectSkipped => {
@@ -174,7 +175,8 @@ impl TimbreApp {
                     })
             })
             .unwrap_or_else(|| "https://127.0.0.1:4533".to_owned());
-        self.state.apply_failure(failure, &fallback_url);
+        self.state
+            .apply_failure(failure, &fallback_url, Instant::now());
         self.sync_leaf_views(cx);
         cx.notify();
     }

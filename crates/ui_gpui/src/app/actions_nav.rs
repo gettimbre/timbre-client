@@ -6,6 +6,7 @@ use crate::app::state::Route;
 use crate::host::AppHost;
 use gpui::{Context, Window};
 use std::sync::Arc;
+use std::time::Instant;
 use timbre_client_core::RightTab;
 use timbre_client_kernel::AlbumId;
 
@@ -68,7 +69,7 @@ impl TimbreApp {
         cx: &mut Context<Self>,
     ) {
         let is_search = next == Route::Search;
-        self.state.apply_route(next);
+        self.state.apply_route(next, Instant::now());
         if let Some(win) = window {
             if is_search {
                 let handle = self.search_input.read(cx).focus_handle().clone();
@@ -111,8 +112,13 @@ impl TimbreApp {
         if self.state.expand_open == next && !self.state.settings_open {
             return;
         }
+        let now = Instant::now();
+        if self.state.expand_open != next {
+            self.state.motion.on_expand(next, now);
+        }
         self.state.expand_open = next;
         self.state.settings_open = false;
+        self.state.motion.on_settings(false, now);
         self.focus.focus(window);
         self.sync_leaf_views(cx);
         cx.notify();
@@ -120,14 +126,24 @@ impl TimbreApp {
 
     /// Toggle the right Queue/Lyrics drawer for `tab`, closing Expand if open.
     pub(crate) fn toggle_drawer_tab(&mut self, tab: RightTab, cx: &mut Context<Self>) {
+        let now = Instant::now();
         let was_open = self.state.right_drawer_open;
+        let was_visible = was_open && !self.state.expand_open;
+        let prev_tab = self.state.right_tab;
         self.state.expand_open = false;
-        if self.state.right_drawer_open && self.state.right_tab == tab {
+        self.state.motion.on_expand(false, now);
+        if was_visible && self.state.right_tab == tab {
             self.state.right_drawer_open = false;
         } else {
             self.state.right_drawer_open = true;
             self.state.right_tab = tab;
         }
+        let tab_switch =
+            (was_visible && self.state.right_drawer_open && prev_tab != self.state.right_tab)
+                .then_some(self.state.right_tab == RightTab::Lyrics);
+        self.state
+            .motion
+            .on_drawer(was_visible, self.state.right_drawer_open, tab_switch, now);
         if was_open != self.state.right_drawer_open {
             self.measured_stage_width_px.set(None);
         }
@@ -142,6 +158,9 @@ impl TimbreApp {
             return;
         }
         self.state.right_drawer_open = false;
+        self.state
+            .motion
+            .on_drawer(true, false, None, Instant::now());
         self.measured_stage_width_px.set(None);
         self.persist_ui_prefs();
         cx.notify();
@@ -153,6 +172,12 @@ impl TimbreApp {
             return;
         }
         self.state.right_tab = tab;
+        self.state.motion.on_drawer(
+            self.state.right_drawer_open,
+            self.state.right_drawer_open,
+            Some(tab == RightTab::Lyrics),
+            Instant::now(),
+        );
         self.persist_ui_prefs();
         cx.notify();
     }
@@ -166,6 +191,9 @@ impl TimbreApp {
         cx: &mut Context<Self>,
     ) {
         let next = open.unwrap_or(!self.state.settings_open);
+        if self.state.settings_open != next {
+            self.state.motion.on_settings(next, Instant::now());
+        }
         self.state.settings_open = next;
         if next {
             self.spawn_device_enum(true, cx);

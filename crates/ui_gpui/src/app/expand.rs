@@ -6,6 +6,8 @@ use crate::app::TimbreApp;
 use crate::app::art_cache::ArtSize;
 use crate::app::cover_art::{CoverShadow, render_cover_box_with_shadow};
 use crate::app::ellipsis::EllipsisExt;
+use crate::app::motion::EnterFrame;
+use crate::app::motion_layer::{cached_unless, enter_layer};
 use crate::app::state::format_album_footer_audio;
 use crate::app::window_chrome::render_frameless_topbar;
 use crate::icons::{Icon, icon};
@@ -37,10 +39,20 @@ pub(crate) fn expand_backdrop(pal: Option<SmokedPalette>) -> Background {
     }
 }
 
+/// Sampled staggered entrance frames for the Expand overlay.
+#[derive(Clone, Copy)]
+pub(crate) struct ExpandFrames {
+    pub(crate) cover: Option<EnterFrame>,
+    pub(crate) lyrics: Option<EnterFrame>,
+    pub(crate) chrome: Option<EnterFrame>,
+    pub(crate) lyrics_fading: bool,
+}
+
 impl TimbreApp {
     pub(crate) fn render_expand_overlay(
         &self,
         window: &Window,
+        frames: ExpandFrames,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let (expand_theme, _) = self.expand_theme_and_palette(cx);
@@ -49,7 +61,7 @@ impl TimbreApp {
         let cover_side = (vp_h * 0.46).clamp(240.0, 520.0);
 
         let top_left = render_expand_close_btn(&tokens, cx);
-        let stage = self.render_expand_stage(cover_side, expand_theme, &tokens, cx);
+        let stage = self.render_expand_stage(cover_side, expand_theme, frames, &tokens, cx);
 
         div()
             .id("expand-overlay")
@@ -57,7 +69,12 @@ impl TimbreApp {
             .size_full()
             .flex()
             .flex_col()
-            .child(render_frameless_topbar(Some(top_left), &tokens))
+            .child(
+                enter_layer(frames.chrome)
+                    .w_full()
+                    .flex_shrink_0()
+                    .child(render_frameless_topbar(Some(top_left), &tokens)),
+            )
             .child(
                 div()
                     .flex_1()
@@ -75,6 +92,7 @@ impl TimbreApp {
         &self,
         cover_side: f32,
         expand_theme: ThemeMode,
+        frames: ExpandFrames,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -93,7 +111,7 @@ impl TimbreApp {
         });
 
         if !self.state.playback.has_lyrics {
-            return div()
+            return enter_layer(frames.cover)
                 .flex()
                 .flex_col()
                 .items_center()
@@ -110,7 +128,7 @@ impl TimbreApp {
                 .into_any_element();
         }
 
-        let left_col = div()
+        let left_col = enter_layer(frames.cover)
             .flex_1()
             .h_full()
             .min_w(px(0.0))
@@ -133,11 +151,15 @@ impl TimbreApp {
             .gap(px(56.0))
             .child(left_col)
             .child(
-                div()
+                enter_layer(frames.lyrics)
                     .flex_1()
                     .h_full()
                     .min_w(px(0.0))
-                    .child(AnyView::from(self.expand_lyrics.clone()).cached(cached_fill())),
+                    .child(cached_unless(
+                        AnyView::from(self.expand_lyrics.clone()),
+                        cached_fill(),
+                        frames.lyrics_fading,
+                    )),
             )
             .into_any_element()
     }

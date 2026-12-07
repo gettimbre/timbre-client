@@ -3,6 +3,7 @@
 
 use crate::app::TimbreApp;
 use crate::app::ellipsis::EllipsisExt;
+use crate::app::motion::EnterFrame;
 use crate::app::widgets::{borderless_icon_button, popover_shadow};
 use crate::icons::{Icon, icon};
 use crate::theme::ThemeTokens;
@@ -23,12 +24,15 @@ const fn theme_display_label(mode: ThemeMode) -> &'static str {
 impl TimbreApp {
     pub(crate) fn render_settings_popover(
         &self,
+        frame: Option<EnterFrame>,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let appearance_row = self.render_appearance_row(tokens, cx);
         let rg_row = self.render_replay_gain_row(tokens, cx);
         let dev_list = self.render_output_device_list(tokens, cx);
+        let bottom_px = 84.0 - frame.map_or(0.0, |f| f.dy);
+        let opacity = frame.map_or(1.0, |f| f.opacity);
 
         let border_col = if self.state.theme == ThemeMode::Light {
             tokens.surface_line
@@ -39,8 +43,9 @@ impl TimbreApp {
             .id("settings-popover")
             .occlude()
             .absolute()
-            .bottom(px(84.0))
+            .bottom(px(bottom_px))
             .left(px(16.0))
+            .opacity(opacity)
             .w(px(356.0))
             .p(px(18.0))
             .rounded(px(12.0))

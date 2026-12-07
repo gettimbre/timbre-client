@@ -195,7 +195,7 @@ impl TimbreApp {
         self.host.notify_gapless_promoted(track_key);
         self.state.playback.awaiting_gapless_key = None;
         self.state.playback.fallback_in_flight_key = None;
-        self.state.recovery.toast = None;
+        self.state.clear_toast();
         self.state.playback.elapsed_secs = 0;
         self.state.playback.playback_state = PlaybackState::Playing;
 

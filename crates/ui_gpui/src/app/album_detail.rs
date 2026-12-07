@@ -6,6 +6,8 @@ use crate::app::TimbreApp;
 use crate::app::actions_playback::TrackListSource;
 use crate::app::art_cache::ArtSize;
 use crate::app::cover_art::render_cover_box;
+use crate::app::motion::EnterFrame;
+use crate::app::motion_layer::enter_layer;
 use crate::app::state::{
     Route, format_album_footer_audio, format_album_runtime, format_track_count, join_meta_parts,
 };
@@ -18,6 +20,7 @@ use timbre_client_kernel::{Album, PlaybackState, Track};
 impl TimbreApp {
     pub(crate) fn render_album_detail_stage(
         &self,
+        detail_frame: Option<EnterFrame>,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -45,7 +48,7 @@ impl TimbreApp {
             .pt(px(20.0))
             .pb(px(28.0))
             .child(
-                div()
+                enter_layer(detail_frame)
                     .w_full()
                     .max_w(px(880.0))
                     .min_w(px(0.0))

@@ -8,6 +8,7 @@ use crate::log_events::STREAM_FALLBACK_STATE;
 use crate::views::empty_lyrics_engine;
 use gpui::Context;
 use std::sync::Arc;
+use std::time::Instant;
 use timbre_client_core::{LyricsEngine, RecoveryContext, RecoveryRouter, RecoverySurface};
 use timbre_client_kernel::{ClientFailure, Level, LogValue, RecoveryKind, TrackId};
 
@@ -79,7 +80,7 @@ impl TimbreApp {
                     if let RecoverySurface::Toast(toast) =
                         RecoveryRouter::route(&failure, &RecoveryContext::default())
                     {
-                        app.state.recovery.toast = Some(toast);
+                        app.state.show_toast(toast, Instant::now());
                     }
                     app.host.logger().emit(
                         Level::Warn,

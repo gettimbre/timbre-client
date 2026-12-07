@@ -3,6 +3,7 @@
 //! genre tabs, and memoized search results.
 
 use crate::app::TimbreApp;
+use crate::app::motion_layer::cached_unless;
 use crate::app::search_results::ensure_cached_search;
 use crate::app::state::SearchFilter;
 use crate::app::surface::card_page_header;
@@ -19,6 +20,7 @@ impl TimbreApp {
     pub(crate) fn render_search_view(
         &mut self,
         window: &Window,
+        stage_fading: bool,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -30,9 +32,9 @@ impl TimbreApp {
         let filter_tabs = self.render_search_tabs(tokens, cx);
 
         let body = if trimmed.is_empty() && !has_filter {
-            self.render_search_idle_card(tokens)
+            self.render_search_idle_card(stage_fading, tokens)
         } else {
-            self.render_search_results(&trimmed, tokens, cx)
+            self.render_search_results(&trimmed, stage_fading, tokens, cx)
         };
 
         div()
@@ -142,7 +144,7 @@ impl TimbreApp {
         box_el.into_any_element()
     }
 
-    fn render_search_idle_card(&self, tokens: &ThemeTokens) -> AnyElement {
+    fn render_search_idle_card(&self, stage_fading: bool, tokens: &ThemeTokens) -> AnyElement {
         div()
             .w_full()
             .pt(px(136.0))
@@ -157,10 +159,11 @@ impl TimbreApp {
                     .h(px(40.0))
                     .flex_shrink_0()
                     .overflow_hidden()
-                    .child(
-                        AnyView::from(self.search_empty_sphere.clone())
-                            .cached(cached_fixed(40.0, 40.0)),
-                    ),
+                    .child(cached_unless(
+                        AnyView::from(self.search_empty_sphere.clone()),
+                        cached_fixed(40.0, 40.0),
+                        stage_fading,
+                    )),
             )
             .child(
                 div()
@@ -209,7 +212,12 @@ impl TimbreApp {
         row.into_any_element()
     }
 
-    fn render_search_no_match(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
+    fn render_search_no_match(
+        &self,
+        stage_fading: bool,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         div()
             .w_full()
             .pt(px(124.0))
@@ -224,10 +232,11 @@ impl TimbreApp {
                     .h(px(40.0))
                     .flex_shrink_0()
                     .overflow_hidden()
-                    .child(
-                        AnyView::from(self.search_empty_sphere.clone())
-                            .cached(cached_fixed(40.0, 40.0)),
-                    ),
+                    .child(cached_unless(
+                        AnyView::from(self.search_empty_sphere.clone()),
+                        cached_fixed(40.0, 40.0),
+                        stage_fading,
+                    )),
             )
             .child(
                 div()
@@ -255,17 +264,18 @@ impl TimbreApp {
     fn render_search_results(
         &mut self,
         trimmed: &str,
+        stage_fading: bool,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         ensure_cached_search(&mut self.state, trimmed);
         let Some(cached) = self.state.catalog.cached_search.as_ref() else {
-            return self.render_search_no_match(tokens, cx);
+            return self.render_search_no_match(stage_fading, tokens, cx);
         };
         let hits = &cached.hits;
         let matching_albums = &cached.albums;
         if hits.is_empty() && matching_albums.is_empty() {
-            return self.render_search_no_match(tokens, cx);
+            return self.render_search_no_match(stage_fading, tokens, cx);
         }
 
         let top_card = if let Some(al) = matching_albums.first() {

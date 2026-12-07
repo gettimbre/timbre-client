@@ -3,9 +3,10 @@
 
 use crate::app::TimbreApp;
 use crate::app::actions_library_sort::{RefreshRequest, RefreshSnapshot, load_refresh_snapshot};
-use crate::app::state::{AlbumFilter, TrackSort, compute_filtered_album_indices};
+use crate::app::state::{AlbumFilter, Route, TrackSort, compute_filtered_album_indices};
 use gpui::{Context, ScrollStrategy};
 use std::collections::HashSet;
+use std::time::Instant;
 use timbre_client_core::{RecoveryAction, RecoveryRouter, ToastRecovery};
 use timbre_client_kernel::{
     AlbumId, AlbumSort, ArtistId, FolderEntry, FolderId, PlaylistId, RecoveryKind, SphereMode,
@@ -254,7 +255,11 @@ impl TimbreApp {
                 }
                 match res {
                     Ok(detail) => {
-                        app.state.selected_album.resolve(&expected_id, detail);
+                        if app.state.selected_album.resolve(&expected_id, detail)
+                            && app.state.route.is_album_detail()
+                        {
+                            app.state.motion.begin_detail(Instant::now());
+                        }
                         cx.notify();
                     }
                     Err(err) => app.route_failure(&err, cx),
@@ -276,7 +281,11 @@ impl TimbreApp {
                 }
                 match res {
                     Ok(detail) => {
-                        app.state.selected_artist.resolve(&expected_id, detail);
+                        if app.state.selected_artist.resolve(&expected_id, detail)
+                            && app.state.route == Route::Artists
+                        {
+                            app.state.motion.begin_detail(Instant::now());
+                        }
                         cx.notify();
                     }
                     Err(err) => app.route_failure(&err, cx),
@@ -336,7 +345,11 @@ impl TimbreApp {
                 }
                 match res {
                     Ok(detail) => {
-                        app.state.selected_playlist.resolve(&expected_id, detail);
+                        if app.state.selected_playlist.resolve(&expected_id, detail)
+                            && app.state.route == Route::Playlists
+                        {
+                            app.state.motion.begin_detail(Instant::now());
+                        }
                         app.playlist_scroll.scroll_to_item(0, ScrollStrategy::Top);
                         cx.notify();
                     }
@@ -344,13 +357,16 @@ impl TimbreApp {
                         if app.state.connection.offline_mode
                             && err.recovery == RecoveryKind::Offline =>
                     {
-                        app.state.recovery.toast = Some(ToastRecovery {
-                            sphere_mode: SphereMode::Offline,
-                            title: "Playlist not cached offline".to_owned(),
-                            detail: "Connect to the server to load this playlist's tracks."
-                                .to_owned(),
-                            actions: vec![RecoveryAction::Dismiss],
-                        });
+                        app.state.show_toast(
+                            ToastRecovery {
+                                sphere_mode: SphereMode::Offline,
+                                title: "Playlist not cached offline".to_owned(),
+                                detail: "Connect to the server to load this playlist's tracks."
+                                    .to_owned(),
+                                actions: vec![RecoveryAction::Dismiss],
+                            },
+                            Instant::now(),
+                        );
                         app.sync_leaf_views(cx);
                         cx.notify();
                     }

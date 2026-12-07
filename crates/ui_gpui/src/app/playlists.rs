@@ -6,6 +6,8 @@ use crate::app::actions_playback::TrackListSource;
 use crate::app::album_tracks::{SecondaryRowIds, render_secondary_track_row};
 use crate::app::ellipsis::EllipsisExt;
 use crate::app::layout::SPLIT_LIST_WIDTH_PX;
+use crate::app::motion::EnterFrame;
+use crate::app::motion_layer::enter_layer;
 use crate::app::state::{format_album_runtime, format_count, format_track_count};
 use crate::app::surface::card_page_header;
 use crate::app::widgets::{empty_stage, primary_icon_button, square_icon_button, with_tnum};
@@ -23,6 +25,7 @@ const PL_ROW_IDS: SecondaryRowIds = SecondaryRowIds {
 impl TimbreApp {
     pub(crate) fn render_playlists_view(
         &self,
+        detail_frame: Option<EnterFrame>,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -32,7 +35,7 @@ impl TimbreApp {
 
         let left_col = self.render_playlist_sidebar(tokens, cx);
         let detail = if let Some((playlist, tracks)) = self.state.selected_playlist.value() {
-            self.render_playlist_detail(playlist, tracks.len(), tokens, cx)
+            self.render_playlist_detail(playlist, tracks.len(), detail_frame, tokens, cx)
         } else {
             let label = if self.state.selected_playlist.id().is_some() {
                 "Loading playlist..."
@@ -134,6 +137,7 @@ impl TimbreApp {
         &self,
         playlist: &Playlist,
         track_count: usize,
+        detail_frame: Option<EnterFrame>,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -146,7 +150,7 @@ impl TimbreApp {
         );
         let rows = self.render_playlist_rows(track_count, tokens, cx);
 
-        div()
+        enter_layer(detail_frame)
             .flex_1()
             .min_w(px(0.0))
             .h_full()

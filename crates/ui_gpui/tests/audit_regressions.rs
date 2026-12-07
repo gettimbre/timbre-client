@@ -106,8 +106,9 @@ fn apply_failure_uses_recovery_offline_count_and_reset_clears_server_state_and_b
         ..AppViewState::default()
     };
 
+    let now = std::time::Instant::now();
     let failure = ClientFailure::new(NET_OFFLINE, RecoveryKind::Offline, "Server unreachable");
-    state.apply_failure(&failure, "https://home.example.com:4533");
+    state.apply_failure(&failure, "https://home.example.com:4533", now);
 
     let full = state
         .recovery

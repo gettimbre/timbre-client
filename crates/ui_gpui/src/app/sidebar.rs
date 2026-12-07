@@ -4,6 +4,7 @@
 
 use crate::app::TimbreApp;
 use crate::app::ellipsis::EllipsisExt;
+use crate::app::motion::IndicatorFrame;
 use crate::app::state::Route;
 use crate::app::widgets::borderless_icon_button;
 use crate::icons::{Icon, icon};
@@ -17,12 +18,13 @@ use timbre_client_kernel::ThemeMode;
 impl TimbreApp {
     pub(crate) fn render_sidebar(
         &self,
+        indicator_frame: Option<IndicatorFrame>,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let header = self.render_sidebar_header(tokens);
         let search_trigger = self.render_sidebar_search_trigger(tokens, cx);
-        let nav_list = self.render_sidebar_nav(tokens, cx);
+        let nav_list = self.render_sidebar_nav(indicator_frame, tokens, cx);
         let pinned = self.render_sidebar_pinned(tokens, cx);
         let footer = self.render_sidebar_footer(tokens, cx);
 

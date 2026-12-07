@@ -164,28 +164,34 @@ fn catalog_track_sort_orders_and_filtered_album_indices_match_contracts() -> Res
 }
 
 #[test]
-fn route_transitions_clear_overlays_bump_generation_and_leave_searching_sphere_mode()
+fn route_transitions_clear_overlays_start_motion_and_leave_searching_sphere_mode()
 -> Result<(), InvalidId> {
+    let t0 = std::time::Instant::now();
     let mut state = AppViewState {
         expand_open: true,
         settings_open: true,
         search_query: "kino".to_owned(),
         ..AppViewState::default()
     };
-    assert!(state.apply_route(Route::Search));
+    assert!(state.apply_route(Route::Search, t0));
     assert!(!state.expand_open);
     assert!(!state.settings_open);
-    assert_eq!(state.nav_transition_gen, 1);
+    assert!(state.motion.stage_frame(t0).is_some());
     assert_eq!(state.active_sphere_mode(false), SphereMode::Searching);
 
-    assert!(!state.apply_route(Route::Search));
-    assert_eq!(state.nav_transition_gen, 1);
+    let t1 = t0 + std::time::Duration::from_millis(500);
+    assert!(!state.apply_route(Route::Search, t1));
+    assert!(state.motion.stage_frame(t1).is_none());
 
     let aid = AlbumId::new("alb-1")?;
-    assert!(state.apply_route(Route::Albums {
-        detail: Some(aid.clone()),
-    }));
-    assert_eq!(state.nav_transition_gen, 2);
+    assert!(state.apply_route(
+        Route::Albums {
+            detail: Some(aid.clone()),
+        },
+        t1,
+    ));
+    assert!(state.motion.stage_frame(t1).is_some());
+    assert!(state.motion.back_chevron_frame(t1).is_some());
     assert!(state.route.is_album_detail());
     assert_eq!(state.route.detail_album(), Some(&aid));
     assert_eq!(state.active_sphere_mode(false), SphereMode::Exploring);

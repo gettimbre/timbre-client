@@ -1,17 +1,14 @@
 //! Primary sidebar navigation list with a single positioned `3x16` Win11
-//! accent bar placed by active row index.
+//! accent bar smoothly gliding between active rows.
 
 use crate::app::TimbreApp;
+use crate::app::motion::{
+    IndicatorFrame, SIDEBAR_ROW_GAP_PX, SIDEBAR_ROW_HEIGHT_PX, sidebar_indicator_center_px,
+};
 use crate::app::state::{NavSection, Route};
 use crate::icons::{Icon, icon};
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px};
-
-pub(crate) const SIDEBAR_ROW_HEIGHT_PX: f32 = 34.0;
-pub(crate) const SIDEBAR_ROW_GAP_PX: f32 = 2.0;
-pub(crate) const SIDEBAR_INDICATOR_HEIGHT_PX: f32 = 16.0;
-pub(crate) const SIDEBAR_INDICATOR_TOP_OFFSET_PX: f32 =
-    (SIDEBAR_ROW_HEIGHT_PX - SIDEBAR_INDICATOR_HEIGHT_PX) * 0.5;
 
 fn section_icon(section: NavSection) -> Icon {
     match section {
@@ -25,16 +22,10 @@ fn section_icon(section: NavSection) -> Icon {
     }
 }
 
-/// Top offset (in logical px relative to the nav list container) of the active
-/// `3x16` accent bar for a `0..6` sidebar row index.
-pub(crate) fn sidebar_indicator_top_px(row_idx: usize) -> f32 {
-    let idx_f = f32::from(u16::try_from(row_idx).unwrap_or(0));
-    idx_f * (SIDEBAR_ROW_HEIGHT_PX + SIDEBAR_ROW_GAP_PX) + SIDEBAR_INDICATOR_TOP_OFFSET_PX
-}
-
 impl TimbreApp {
     pub(crate) fn render_sidebar_nav(
         &self,
+        indicator_frame: Option<IndicatorFrame>,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -100,15 +91,18 @@ impl TimbreApp {
         }
 
         if let Some(row_idx) = active_row_idx {
+            let frame = indicator_frame
+                .unwrap_or_else(|| IndicatorFrame::rest(sidebar_indicator_center_px(row_idx)));
             rows = rows.child(
                 div()
                     .id("sidebar-active-indicator")
                     .absolute()
                     .left(px(4.0))
-                    .top(px(sidebar_indicator_top_px(row_idx)))
+                    .top(px(frame.top()))
                     .w(px(3.0))
-                    .h(px(SIDEBAR_INDICATOR_HEIGHT_PX))
+                    .h(px(frame.height))
                     .rounded(px(2.0))
+                    .opacity(frame.opacity)
                     .bg(tokens.accent),
             );
         }
