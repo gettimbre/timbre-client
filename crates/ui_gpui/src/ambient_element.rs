@@ -21,8 +21,8 @@ use std::time::{Duration, Instant};
 use timbre_client_core::{AMBIENT_HEIGHT, AMBIENT_WIDTH, AmbientField, target_palette};
 use timbre_client_kernel::{SmokedPalette, ThemeMode};
 
-/// Minimum interval between CPU field uploads (~30 Hz keeps CPU under 0.3 ms/frame).
-pub const AMBIENT_FRAME_INTERVAL: Duration = Duration::from_millis(33);
+/// Minimum interval between CPU field uploads (~60 Hz keeps CPU low while staying smooth).
+pub const AMBIENT_FRAME_INTERVAL: Duration = Duration::from_millis(16);
 
 static RELEASE_DROPPED_IMAGES: AtomicU64 = AtomicU64::new(0);
 
@@ -353,13 +353,9 @@ mod tests {
     use timbre_client_core::AMBIENT_BYTE_LEN;
 
     #[test]
-    fn throttle_skips_sub_33ms_frames_unless_dirty_and_builds_valid_render_image() {
-        assert!(!should_refresh_frame(
-            Duration::from_millis(16),
-            false,
-            true
-        ));
-        assert!(should_refresh_frame(Duration::from_millis(33), false, true));
+    fn throttle_skips_sub_interval_frames_unless_dirty_and_builds_valid_render_image() {
+        assert!(!should_refresh_frame(Duration::from_millis(8), false, true));
+        assert!(should_refresh_frame(Duration::from_millis(16), false, true));
         assert!(should_refresh_frame(Duration::from_millis(5), true, false));
         assert!(!should_refresh_frame(
             Duration::from_millis(100),

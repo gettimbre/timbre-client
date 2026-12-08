@@ -304,10 +304,10 @@ fn repaint_cadence_settles_ambient_and_paces_scrubber_to_one_device_pixel() {
         scrubber_repaint_interval(240_000, 600.0, 1.5),
         Duration::from_millis(266)
     );
-    // Very short track clamps at 16 ms; very long track clamps at 500 ms.
+    // Very short track clamps at 4 ms (direct native rAF); very long track clamps at 500 ms.
     assert_eq!(
         scrubber_repaint_interval(2_000, 600.0, 1.0),
-        Duration::from_millis(16)
+        Duration::from_millis(4)
     );
     assert_eq!(
         scrubber_repaint_interval(3_600_000, 600.0, 1.0),

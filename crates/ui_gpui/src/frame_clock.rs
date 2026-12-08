@@ -8,14 +8,11 @@ use std::time::{Duration, Instant};
 
 /// Threshold below which a repaint schedules directly on the next animation frame.
 const RAF_THRESHOLD: Duration = Duration::from_millis(4);
-/// Minimum scrubber repaint interval when playing (one 60Hz frame).
-const SCRUBBER_MIN_INTERVAL: Duration = Duration::from_millis(16);
+/// Minimum scrubber repaint interval when playing (falls into direct rAF at
+/// native display refresh rate for fast-advancing tracks).
+const SCRUBBER_MIN_INTERVAL: Duration = Duration::from_millis(4);
 /// Maximum scrubber repaint interval when playing (keeps long tracks responsive).
 const SCRUBBER_MAX_INTERVAL: Duration = Duration::from_millis(500);
-/// Sphere animation frame interval (~30 Hz).
-pub const SPHERE_FRAME_INTERVAL: Duration = Duration::from_millis(33);
-/// Synced playing lyrics steady-state repaint interval (~60 Hz).
-pub const LYRICS_FRAME_INTERVAL: Duration = Duration::from_millis(16);
 
 /// Per-element pending timer guard cleared by the detached wakeup task right
 /// before notifying the owning leaf view, so early OS timer wakeups never leave
@@ -61,7 +58,7 @@ pub(crate) fn schedule_repaint(
 }
 
 /// Compute the time it takes the scrubber bar to advance by one physical device
-/// pixel, clamped into `[16ms, 500ms]`.
+/// pixel, clamped into `[4ms, 500ms]` (where `<= 4ms` runs at native display rAF).
 pub fn scrubber_repaint_interval(duration_ms: u64, width_px: f32, scale_factor: f32) -> Duration {
     if duration_ms == 0 || !width_px.is_finite() || !scale_factor.is_finite() {
         return SCRUBBER_MAX_INTERVAL;
@@ -80,6 +77,6 @@ pub fn scrubber_repaint_interval(duration_ms: u64, width_px: f32, scale_factor: 
         clippy::cast_sign_loss,
         reason = "clamped positive millisecond duration fits inside u64"
     )]
-    let clamped_ms = raw_ms.clamp(16.0, 500.0) as u64;
+    let clamped_ms = raw_ms.clamp(4.0, 500.0) as u64;
     Duration::from_millis(clamped_ms).clamp(SCRUBBER_MIN_INTERVAL, SCRUBBER_MAX_INTERVAL)
 }

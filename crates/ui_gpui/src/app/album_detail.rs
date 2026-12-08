@@ -14,6 +14,7 @@ use crate::app::state::{
 };
 use crate::app::widgets::{empty_stage, primary_icon_button, square_icon_button};
 use crate::icons::Icon;
+use crate::smooth_scroll::smooth_scroll_div;
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, FontWeight, canvas, div, prelude::*, px};
 use std::rc::Rc;
@@ -64,28 +65,32 @@ impl TimbreApp {
         body: Option<AnyElement>,
         footer: Option<AnyElement>,
     ) -> AnyElement {
-        div()
-            .id("album-detail-scroll")
-            .track_scroll(&self.album_detail_scroll)
-            .size_full()
-            .min_w(px(0.0))
-            .overflow_y_scroll()
-            .px(px(24.0))
-            .pt(px(20.0))
-            .pb(px(28.0))
-            .child(
-                div()
-                    .w_full()
-                    .max_w(px(880.0))
-                    .min_w(px(0.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(22.0))
-                    .child(hero)
-                    .when_some(body, gpui::ParentElement::child)
-                    .when_some(footer, gpui::ParentElement::child),
-            )
-            .into_any_element()
+        smooth_scroll_div(
+            &self.album_detail_scroll,
+            &self.smooth_scrolls.album_detail,
+            self.state.reduce_motion,
+            div()
+                .id("album-detail-scroll")
+                .track_scroll(&self.album_detail_scroll)
+                .size_full()
+                .min_w(px(0.0))
+                .overflow_y_scroll()
+                .px(px(24.0))
+                .pt(px(20.0))
+                .pb(px(28.0))
+                .child(
+                    div()
+                        .w_full()
+                        .max_w(px(880.0))
+                        .min_w(px(0.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(22.0))
+                        .child(hero)
+                        .when_some(body, gpui::ParentElement::child)
+                        .when_some(footer, gpui::ParentElement::child),
+                ),
+        )
     }
 
     fn render_album_hero(

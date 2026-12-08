@@ -73,6 +73,7 @@ use crate::app::hero_flight::{DetailCoverProbe, HeroFlightView};
 use crate::app::state::{AppViewState, Route, ShortcutAction, resolve_shortcut};
 use crate::app::text_input::TextInput;
 use crate::host::AppHost;
+use crate::smooth_scroll::SmoothScrollStates;
 use crate::theme::{ThemeTokens, tokens_for_with_palette};
 use crate::views::{
     AmbientView, ClockLabelView, DrawerTabProbe, LyricsView, RailView, ScrubberView,
@@ -140,6 +141,10 @@ pub struct TimbreApp {
     pub(crate) album_detail_scroll: ScrollHandle,
     pub(crate) artist_detail_scroll: ScrollHandle,
     pub(crate) search_scroll: ScrollHandle,
+    pub(crate) favorites_scroll: ScrollHandle,
+    pub(crate) playlists_list_scroll: ScrollHandle,
+    pub(crate) settings_devices_scroll: ScrollHandle,
+    pub(crate) smooth_scrolls: SmoothScrollStates,
 }
 
 impl TimbreApp {

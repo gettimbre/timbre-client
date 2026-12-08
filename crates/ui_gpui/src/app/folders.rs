@@ -7,6 +7,7 @@ use crate::app::state::LoadPhase;
 use crate::app::surface::card_page_header;
 use crate::app::widgets::text_tab;
 use crate::icons::{Icon, icon};
+use crate::smooth_scroll::smooth_scroll_list;
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px, uniform_list};
 use std::time::Instant;
@@ -195,7 +196,7 @@ impl TimbreApp {
         let scroll = self.folders_scroll.clone();
         let view = cx.entity().downgrade();
 
-        uniform_list("folders-entries-list", row_count, move |range, _, cx| {
+        let list = uniform_list("folders-entries-list", row_count, move |range, _, cx| {
             view.update(cx, |app, cx| {
                 let Some(folder) = app.state.current_folder.value() else {
                     return Vec::new();
@@ -234,8 +235,14 @@ impl TimbreApp {
             .unwrap_or_default()
         })
         .size_full()
-        .track_scroll(scroll)
-        .into_any_element()
+        .track_scroll(scroll);
+
+        smooth_scroll_list(
+            &self.folders_scroll,
+            &self.smooth_scrolls.folders,
+            self.state.reduce_motion,
+            list,
+        )
     }
 }
 

@@ -11,6 +11,7 @@ use crate::app::init_leaves::{InputEntities, create_inputs, create_leaf_views};
 use crate::app::state::{AppViewState, CatalogState, ConnectionState, PlaybackUiState};
 use crate::app::text_input::EscapeCallback;
 use crate::host::{AppHost, UiPrefs};
+use crate::smooth_scroll::SmoothScrollStates;
 use crate::theme::tokens_for;
 use crate::views::{DrawerTabProbe, RailView, SidebarNavProbe};
 use gpui::{Context, Entity, ScrollHandle, Timer, UniformListScrollHandle, Window, prelude::*};
@@ -61,11 +62,7 @@ impl TimbreApp {
             &detail_cover_probe,
             cx,
         );
-        let initial_url = state.connection.saved_servers.first().map_or_else(
-            || "https://127.0.0.1:4533".to_owned(),
-            |s| s.base_url.clone(),
-        );
-        let inputs = create_inputs(initial_url, theme, window, cx);
+        let inputs = create_inputs(initial_server_url(&state), theme, window, cx);
         let focus_subs = wire_inputs_and_focus(&inputs, window, cx);
         let focus = cx.focus_handle();
         focus.focus(window);
@@ -117,6 +114,10 @@ impl TimbreApp {
             album_detail_scroll: ScrollHandle::new(),
             artist_detail_scroll: ScrollHandle::new(),
             search_scroll: ScrollHandle::new(),
+            favorites_scroll: ScrollHandle::new(),
+            playlists_list_scroll: ScrollHandle::new(),
+            settings_devices_scroll: ScrollHandle::new(),
+            smooth_scrolls: SmoothScrollStates::default(),
         };
 
         app.spawn_device_enum(false, cx);
@@ -129,6 +130,13 @@ impl TimbreApp {
         }
         app
     }
+}
+
+fn initial_server_url(state: &AppViewState) -> String {
+    state.connection.saved_servers.first().map_or_else(
+        || "https://127.0.0.1:4533".to_owned(),
+        |s| s.base_url.clone(),
+    )
 }
 
 fn build_initial_state(ui_prefs: &UiPrefs) -> AppViewState {

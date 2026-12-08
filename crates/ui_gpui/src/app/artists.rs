@@ -12,6 +12,7 @@ use crate::app::layout::{SPLIT_LIST_WIDTH_PX, content_card_inner_width};
 use crate::app::state::{LoadPhase, format_album_count, format_count};
 use crate::app::surface::card_page_header;
 use crate::app::widgets::{empty_stage, titled_section, with_tnum};
+use crate::smooth_scroll::{smooth_scroll_div, smooth_scroll_list};
 use crate::theme::ThemeTokens;
 use gpui::{
     AnyElement, Context, FontWeight, WeakEntity, Window, div, prelude::*, px, uniform_list,
@@ -130,6 +131,18 @@ impl TimbreApp {
         let scroll = self.artists_scroll.clone();
         let view = cx.entity().downgrade();
 
+        let list = uniform_list("artists-uniform-list", total, move |range, _window, _cx| {
+            range
+                .filter_map(|idx| {
+                    artists.get(idx).map(|artist| {
+                        render_artist_row(idx, artist, selected_id.as_ref(), &tok, &view)
+                    })
+                })
+                .collect()
+        })
+        .size_full()
+        .track_scroll(scroll);
+
         div()
             .w(px(SPLIT_LIST_WIDTH_PX))
             .h_full()
@@ -138,19 +151,12 @@ impl TimbreApp {
             .pr(px(8.0))
             .pb(px(12.0))
             .overflow_hidden()
-            .child(
-                uniform_list("artists-uniform-list", total, move |range, _window, _cx| {
-                    range
-                        .filter_map(|idx| {
-                            artists.get(idx).map(|artist| {
-                                render_artist_row(idx, artist, selected_id.as_ref(), &tok, &view)
-                            })
-                        })
-                        .collect()
-                })
-                .size_full()
-                .track_scroll(scroll),
-            )
+            .child(smooth_scroll_list(
+                &self.artists_scroll,
+                &self.smooth_scrolls.artists,
+                self.state.reduce_motion,
+                list,
+            ))
             .into_any_element()
     }
 
@@ -166,33 +172,37 @@ impl TimbreApp {
         let albums_row = self.render_artist_albums(&detail.albums.items, window, tokens, cx);
         let tracks_col = self.render_artist_tracks(tracks, tokens, cx);
 
-        div()
-            .id("artist-detail-scroll")
-            .track_scroll(&self.artist_detail_scroll)
-            .flex_1()
-            .min_w(px(0.0))
-            .h_full()
-            .overflow_y_scroll()
-            .px(px(24.0))
-            .pt(px(4.0))
-            .child(
-                div()
-                    .w_full()
-                    .max_w(px(1080.0))
-                    .min_w(px(0.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(24.0))
-                    .child(header)
-                    .when(!detail.albums.items.is_empty(), |col| {
-                        col.child(titled_section("Albums", albums_row, 14.0, tokens))
-                    })
-                    .when(!tracks.is_empty(), |col| {
-                        col.child(titled_section("Tracks", tracks_col, 8.0, tokens))
-                    })
-                    .child(div().h(px(24.0)).flex_shrink_0()),
-            )
-            .into_any_element()
+        smooth_scroll_div(
+            &self.artist_detail_scroll,
+            &self.smooth_scrolls.artist_detail,
+            self.state.reduce_motion,
+            div()
+                .id("artist-detail-scroll")
+                .track_scroll(&self.artist_detail_scroll)
+                .flex_1()
+                .min_w(px(0.0))
+                .h_full()
+                .overflow_y_scroll()
+                .px(px(24.0))
+                .pt(px(4.0))
+                .child(
+                    div()
+                        .w_full()
+                        .max_w(px(1080.0))
+                        .min_w(px(0.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(24.0))
+                        .child(header)
+                        .when(!detail.albums.items.is_empty(), |col| {
+                            col.child(titled_section("Albums", albums_row, 14.0, tokens))
+                        })
+                        .when(!tracks.is_empty(), |col| {
+                            col.child(titled_section("Tracks", tracks_col, 8.0, tokens))
+                        })
+                        .child(div().h(px(24.0)).flex_shrink_0()),
+                ),
+        )
     }
 
     fn render_artist_albums(

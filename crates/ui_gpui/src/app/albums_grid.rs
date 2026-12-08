@@ -9,6 +9,7 @@ use crate::app::ellipsis::EllipsisExt;
 use crate::app::layout::content_card_inner_width;
 use crate::app::state::format_track_count;
 use crate::icons::{Icon, icon};
+use crate::smooth_scroll::smooth_scroll_list;
 use crate::theme::ThemeTokens;
 use gpui::{
     AnyElement, Bounds, Context, FontWeight, Pixels, RenderImage, Rgba, WeakEntity, Window, canvas,
@@ -70,62 +71,71 @@ impl TimbreApp {
         let scroll = self.album_grid_scroll.clone();
         let view = cx.entity().downgrade();
 
-        div().size_full().px(px(24.0)).pt(px(12.0)).child(
-            uniform_list("albums-grid-rows", row_count, move |range, _window, cx| {
-                let mut rows = Vec::with_capacity(range.len());
-                for row_idx in range {
-                    let start = row_idx.saturating_mul(cols).min(indices.len());
-                    let end = start.saturating_add(cols).min(indices.len());
-                    let filled = end.saturating_sub(start);
-                    let mut row_div = div()
-                        .h(px(row_h))
-                        .w_full()
-                        .pb(px(gap_y))
-                        .flex()
-                        .items_start()
-                        .gap(px(gap_x));
-                    for item_idx in start..end {
-                        let Some(raw_idx) =
-                            indices.get(item_idx).and_then(|&i| usize::try_from(i).ok())
-                        else {
-                            continue;
-                        };
-                        let Some(album) = albums.get(raw_idx) else {
-                            continue;
-                        };
-                        let art: Option<Arc<RenderImage>> = view
-                            .update(cx, |app, cx| {
-                                app.cover_image(album.cover_art_id.as_ref(), ArtSize::Thumb, cx)
-                            })
-                            .ok()
-                            .flatten();
-                        let is_active_album = active_album_id.as_ref() == Some(&album.id);
-                        row_div = row_div.child(render_gallery_album_card(
-                            "al-card",
-                            "al-card-play",
-                            item_idx,
-                            &GalleryCardArgs {
-                                album,
-                                art,
-                                cover_side,
-                                is_active_album,
-                                is_playing,
-                                theme,
-                                tokens: &tok,
-                                view: &view,
-                            },
-                        ));
-                    }
-                    for _ in filled..cols {
-                        row_div = row_div.child(div().w(px(cover_side)).flex_shrink_0());
-                    }
-                    rows.push(row_div);
+        let list = uniform_list("albums-grid-rows", row_count, move |range, _window, cx| {
+            let mut rows = Vec::with_capacity(range.len());
+            for row_idx in range {
+                let start = row_idx.saturating_mul(cols).min(indices.len());
+                let end = start.saturating_add(cols).min(indices.len());
+                let filled = end.saturating_sub(start);
+                let mut row_div = div()
+                    .h(px(row_h))
+                    .w_full()
+                    .pb(px(gap_y))
+                    .flex()
+                    .items_start()
+                    .gap(px(gap_x));
+                for item_idx in start..end {
+                    let Some(raw_idx) =
+                        indices.get(item_idx).and_then(|&i| usize::try_from(i).ok())
+                    else {
+                        continue;
+                    };
+                    let Some(album) = albums.get(raw_idx) else {
+                        continue;
+                    };
+                    let art: Option<Arc<RenderImage>> = view
+                        .update(cx, |app, cx| {
+                            app.cover_image(album.cover_art_id.as_ref(), ArtSize::Thumb, cx)
+                        })
+                        .ok()
+                        .flatten();
+                    let is_active_album = active_album_id.as_ref() == Some(&album.id);
+                    row_div = row_div.child(render_gallery_album_card(
+                        "al-card",
+                        "al-card-play",
+                        item_idx,
+                        &GalleryCardArgs {
+                            album,
+                            art,
+                            cover_side,
+                            is_active_album,
+                            is_playing,
+                            theme,
+                            tokens: &tok,
+                            view: &view,
+                        },
+                    ));
                 }
-                rows
-            })
+                for _ in filled..cols {
+                    row_div = row_div.child(div().w(px(cover_side)).flex_shrink_0());
+                }
+                rows.push(row_div);
+            }
+            rows
+        })
+        .size_full()
+        .track_scroll(scroll);
+
+        div()
             .size_full()
-            .track_scroll(scroll),
-        )
+            .px(px(24.0))
+            .pt(px(12.0))
+            .child(smooth_scroll_list(
+                &self.album_grid_scroll,
+                &self.smooth_scrolls.albums,
+                self.state.reduce_motion,
+                list,
+            ))
     }
 }
 

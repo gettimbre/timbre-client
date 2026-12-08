@@ -6,7 +6,6 @@
 //! click-to-seek and wheel scrolling to `lyrics_input`.
 
 use crate::app::motion::{LYRICS_INTRO, ease_out_cubic};
-use crate::frame_clock::{LYRICS_FRAME_INTERVAL, RepaintSlot, schedule_repaint};
 use crate::lyrics_input::{ManualScrollState, is_manual_scroll_active, register_lyrics_listeners};
 use crate::lyrics_paint::{
     ShapedLyricLine, lyrics_content_height, paint_visible_lines, shape_lyrics_once,
@@ -31,7 +30,6 @@ struct LyricsPaintState {
     lines: Vec<ShapedLyricLine>,
     spring: SpringScroll,
     last_frame: Option<Instant>,
-    scheduled: RepaintSlot,
     manual: Arc<ManualScrollState>,
 }
 
@@ -45,7 +43,6 @@ impl LyricsPaintState {
             lines: Vec::new(),
             spring: SpringScroll::new(0.0),
             last_frame: None,
-            scheduled: RepaintSlot::default(),
             manual: Arc::new(ManualScrollState::new()),
         }
     }
@@ -218,7 +215,7 @@ impl SpringLyricsElement {
         state: &mut LyricsPaintState,
         bounds: Bounds<Pixels>,
         window: &mut Window,
-        cx: &mut App,
+        _cx: &mut App,
     ) -> Vec<(u64, f32, f32)> {
         let viewport_height = f32::from(bounds.size.height);
         let viewport_width = f32::from(bounds.size.width);
@@ -313,12 +310,10 @@ impl SpringLyricsElement {
         let spring_moving = !self.reduce_motion
             && (state.spring.velocity().abs() > 0.01
                 || (target_scroll - state.spring.position()).abs() > 0.05);
-        if !self.hidden {
-            if spring_moving || intro_active {
-                window.request_animation_frame();
-            } else if synced && snap.state == PlaybackState::Playing {
-                schedule_repaint(window, cx, &state.scheduled, now + LYRICS_FRAME_INTERVAL);
-            }
+        if !self.hidden
+            && (spring_moving || intro_active || (synced && snap.state == PlaybackState::Playing))
+        {
+            window.request_animation_frame();
         }
         targets
     }

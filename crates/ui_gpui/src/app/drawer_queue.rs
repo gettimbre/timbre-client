@@ -7,6 +7,7 @@ use crate::app::drawer_queue_row::{
     build_queue_row_data, render_now_playing_card, render_upcoming_row,
 };
 use crate::app::state::{CachedQueueRows, QueueRowData};
+use crate::smooth_scroll::smooth_scroll_list;
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, FontWeight, RenderImage, div, prelude::*, px, uniform_list};
 use std::collections::HashMap;
@@ -88,29 +89,34 @@ impl TimbreApp {
                     .child("Nothing else queued")
                     .into_any_element()
             } else {
+                let list = uniform_list("queue-uniform-list", upcoming_len, move |range, _, cx| {
+                    range
+                        .filter_map(|rel| list_rows.get(upcoming_start + rel))
+                        .map(|row| {
+                            let art: Option<Arc<RenderImage>> = view
+                                .update(cx, |app, cx| {
+                                    app.cover_image(row.art_id.as_ref(), ArtSize::Mini, cx)
+                                })
+                                .ok()
+                                .flatten();
+                            render_upcoming_row(row, art, span, theme, &tok, &view)
+                        })
+                        .collect()
+                })
+                .size_full()
+                .track_scroll(scroll);
+
                 div()
                     .flex_1()
                     .min_h(px(0.0))
                     .w_full()
                     .overflow_hidden()
-                    .child(
-                        uniform_list("queue-uniform-list", upcoming_len, move |range, _, cx| {
-                            range
-                                .filter_map(|rel| list_rows.get(upcoming_start + rel))
-                                .map(|row| {
-                                    let art: Option<Arc<RenderImage>> = view
-                                        .update(cx, |app, cx| {
-                                            app.cover_image(row.art_id.as_ref(), ArtSize::Mini, cx)
-                                        })
-                                        .ok()
-                                        .flatten();
-                                    render_upcoming_row(row, art, span, theme, &tok, &view)
-                                })
-                                .collect()
-                        })
-                        .size_full()
-                        .track_scroll(scroll),
-                    )
+                    .child(smooth_scroll_list(
+                        &self.queue_scroll,
+                        &self.smooth_scrolls.queue,
+                        self.state.reduce_motion,
+                        list,
+                    ))
                     .into_any_element()
             })
             .into_any_element()

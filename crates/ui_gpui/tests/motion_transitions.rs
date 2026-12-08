@@ -10,6 +10,7 @@ use timbre_ui_gpui::app::motion::{
     Spring, UNIT_EPS_POS, UNIT_EPS_VEL,
 };
 use timbre_ui_gpui::app::state::CatalogState;
+use timbre_ui_gpui::smooth_scroll::{SmoothScrollState, step_exp_scroll};
 
 #[test]
 fn unit_progress_springs_match_omega_timing_and_retarget_with_omega_continuity() {
@@ -136,4 +137,48 @@ fn catalog_suggested_tracks_cache_across_renders_and_regenerate_on_refresh() {
     catalog.refresh_suggested_tracks();
     assert_eq!(catalog.suggested_track_ids.len(), 15);
     assert_ne!(catalog.suggested_track_ids, initial);
+}
+
+#[test]
+fn smooth_scroll_is_refresh_rate_independent_reverses_instantly_and_honors_external_resets() {
+    // Same elapsed time (120 ms) across 60 Hz, 144 Hz, and 240 Hz reaches the same offset.
+    let simulate = |steps: usize| {
+        let dt = 0.120_f32 / f32::from(u16::try_from(steps).expect("small"));
+        let mut y = 0.0_f32;
+        for _ in 0..steps {
+            y = step_exp_scroll(y, -300.0, dt);
+        }
+        y
+    };
+    let y60 = simulate(7);
+    let y144 = simulate(17);
+    let y240 = simulate(29);
+    assert!((y60 - y240).abs() < 0.05, "60Hz={y60} vs 240Hz={y240}");
+    assert!((y144 - y240).abs() < 0.05, "144Hz={y144} vs 240Hz={y240}");
+
+    // Accumulate downward impulse, glide mid-way, then reverse immediately from live offset.
+    let t0 = Instant::now();
+    let scroll = SmoothScrollState::new();
+    assert!(!scroll.apply_wheel_impulse(0.0, 500.0, 108.0, t0)); // clamped at top edge
+    assert!(scroll.apply_wheel_impulse(0.0, 500.0, -108.0, t0));
+    let (y_mid, more) = scroll
+        .step(0.0, 500.0, t0 + Duration::from_millis(40))
+        .expect("mid-glide step");
+    assert!(more && y_mid < -20.0 && y_mid > -108.0);
+
+    // Opposite impulse reverses cleanly from y_mid toward 0 instead of overshooting downward.
+    let t_rev = t0 + Duration::from_millis(45);
+    assert!(scroll.apply_wheel_impulse(y_mid, 500.0, 108.0, t_rev));
+    let (y_after_rev, _) = scroll
+        .step(y_mid, 500.0, t_rev + Duration::from_millis(30))
+        .expect("reverse step");
+    assert!(y_after_rev > y_mid, "must immediately reverse upward");
+
+    // External programmatic jump cancels remaining inertia immediately.
+    assert!(
+        scroll
+            .step(0.0, 500.0, t_rev + Duration::from_millis(40))
+            .is_none()
+    );
+    assert!(!scroll.is_active());
 }

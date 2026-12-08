@@ -36,6 +36,7 @@ impl TimbreApp {
             self.state.stage_motion.clear();
             self.state.search_motion.clear();
             self.state.hero_flight = None;
+            self.smooth_scrolls.cancel_all();
             let open = self.state.expand_open;
             self.state.expand_mounted = self
                 .expand_sheet

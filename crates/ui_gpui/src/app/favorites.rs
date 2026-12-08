@@ -11,6 +11,7 @@ use crate::app::state::{format_album_count, format_track_count, join_meta_parts}
 use crate::app::surface::card_page_header;
 use crate::app::widgets::{primary_icon_button, titled_section};
 use crate::icons::Icon;
+use crate::smooth_scroll::smooth_scroll_div;
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, Window, div, prelude::*, px};
 use timbre_client_kernel::{Album, PlaybackState, Track};
@@ -45,9 +46,13 @@ impl TimbreApp {
             .flex()
             .flex_col()
             .child(page_header)
-            .child(
+            .child(smooth_scroll_div(
+                &self.favorites_scroll,
+                &self.smooth_scrolls.favorites,
+                self.state.reduce_motion,
                 div()
                     .id("favorites-scroll")
+                    .track_scroll(&self.favorites_scroll)
                     .flex_1()
                     .min_h(px(0.0))
                     .overflow_y_scroll()
@@ -77,7 +82,7 @@ impl TimbreApp {
                                 titled_section("Tracks", track_rows, 8.0, tokens)
                             }),
                     ),
-            )
+            ))
     }
 
     fn render_favorite_albums(

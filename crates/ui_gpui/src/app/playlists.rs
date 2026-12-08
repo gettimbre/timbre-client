@@ -11,6 +11,7 @@ use crate::app::state::{LoadPhase, format_album_runtime, format_count, format_tr
 use crate::app::surface::card_page_header;
 use crate::app::widgets::empty_stage;
 use crate::icons::Icon;
+use crate::smooth_scroll::{smooth_scroll_div, smooth_scroll_list};
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px, uniform_list};
 use std::time::Instant;
@@ -79,14 +80,18 @@ impl TimbreApp {
             .when(!self.state.connection.offline_mode, |col| {
                 col.child(self.render_playlist_create_row(tokens, cx))
             })
-            .child(
+            .child(smooth_scroll_div(
+                &self.playlists_list_scroll,
+                &self.smooth_scrolls.playlists_list,
+                self.state.reduce_motion,
                 div()
                     .id("pl-list-scroll")
+                    .track_scroll(&self.playlists_list_scroll)
                     .flex_1()
                     .min_h(px(0.0))
                     .overflow_y_scroll()
                     .child(list),
-            )
+            ))
             .into_any_element()
     }
 
@@ -252,7 +257,7 @@ impl TimbreApp {
         let scroll = self.playlist_scroll.clone();
         let view = cx.entity().downgrade();
 
-        uniform_list("pl-tracks-list", track_count, move |range, _, cx| {
+        let list = uniform_list("pl-tracks-list", track_count, move |range, _, cx| {
             view.update(cx, |app, cx| {
                 let Some((_, tracks)) = app.state.selected_playlist.value() else {
                     return Vec::new();
@@ -283,7 +288,13 @@ impl TimbreApp {
             .unwrap_or_default()
         })
         .size_full()
-        .track_scroll(scroll)
-        .into_any_element()
+        .track_scroll(scroll);
+
+        smooth_scroll_list(
+            &self.playlist_scroll,
+            &self.smooth_scrolls.playlist_tracks,
+            self.state.reduce_motion,
+            list,
+        )
     }
 }

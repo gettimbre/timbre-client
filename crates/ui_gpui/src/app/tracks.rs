@@ -9,6 +9,7 @@ use crate::app::surface::card_page_header;
 use crate::app::tracks_row::{TrackRowCtx, render_track_list_row};
 use crate::app::widgets::{empty_stage, flex_grow_weight, text_tab};
 use crate::icons::{Icon, icon};
+use crate::smooth_scroll::smooth_scroll_list;
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, FontWeight, Window, div, prelude::*, px, uniform_list};
 
@@ -61,6 +62,40 @@ impl TimbreApp {
         let tok = *tokens;
         let view_list = cx.entity().downgrade();
 
+        let list = uniform_list("all-tracks-list", total, move |range, _, cx| {
+            let Some(app_entity) = view_list.upgrade() else {
+                return Vec::new();
+            };
+            app_entity.update(cx, |app, cx| {
+                let mut rows = Vec::with_capacity(range.len());
+                for idx in range {
+                    let Some(track) = app.state.catalog.sorted_track_at(idx) else {
+                        continue;
+                    };
+                    let art = app.cover_image(track.cover_art_id.as_ref(), ArtSize::Mini, cx);
+                    let is_active = active_id.as_ref() == Some(&track.id);
+                    let is_fav = app.state.catalog.is_track_favorite(&track.id);
+                    rows.push(render_track_list_row(
+                        idx,
+                        track,
+                        art,
+                        TrackRowCtx {
+                            is_active,
+                            playback,
+                            show_album,
+                            is_fav,
+                            theme,
+                        },
+                        &tok,
+                        &view_list,
+                    ));
+                }
+                rows
+            })
+        })
+        .size_full()
+        .track_scroll(scroll);
+
         div()
             .flex_1()
             .min_h(px(0.0))
@@ -78,45 +113,12 @@ impl TimbreApp {
                     .min_h(px(0.0))
                     .w_full()
                     .overflow_hidden()
-                    .child(
-                        uniform_list("all-tracks-list", total, move |range, _, cx| {
-                            let Some(app_entity) = view_list.upgrade() else {
-                                return Vec::new();
-                            };
-                            app_entity.update(cx, |app, cx| {
-                                let mut rows = Vec::with_capacity(range.len());
-                                for idx in range {
-                                    let Some(track) = app.state.catalog.sorted_track_at(idx) else {
-                                        continue;
-                                    };
-                                    let art = app.cover_image(
-                                        track.cover_art_id.as_ref(),
-                                        ArtSize::Mini,
-                                        cx,
-                                    );
-                                    let is_active = active_id.as_ref() == Some(&track.id);
-                                    let is_fav = app.state.catalog.is_track_favorite(&track.id);
-                                    rows.push(render_track_list_row(
-                                        idx,
-                                        track,
-                                        art,
-                                        TrackRowCtx {
-                                            is_active,
-                                            playback,
-                                            show_album,
-                                            is_fav,
-                                            theme,
-                                        },
-                                        &tok,
-                                        &view_list,
-                                    ));
-                                }
-                                rows
-                            })
-                        })
-                        .size_full()
-                        .track_scroll(scroll),
-                    ),
+                    .child(smooth_scroll_list(
+                        &self.tracks_scroll,
+                        &self.smooth_scrolls.tracks,
+                        self.state.reduce_motion,
+                        list,
+                    )),
             )
             .into_any_element()
     }

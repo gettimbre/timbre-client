@@ -5,6 +5,7 @@ use crate::app::TimbreApp;
 use crate::app::ellipsis::EllipsisExt;
 use crate::app::widgets::{borderless_icon_button, popover_shadow};
 use crate::icons::{Icon, icon};
+use crate::smooth_scroll::smooth_scroll_div;
 use crate::theme::ThemeTokens;
 use gpui::{
     AnyElement, BoxShadow, Context, ElementId, FontWeight, MouseButton, SharedString, div, hsla,
@@ -210,6 +211,7 @@ impl TimbreApp {
         let selected_dev = self.state.playback.selected_output_device_id.as_deref();
         let mut dev_list = div()
             .id("set-dev-scroll")
+            .track_scroll(&self.settings_devices_scroll)
             .w_full()
             .max_h(px(220.0))
             .overflow_y_scroll()
@@ -240,7 +242,12 @@ impl TimbreApp {
                 )),
             );
         }
-        dev_list.into_any_element()
+        smooth_scroll_div(
+            &self.settings_devices_scroll,
+            &self.smooth_scrolls.settings_devices,
+            self.state.reduce_motion,
+            dev_list,
+        )
     }
 }
 

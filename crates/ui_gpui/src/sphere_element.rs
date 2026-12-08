@@ -4,7 +4,6 @@
 //! paints crisp foreshortened quads via `window.paint_quad` with zero bitmap
 //! upscaling and zero `Entity::notify()` rebuilds.
 
-use crate::frame_clock::{RepaintSlot, SPHERE_FRAME_INTERVAL, schedule_repaint};
 use crate::theme::tokens_for_with_palette;
 use gpui::{
     App, Bounds, Corners, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
@@ -17,7 +16,6 @@ use timbre_client_kernel::{SmokedPalette, SphereMode, ThemeMode};
 
 struct SphereState {
     started_at: Instant,
-    scheduled: RepaintSlot,
     quads: Vec<SphereQuad>,
 }
 
@@ -25,7 +23,6 @@ impl SphereState {
     fn new() -> Self {
         Self {
             started_at: Instant::now(),
-            scheduled: RepaintSlot::default(),
             quads: Vec::with_capacity(49),
         }
     }
@@ -121,7 +118,7 @@ impl Element for MatrixSphereElement {
         _request_layout: &mut Self::RequestLayoutState,
         _prepaint: &mut Self::PrepaintState,
         window: &mut Window,
-        cx: &mut App,
+        _cx: &mut App,
     ) {
         let Some(global_id) = id else {
             return;
@@ -153,7 +150,7 @@ impl Element for MatrixSphereElement {
             }
 
             if animate {
-                schedule_repaint(window, cx, &state.scheduled, now + SPHERE_FRAME_INTERVAL);
+                window.request_animation_frame();
             }
             ((), state)
         });

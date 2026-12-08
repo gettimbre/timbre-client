@@ -15,6 +15,7 @@ pub mod lyrics_paint;
 #[cfg(all(test, feature = "spike"))]
 mod rail_isolation_test;
 pub mod scrubber_element;
+pub mod smooth_scroll;
 pub mod sphere_element;
 #[cfg(feature = "spike")]
 pub mod spike;

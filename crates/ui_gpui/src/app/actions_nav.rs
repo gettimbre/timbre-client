@@ -339,10 +339,14 @@ impl TimbreApp {
         ] {
             handle.scroll_to_item(0, ScrollStrategy::Top);
         }
+        self.smooth_scrolls.cancel_all();
         let zero = point(px(0.0), px(0.0));
         self.album_detail_scroll.set_offset(zero);
         self.artist_detail_scroll.set_offset(zero);
         self.search_scroll.set_offset(zero);
+        self.favorites_scroll.set_offset(zero);
+        self.playlists_list_scroll.set_offset(zero);
+        self.settings_devices_scroll.set_offset(zero);
         self.art_cache.update(cx, |cache, cx| {
             cache.clear_and_drop_in(window.as_deref_mut(), cx);
         });

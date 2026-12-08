@@ -10,6 +10,7 @@ use crate::app::state::SearchFilter;
 use crate::app::surface::card_page_header;
 use crate::app::widgets::{borderless_icon_button, secondary_button, section_heading, text_tab};
 use crate::icons::{Icon, icon};
+use crate::smooth_scroll::smooth_scroll_div;
 use crate::theme::ThemeTokens;
 use crate::views::cached_fixed;
 use gpui::{
@@ -53,7 +54,10 @@ impl TimbreApp {
             .flex()
             .flex_col()
             .child(page_header)
-            .child(
+            .child(smooth_scroll_div(
+                &self.search_scroll,
+                &self.smooth_scrolls.search,
+                self.state.reduce_motion,
                 div()
                     .id("search-view-scroll")
                     .track_scroll(&self.search_scroll)
@@ -75,7 +79,7 @@ impl TimbreApp {
                             .child(filter_tabs)
                             .child(body),
                     ),
-            )
+            ))
     }
 
     fn render_search_box(
