@@ -219,3 +219,34 @@ fn artist_album_grid_side_fills_rows_evenly_across_widths() {
         assert!(cols >= 2.0, "w={w} cols={cols}");
     }
 }
+
+#[test]
+fn nav_back_history_records_dedups_caps_at_32_and_pops_in_order() {
+    let mut state = AppViewState::default();
+    assert!(!state.can_go_back());
+    let routes = [
+        Route::Albums { detail: None },
+        Route::Tracks,
+        Route::Artists,
+        Route::Search,
+        Route::Favorites,
+        Route::Playlists,
+    ];
+    for i in 0..40_usize {
+        let next = routes[i % routes.len()].clone();
+        let prev = state.route.clone();
+        if state.apply_route(next) {
+            state.push_nav_history(prev);
+        }
+    }
+    assert_eq!(state.nav_back.len(), 32);
+    assert!(state.can_go_back());
+    let top = state.pop_nav_history().expect("pop top");
+    assert_ne!(top, state.route);
+    // Adjacent duplicate push is ignored.
+    let len_before = state.nav_back.len();
+    if let Some(last) = state.nav_back.last().cloned() {
+        state.push_nav_history(last);
+    }
+    assert_eq!(state.nav_back.len(), len_before);
+}

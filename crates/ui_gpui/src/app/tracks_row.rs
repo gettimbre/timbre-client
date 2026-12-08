@@ -6,6 +6,7 @@ use crate::app::TimbreApp;
 use crate::app::cover_art::render_cover_box;
 use crate::app::ellipsis::EllipsisExt;
 use crate::app::state::format_duration_ms;
+use crate::app::tooltip::TipExt;
 use crate::app::widgets::{
     borderless_icon_button, favorite_icon_button, flex_grow_weight, render_equalizer_bars_colored,
     with_tnum,
@@ -45,7 +46,7 @@ pub(crate) fn render_track_list_row(
         tokens,
     );
     let title_stack = render_title_stack(track, ctx.is_active, tokens);
-    let actions = render_track_list_actions(idx, track, ctx.is_fav, tokens, view);
+    let actions = render_track_list_actions(idx, track, ctx.is_fav, ctx.theme, tokens, view);
 
     let title_color_bg = if ctx.is_active {
         tokens.accent_soft_fill
@@ -212,6 +213,7 @@ fn render_track_list_actions(
     idx: usize,
     track: &Track,
     is_fav: bool,
+    theme: ThemeMode,
     tokens: &ThemeTokens,
     view: &WeakEntity<TimbreApp>,
 ) -> AnyElement {
@@ -220,7 +222,14 @@ fn render_track_list_actions(
     let v_add = view.clone();
     let v_fav = view.clone();
 
-    let heart_btn = favorite_icon_button(("trk-fav", idx), is_fav, 14.0, 28.0, tokens);
+    let heart_btn = favorite_icon_button(("trk-fav", idx), is_fav, 14.0, 28.0, tokens).tip(
+        if is_fav {
+            "Remove from favorites"
+        } else {
+            "Like"
+        },
+        theme,
+    );
     let heart_el = if is_fav {
         heart_btn
     } else {
@@ -238,6 +247,7 @@ fn render_track_list_actions(
         .gap(px(6.0))
         .child(
             borderless_icon_button(("trk-q", idx), Icon::Plus, 14.0, 28.0, false, tokens)
+                .tip("Add to queue", theme)
                 .opacity(0.0)
                 .group_hover(TRACKS_ROW_GROUP, |s| s.opacity(1.0))
                 .on_click(move |_, _, cx| {

@@ -8,6 +8,7 @@ use crate::app::art_cache::ArtSize;
 use crate::app::cover_art::{CoverShadow, render_cover_box_with_shadow};
 use crate::app::ellipsis::EllipsisExt;
 use crate::app::state::format_album_footer_audio;
+use crate::app::tooltip::TipExt;
 use crate::app::window_chrome::render_frameless_topbar_with_controls;
 use crate::icons::{Icon, icon};
 use crate::theme::{ThemeTokens, palette_wash_top};
@@ -66,7 +67,7 @@ impl TimbreApp {
         };
         let cover_side = (vp_h * 0.46).min(max_by_w).clamp(240.0, 520.0);
 
-        let top_left = render_expand_close_btn(&tokens, cx);
+        let top_left = render_expand_close_btn(expand_theme, &tokens, cx);
         let stage = self.render_expand_stage(cover_side, expand_theme, &tokens, cx);
 
         div()
@@ -200,7 +201,11 @@ impl TimbreApp {
     }
 }
 
-fn render_expand_close_btn(tokens: &ThemeTokens, cx: &mut Context<TimbreApp>) -> AnyElement {
+fn render_expand_close_btn(
+    theme: ThemeMode,
+    tokens: &ThemeTokens,
+    cx: &mut Context<TimbreApp>,
+) -> AnyElement {
     div()
         .id("expand-close")
         .w(px(32.0))
@@ -211,6 +216,7 @@ fn render_expand_close_btn(tokens: &ThemeTokens, cx: &mut Context<TimbreApp>) ->
         .justify_center()
         .cursor_pointer()
         .hover(|s| s.bg(tokens.control_fill))
+        .tip("Close (Esc)", theme)
         .on_click(cx.listener(|this, _, window, cx| {
             this.toggle_expand(Some(false), window, cx);
         }))

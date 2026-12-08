@@ -8,6 +8,7 @@ use crate::app::art_cache::ArtSize;
 use crate::app::cover_art::render_cover_box;
 use crate::app::ellipsis::EllipsisExt;
 use crate::app::motion::TEXT_TAB_UNDERLINE_WIDTH_PX;
+use crate::app::tooltip::TipExt;
 use crate::app::widgets::{borderless_icon_button, render_equalizer_bars};
 use crate::icons::Icon;
 use crate::theme::ThemeTokens;
@@ -111,6 +112,7 @@ impl TimbreApp {
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let theme = self.state.theme;
         let has_queue = !self.playback.queue().is_empty();
         let contextual_tool = match active_tab {
             RightTab::Queue if has_queue => Some(
@@ -124,6 +126,7 @@ impl TimbreApp {
                     .text_color(tokens.ink_secondary)
                     .hover(|s| s.text_color(tokens.ink_primary))
                     .cursor_pointer()
+                    .tip("Clear queue", theme)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.action_clear_queue(cx);
                     }))
@@ -139,6 +142,7 @@ impl TimbreApp {
                     false,
                     tokens,
                 )
+                .tip("Expand lyrics (F)", theme)
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.toggle_expand(Some(true), window, cx);
                 }))
@@ -175,6 +179,7 @@ impl TimbreApp {
                             false,
                             tokens,
                         )
+                        .tip("Close panel", theme)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.close_drawer(cx);
                         })),

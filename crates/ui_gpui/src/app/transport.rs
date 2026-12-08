@@ -7,7 +7,8 @@ use crate::app::TimbreApp;
 use crate::app::art_cache::ArtSize;
 use crate::app::cover_art::render_cover_box;
 use crate::app::ellipsis::EllipsisExt;
-use crate::app::state::join_meta_parts;
+use crate::app::state::Route;
+use crate::app::tooltip::TipExt;
 use crate::app::transport_controls::{
     render_idle_transport_meta, render_mode_dot_button, render_volume_group,
 };
@@ -28,8 +29,8 @@ impl TimbreApp {
     ) -> AnyElement {
         let active_track = self.playback.active_track();
         let left_meta = self.render_transport_meta(active_track, bar_theme, tokens, cx);
-        let center_controls = self.render_transport_center(tokens, cx);
-        let right_controls = self.render_transport_right(tokens, cx);
+        let center_controls = self.render_transport_center(bar_theme, tokens, cx);
+        let right_controls = self.render_transport_right(bar_theme, tokens, cx);
 
         div()
             .h(px(76.0))
@@ -59,11 +60,7 @@ impl TimbreApp {
         let cover_img = self.cover_image(track.cover_art_id.as_ref(), ArtSize::Mini, cx);
         let fav = self.state.catalog.is_track_favorite(&track.id);
         let tid = track.id.clone();
-        let subtitle = if track.display_artist.trim().is_empty() {
-            track.album.clone()
-        } else {
-            join_meta_parts(&[&track.display_artist, &track.album])
-        };
+        let subtitle_row = render_transport_subtitle(track, tokens, cx);
 
         div()
             .flex_1()
@@ -77,6 +74,7 @@ impl TimbreApp {
                     .flex_shrink_0()
                     .cursor_pointer()
                     .hover(|s| s.opacity(0.86))
+                    .tip("Expand (F)", theme)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.toggle_expand(None, window, cx);
                     }))
@@ -111,32 +109,38 @@ impl TimbreApp {
                                 .text_color(tokens.ink_primary)
                                 .cursor_pointer()
                                 .hover(gpui::Styled::underline)
+                                .tip("Expand (F)", theme)
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.toggle_expand(None, window, cx);
                                 }))
                                 .child_ellipsis(track.title.clone()),
                         ),
                     )
-                    .child(
-                        div()
-                            .w_full()
-                            .min_w(px(0.0))
-                            .text_size(px(12.5))
-                            .text_color(tokens.ink_secondary)
-                            .child_ellipsis(subtitle),
-                    ),
+                    .child(subtitle_row),
             )
             .child(
-                favorite_icon_button("bar-fav", fav, 15.0, 32.0, tokens).on_click(cx.listener(
-                    move |this, _, _, cx| {
+                favorite_icon_button("bar-fav", fav, 15.0, 32.0, tokens)
+                    .tip(
+                        if fav {
+                            "Remove from favorites (L)"
+                        } else {
+                            "Like (L)"
+                        },
+                        theme,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         this.action_toggle_track_favorite(&tid, cx);
-                    },
-                )),
+                    })),
             )
             .into_any_element()
     }
 
-    fn render_transport_center(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
+    fn render_transport_center(
+        &self,
+        theme: ThemeMode,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let active_play = matches!(
             self.state.playback.playback_state,
             PlaybackState::Playing | PlaybackState::Buffering
@@ -147,6 +151,11 @@ impl TimbreApp {
             Icon::RepeatOne
         } else {
             Icon::Repeat
+        };
+        let repeat_tip = match repeat {
+            RepeatMode::Off => "Repeat: Off",
+            RepeatMode::All => "Repeat: All",
+            RepeatMode::One => "Repeat: One",
         };
 
         div()
@@ -165,12 +174,15 @@ impl TimbreApp {
                     .child(render_mode_dot_button(
                         "bar-shuffle",
                         Icon::Shuffle,
+                        if shuffled { "Shuffle: On" } else { "Shuffle" },
                         shuffled,
+                        theme,
                         tokens,
                         cx.listener(|this, _, _, cx| this.action_toggle_shuffle(cx)),
                     ))
                     .child(
                         borderless_icon_button("bar-prev", Icon::Prev, 16.0, 32.0, false, tokens)
+                            .tip("Previous (Ctrl+Left)", theme)
                             .on_click(cx.listener(|this, _, _, cx| this.action_prev_track(cx))),
                     )
                     .child(
@@ -185,6 +197,14 @@ impl TimbreApp {
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
+                            .tip(
+                                if active_play {
+                                    "Pause (Space)"
+                                } else {
+                                    "Play (Space)"
+                                },
+                                theme,
+                            )
                             .on_click(cx.listener(|this, _, _, cx| this.action_toggle_play(cx)))
                             .child(icon(
                                 if active_play { Icon::Pause } else { Icon::Play },
@@ -194,6 +214,7 @@ impl TimbreApp {
                     )
                     .child(
                         borderless_icon_button("bar-next", Icon::Next, 16.0, 32.0, false, tokens)
+                            .tip("Next (Ctrl+Right)", theme)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.action_next_track(false, cx);
                             })),
@@ -201,32 +222,36 @@ impl TimbreApp {
                     .child(render_mode_dot_button(
                         "bar-repeat",
                         repeat_icon,
+                        repeat_tip,
                         repeat != RepeatMode::Off,
+                        theme,
                         tokens,
                         cx.listener(|this, _, _, cx| this.action_cycle_repeat(cx)),
                     )),
             )
-            .child(
-                div()
-                    .w_full()
-                    .max_w(px(480.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.0))
-                    .child(
-                        AnyView::from(self.bar_elapsed_label.clone())
-                            .cached(cached_fixed(40.0, 16.0)),
-                    )
-                    .child(AnyView::from(self.scrubber.clone()).cached(cached_flex_h(16.0)))
-                    .child(
-                        AnyView::from(self.bar_duration_label.clone())
-                            .cached(cached_fixed(40.0, 16.0)),
-                    ),
-            )
+            .child(self.render_transport_scrubber())
             .into_any_element()
     }
 
-    fn render_transport_right(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
+    fn render_transport_scrubber(&self) -> AnyElement {
+        div()
+            .w_full()
+            .max_w(px(480.0))
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .child(AnyView::from(self.bar_elapsed_label.clone()).cached(cached_fixed(40.0, 16.0)))
+            .child(AnyView::from(self.scrubber.clone()).cached(cached_flex_h(16.0)))
+            .child(AnyView::from(self.bar_duration_label.clone()).cached(cached_fixed(40.0, 16.0)))
+            .into_any_element()
+    }
+
+    fn render_transport_right(
+        &self,
+        theme: ThemeMode,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let volume = self.playback.volume();
         let queue_active = !self.state.expand_open
             && self.state.right_drawer_open
@@ -245,19 +270,32 @@ impl TimbreApp {
             .child(render_volume_group(
                 volume,
                 AnyView::from(self.volume_slider.clone()).cached(cached_fixed(96.0, 18.0)),
+                theme,
                 tokens,
                 cx,
             ));
-        for (id, ic, active, tab) in [
-            ("bar-drawer", Icon::Queue, queue_active, RightTab::Queue),
-            ("bar-lyrics", Icon::Lyrics, lyrics_active, RightTab::Lyrics),
+        for (id, ic, tip, active, tab) in [
+            (
+                "bar-drawer",
+                Icon::Queue,
+                "Queue",
+                queue_active,
+                RightTab::Queue,
+            ),
+            (
+                "bar-lyrics",
+                Icon::Lyrics,
+                "Lyrics",
+                lyrics_active,
+                RightTab::Lyrics,
+            ),
         ] {
             row = row.child(
-                borderless_icon_button(id, ic, 15.0, 32.0, active, tokens).on_click(cx.listener(
-                    move |this, _, _, cx| {
+                borderless_icon_button(id, ic, 15.0, 32.0, active, tokens)
+                    .tip(tip, theme)
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         this.toggle_drawer_tab(tab, cx);
-                    },
-                )),
+                    })),
             );
         }
         row.child(
@@ -269,10 +307,78 @@ impl TimbreApp {
                 self.state.expand_open,
                 tokens,
             )
+            .tip(
+                if self.state.expand_open {
+                    "Close Expand (F)"
+                } else {
+                    "Expand (F)"
+                },
+                theme,
+            )
             .on_click(cx.listener(|this, _, window, cx| {
                 this.toggle_expand(None, window, cx);
             })),
         )
         .into_any_element()
     }
+}
+
+fn render_transport_subtitle(
+    track: &Track,
+    tokens: &ThemeTokens,
+    cx: &mut Context<TimbreApp>,
+) -> AnyElement {
+    let artist_name = track.display_artist.trim().to_owned();
+    let album_name = track.album.trim().to_owned();
+    let album_id = track.album_id.clone();
+    let artist_id = track
+        .credits
+        .iter()
+        .find(|c| c.role.eq_ignore_ascii_case("artist"))
+        .or_else(|| track.credits.first())
+        .map(|c| c.artist_id.clone());
+
+    let mut row = div()
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .text_size(px(12.5))
+        .text_color(tokens.ink_secondary);
+    if !artist_name.is_empty() {
+        let mut ar = div()
+            .id("bar-artist-link")
+            .min_w(px(0.0))
+            .flex_shrink()
+            .child_ellipsis(artist_name.clone());
+        if let Some(ar_id) = artist_id {
+            ar = ar
+                .cursor_pointer()
+                .hover(|s| s.text_color(tokens.ink_primary).underline())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.navigate(Route::Artists, Some(window), cx);
+                    this.action_select_artist(ar_id.clone(), cx);
+                }));
+        }
+        row = row.child(ar);
+    }
+    if !artist_name.is_empty() && !album_name.is_empty() {
+        row = row.child(div().flex_shrink_0().child("\u{00b7}"));
+    }
+    if !album_name.is_empty() {
+        row = row.child(
+            div()
+                .id("bar-album-link")
+                .min_w(px(0.0))
+                .flex_shrink()
+                .cursor_pointer()
+                .hover(|s| s.text_color(tokens.ink_primary).underline())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_album(album_id.clone(), Some(window), cx);
+                }))
+                .child_ellipsis(album_name),
+        );
+    }
+    row.into_any_element()
 }

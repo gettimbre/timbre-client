@@ -205,11 +205,27 @@ pub enum ShortcutAction {
     OpenSearch,
     /// Toggle full-viewport Expand lyrics/cover overlay (`F`).
     ToggleExpand,
+    /// Toggle left navigation sidebar (`Ctrl+B`).
+    ToggleSidebar,
+    /// Toggle Settings popover (`Ctrl+,`).
+    ToggleSettings,
+    /// Skip to previous track (`Ctrl+Left`).
+    PrevTrack,
+    /// Skip to next track (`Ctrl+Right`).
+    NextTrack,
+    /// Raise volume by 5% (`Ctrl+Up`).
+    VolumeUp,
+    /// Lower volume by 5% (`Ctrl+Down`).
+    VolumeDown,
+    /// Toggle mute (`M`).
+    ToggleMute,
+    /// Toggle favorite on the active track (`L`).
+    ToggleLike,
     /// Seek backward 5 seconds (`Left`).
     SeekBackward,
     /// Seek forward 5 seconds (`Right`).
     SeekForward,
-    /// Close active overlay, modal, popover, or leave Album Detail (`Escape`).
+    /// Close active overlay, modal, popover, or go back (`Escape`).
     Escape,
 }
 
@@ -223,27 +239,49 @@ pub fn resolve_shortcut(
     if key == "escape" {
         return Some(ShortcutAction::Escape);
     }
-    if ctrl_or_cmd && is_physical_k(key) {
-        return Some(ShortcutAction::OpenSearch);
+    if ctrl_or_cmd {
+        if is_physical_key(key, 'k', '\u{043b}', '\u{041b}') {
+            return Some(ShortcutAction::OpenSearch);
+        }
+        if is_physical_key(key, 'b', '\u{0438}', '\u{0418}') {
+            return Some(ShortcutAction::ToggleSidebar);
+        }
+        if key == "," || key == "\u{0431}" || key == "\u{0411}" {
+            return Some(ShortcutAction::ToggleSettings);
+        }
+        if !input_focused {
+            return match key {
+                "left" => Some(ShortcutAction::PrevTrack),
+                "right" => Some(ShortcutAction::NextTrack),
+                "up" => Some(ShortcutAction::VolumeUp),
+                "down" => Some(ShortcutAction::VolumeDown),
+                _ => None,
+            };
+        }
+        return None;
     }
-    if input_focused || ctrl_or_cmd {
+    if input_focused {
         return None;
     }
     match key {
         "space" => Some(ShortcutAction::TogglePlay),
-        k if is_physical_f(k) => Some(ShortcutAction::ToggleExpand),
         "left" => Some(ShortcutAction::SeekBackward),
         "right" => Some(ShortcutAction::SeekForward),
+        k if is_physical_key(k, 'f', '\u{0430}', '\u{0410}') => Some(ShortcutAction::ToggleExpand),
+        k if is_physical_key(k, 'm', '\u{044c}', '\u{042c}') => Some(ShortcutAction::ToggleMute),
+        k if is_physical_key(k, 'l', '\u{0434}', '\u{0414}') => Some(ShortcutAction::ToggleLike),
         _ => None,
     }
 }
 
-/// Match physical `K` on Latin and Russian (JCUKEN) Windows layouts.
-fn is_physical_k(key: &str) -> bool {
-    key.eq_ignore_ascii_case("k") || key == "\u{043b}" || key == "\u{041b}"
-}
-
-/// Match physical `F` on Latin and Russian (JCUKEN) Windows layouts.
-fn is_physical_f(key: &str) -> bool {
-    key.eq_ignore_ascii_case("f") || key == "\u{0430}" || key == "\u{0410}"
+/// Match a physical Latin key or its Russian JCUKEN counterpart on Windows.
+fn is_physical_key(key: &str, ascii: char, cyr_lower: char, cyr_upper: char) -> bool {
+    let mut chars = key.chars();
+    let Some(ch) = chars.next() else {
+        return false;
+    };
+    if chars.next().is_some() {
+        return false;
+    }
+    ch.eq_ignore_ascii_case(&ascii) || ch == cyr_lower || ch == cyr_upper
 }

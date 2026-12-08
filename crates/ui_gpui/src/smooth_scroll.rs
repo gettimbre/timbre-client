@@ -3,6 +3,7 @@
 //! with instant directional reversal, touchpad pass-through, external-reset
 //! detection, and zero idle frame requests.
 
+use crate::scroll_thumb::{ScrollThumbState, paint_scroll_thumb};
 use gpui::{
     AnyElement, App, Bounds, DispatchPhase, Element, ElementId, EntityId, GlobalElementId, Hitbox,
     HitboxBehavior, InspectorElementId, IntoElement, LayoutId, Pixels, ScrollDelta, ScrollHandle,
@@ -36,9 +37,18 @@ struct SmoothInner {
 }
 
 /// Shared smooth-scroll state bound to one scrollable container.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct SmoothScrollState {
     inner: Rc<RefCell<SmoothInner>>,
+    thumb: ScrollThumbState,
+}
+
+impl std::fmt::Debug for SmoothScrollState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SmoothScrollState")
+            .field("active", &self.inner.borrow().active)
+            .finish_non_exhaustive()
+    }
 }
 
 impl SmoothScrollState {
@@ -174,20 +184,20 @@ pub fn step_exp_scroll(current: f32, target: f32, dt_secs: f32) -> f32 {
 }
 
 #[derive(Clone)]
-enum ScrollTarget {
+pub(crate) enum ScrollTarget {
     Div(ScrollHandle),
     Uniform(UniformListScrollHandle),
 }
 
 impl ScrollTarget {
-    fn offset_y(&self) -> f32 {
+    pub(crate) fn offset_y(&self) -> f32 {
         match self {
             Self::Div(h) => f32::from(h.offset().y),
             Self::Uniform(h) => f32::from(h.0.borrow().base_handle.offset().y),
         }
     }
 
-    fn set_offset_y(&self, y: f32) {
+    pub(crate) fn set_offset_y(&self, y: f32) {
         let base = match self {
             Self::Div(h) => h.clone(),
             Self::Uniform(h) => h.0.borrow().base_handle.clone(),
@@ -195,7 +205,7 @@ impl ScrollTarget {
         base.set_offset(point(base.offset().x, px(y)));
     }
 
-    fn max_scroll_y(&self) -> f32 {
+    pub(crate) fn max_scroll_y(&self) -> f32 {
         match self {
             Self::Div(h) => f32::from(h.max_offset().height).max(0.0),
             Self::Uniform(h) => {
@@ -324,7 +334,7 @@ impl Element for SmoothScrollElement {
         &mut self,
         _id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
+        bounds: Bounds<Pixels>,
         _request_layout: &mut Self::RequestLayoutState,
         prepaint: &mut Self::PrepaintState,
         window: &mut Window,
@@ -367,6 +377,16 @@ impl Element for SmoothScrollElement {
             });
         }
         self.child.paint(window, cx);
+        paint_scroll_thumb(
+            bounds,
+            hitbox,
+            &self.target,
+            &self.state,
+            &self.state.thumb,
+            self.reduce_motion,
+            window,
+            cx,
+        );
         if *keep_animating {
             window.request_animation_frame();
         }

@@ -5,7 +5,7 @@ use crate::theme::tokens_for;
 use gpui::{
     App, Bounds, Corners, DispatchPhase, Element, ElementId, EntityId, GlobalElementId, Hitbox,
     HitboxBehavior, InspectorElementId, IntoElement, LayoutId, Length, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Style, Window, fill, point, px, size,
+    MouseMoveEvent, MouseUpEvent, Pixels, ScrollWheelEvent, Style, Window, fill, point, px, size,
 };
 use std::panic::Location;
 use std::sync::Arc;
@@ -197,13 +197,14 @@ impl Element for VolumeSliderElement {
             Arc::clone(&self.on_commit),
             ox,
             safe_w,
+            display_vol,
         );
     }
 }
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "volume pointer listeners need owning view id, hitbox, drag state, callbacks, and geometry"
+    reason = "volume pointer listeners need owning view id, hitbox, drag state, callbacks, geometry, and live volume"
 )]
 fn register_volume_listeners(
     window: &mut Window,
@@ -214,7 +215,9 @@ fn register_volume_listeners(
     on_commit: VolumeCallback,
     origin_x: f32,
     width_px: f32,
+    display_vol: f32,
 ) {
+    let wheel_hitbox = hitbox.clone();
     let down_state = Arc::clone(&drag_state);
     let down_preview = Arc::clone(&on_preview);
     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
@@ -259,6 +262,23 @@ fn register_volume_listeners(
             .store(next.to_bits(), Ordering::Release);
         move_state.has_preview.store(true, Ordering::Release);
         on_preview(next, cx);
+        cx.notify(view_id);
+    });
+
+    let wheel_commit = Arc::clone(&on_commit);
+    let wheel_vol = display_vol;
+    window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
+        if phase != DispatchPhase::Bubble || !wheel_hitbox.is_hovered(window) {
+            return;
+        }
+        let dy = f32::from(event.delta.pixel_delta(px(16.0)).y);
+        if !dy.is_finite() || dy.abs() < 0.01 {
+            return;
+        }
+        let step = if dy > 0.0 { 0.05_f32 } else { -0.05_f32 };
+        let next = (wheel_vol + step).clamp(0.0, 1.0);
+        wheel_commit(next, cx);
+        cx.stop_propagation();
         cx.notify(view_id);
     });
 

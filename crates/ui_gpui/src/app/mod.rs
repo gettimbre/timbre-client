@@ -51,12 +51,14 @@ mod search;
 pub mod search_results;
 mod search_suggest;
 mod settings;
+mod shortcuts;
 mod sidebar;
 mod sidebar_nav;
 mod sidebar_pinned;
 pub mod state;
 mod surface;
 pub mod text_input;
+mod tooltip;
 mod tracks;
 mod tracks_row;
 mod transport;
@@ -70,8 +72,7 @@ use crate::app::art_cache::ArtGpuCache;
 use crate::app::cached_panes::{DrawerPaneView, OverlayHostView, SidebarPaneView, StagePaneView};
 use crate::app::expand_sheet::ExpandSheetView;
 use crate::app::hero_flight::{DetailCoverProbe, HeroFlightView};
-use crate::app::state::SmoothScrollStates;
-use crate::app::state::{AppViewState, Route, ShortcutAction, resolve_shortcut};
+use crate::app::state::{AppViewState, Route, SmoothScrollStates};
 use crate::app::text_input::TextInput;
 use crate::host::AppHost;
 use crate::theme::{ThemeTokens, tokens_for_with_palette};
@@ -80,8 +81,9 @@ use crate::views::{
     SidebarNavProbe, SphereView, VolumeSliderView, cached_fill,
 };
 use gpui::{
-    AnyElement, AnyView, Context, Entity, FocusHandle, KeyDownEvent, Render, ScrollHandle,
-    Subscription, UniformListScrollHandle, Window, div, prelude::*, px,
+    AnyElement, AnyView, Context, Entity, FocusHandle, MouseButton, MouseDownEvent,
+    NavigationDirection, Render, ScrollHandle, Subscription, UniformListScrollHandle, Window, div,
+    prelude::*, px,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -226,63 +228,6 @@ impl TimbreApp {
             .update(cx, |v, cx| v.set_secs(dur_secs, cx));
     }
 
-    fn handle_key_down(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.state.recovery.tls_prompt.is_some() {
-            if event.keystroke.key == "escape" {
-                self.handle_escape(window, cx);
-            }
-            return;
-        }
-        if event.keystroke.modifiers.alt {
-            return;
-        }
-        let ctrl_or_cmd = event.keystroke.modifiers.control || event.keystroke.modifiers.platform;
-        let focused_input = self.any_text_input_focused(window, cx);
-        let Some(action) = resolve_shortcut(&event.keystroke.key, ctrl_or_cmd, focused_input)
-        else {
-            return;
-        };
-        match action {
-            ShortcutAction::TogglePlay => self.action_toggle_play(cx),
-            ShortcutAction::OpenSearch => {
-                if self.state.connection.connected_server.is_some() {
-                    self.navigate(Route::Search, Some(window), cx);
-                }
-            }
-            ShortcutAction::ToggleExpand => {
-                if self.state.connection.connected_server.is_some() {
-                    self.toggle_expand(None, window, cx);
-                }
-            }
-            ShortcutAction::SeekBackward => {
-                if self.playback.active_track().is_none() {
-                    return;
-                }
-                let pos = self.effective_seek_base_ms();
-                self.action_seek_ms(pos.saturating_sub(5_000), cx);
-            }
-            ShortcutAction::SeekForward => {
-                if self.playback.active_track().is_none() {
-                    return;
-                }
-                let dur = self.active_duration_ms();
-                if dur == 0 {
-                    return;
-                }
-                let pos = self.effective_seek_base_ms();
-                let max_target = dur.saturating_sub(250).max(1);
-                let target = pos.saturating_add(5_000).min(max_target);
-                self.action_seek_ms(target, cx);
-            }
-            ShortcutAction::Escape => self.handle_escape(window, cx),
-        }
-    }
-
     pub(crate) fn render_main_stage(
         &mut self,
         window: &mut Window,
@@ -358,6 +303,16 @@ impl Render for TimbreApp {
             .relative()
             .text_color(tokens.ink_primary)
             .on_key_down(cx.listener(Self::handle_key_down))
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    if this.state.connection.connected_server.is_some()
+                        && this.state.recovery.tls_prompt.is_none()
+                    {
+                        this.go_back(Some(window), cx);
+                    }
+                }),
+            )
             .child(
                 div()
                     .absolute()

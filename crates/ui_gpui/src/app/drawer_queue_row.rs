@@ -5,6 +5,7 @@ use crate::app::TimbreApp;
 use crate::app::cover_art::render_cover_box;
 use crate::app::ellipsis::EllipsisExt;
 use crate::app::state::{QueueRowData, format_duration_ms};
+use crate::app::tooltip::TipExt;
 use crate::app::widgets::{borderless_icon_button, render_equalizer_bars_colored, with_tnum};
 use crate::icons::Icon;
 use crate::theme::ThemeTokens;
@@ -118,7 +119,7 @@ pub(crate) fn render_upcoming_row(
 ) -> AnyElement {
     let q_idx = row.q_idx;
     let v_jump = view.clone();
-    let controls = render_queue_row_controls(q_idx, span, tokens, view);
+    let controls = render_queue_row_controls(q_idx, span, theme, tokens, view);
 
     div()
         .id(("q-row", q_idx))
@@ -203,6 +204,7 @@ fn queue_text_col(title: &str, subtitle: &str, active: bool, tokens: &ThemeToken
 fn render_queue_row_controls(
     q_idx: usize,
     span: (usize, usize),
+    theme: ThemeMode,
     tokens: &ThemeTokens,
     view: &WeakEntity<TimbreApp>,
 ) -> AnyElement {
@@ -223,6 +225,7 @@ fn render_queue_row_controls(
         .when(q_idx > first_upcoming, |row| {
             row.child(
                 borderless_icon_button(("q-up", q_idx), Icon::ChevronUp, 12.0, 28.0, false, tokens)
+                    .tip("Move up", theme)
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         let _ = v_up.update(cx, |app, cx| {
@@ -241,6 +244,7 @@ fn render_queue_row_controls(
                     false,
                     tokens,
                 )
+                .tip("Move down", theme)
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     let _ = v_down.update(cx, |app, cx| {
@@ -251,6 +255,7 @@ fn render_queue_row_controls(
         })
         .child(
             borderless_icon_button(("q-rm", q_idx), Icon::Close, 12.0, 28.0, false, tokens)
+                .tip("Remove from queue", theme)
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     let _ = v_rm.update(cx, |app, cx| app.action_remove_queue_at(q_idx, cx));

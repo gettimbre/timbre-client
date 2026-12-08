@@ -180,7 +180,7 @@ impl Icon {
                 r##"<path d="M3.5 5.5h13M3.5 10h9M3.5 14.5h6M14 10.5l3.2 2-3.2 2z" fill="none" stroke="#ffffff" stroke-width="1.45"/>"##
             }
             Self::Lyrics => {
-                r##"<path d="M4 5.5h12M4 10h8.5M4 14.5h10.5" fill="none" stroke="#ffffff" stroke-width="1.6"/>"##
+                r##"<path d="M4.2 4.5h11.6a1.4 1.4 0 0 1 1.4 1.4v7a1.4 1.4 0 0 1-1.4 1.4H8.6l-3.4 2.6v-2.6H4.2a1.4 1.4 0 0 1-1.4-1.4v-7a1.4 1.4 0 0 1 1.4-1.4z" fill="none" stroke="#ffffff" stroke-width="1.4" stroke-linejoin="round"/><path d="M6.4 8.2h7.2M6.4 11h4.6" fill="none" stroke="#ffffff" stroke-width="1.35" stroke-linecap="round"/>"##
             }
             Self::Expand => {
                 r##"<path d="M12.5 4H16v3.5M16 4l-4.5 4.5M7.5 16H4v-3.5M4 16l4.5-4.5" fill="none" stroke="#ffffff" stroke-width="1.45"/>"##

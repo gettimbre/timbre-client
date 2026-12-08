@@ -49,6 +49,8 @@ pub struct AppViewState {
     pub reduce_motion: bool,
     /// Single authoritative active route for the main content stage.
     pub route: Route,
+    /// Bounded navigation back stack (capped at 32 routes).
+    pub nav_back: Vec<Route>,
     /// Whether the left sidebar is open.
     pub sidebar_open: bool,
     /// Whether the right Queue/Lyrics drawer is open.
@@ -108,6 +110,7 @@ impl Default for AppViewState {
             theme: ThemeMode::Mono,
             reduce_motion: false,
             route: Route::default(),
+            nav_back: Vec::new(),
             sidebar_open: true,
             right_drawer_open: false,
             right_tab: RightTab::Queue,
@@ -141,6 +144,28 @@ impl AppViewState {
     /// Active sidebar [`NavSection`] derived from [`Self::route`].
     pub const fn nav_section(&self) -> NavSection {
         self.route.section()
+    }
+
+    /// Push `prev` onto the bounded navigation back stack (cap 32, deduplicating adjacent).
+    pub fn push_nav_history(&mut self, prev: Route) {
+        const NAV_BACK_CAP: usize = 32;
+        if self.nav_back.last() == Some(&prev) || prev == self.route {
+            return;
+        }
+        if self.nav_back.len() >= NAV_BACK_CAP {
+            self.nav_back.remove(0);
+        }
+        self.nav_back.push(prev);
+    }
+
+    /// Pop the most recent route from the navigation back stack.
+    pub fn pop_nav_history(&mut self) -> Option<Route> {
+        self.nav_back.pop()
+    }
+
+    /// True when the topbar Back button should be shown.
+    pub fn can_go_back(&self) -> bool {
+        !self.nav_back.is_empty() || self.route.is_album_detail()
     }
 
     /// Apply a navigation route change: clears full-page recovery, closes

@@ -2,15 +2,19 @@
 //! metadata placeholder, and volume mute/slider group.
 
 use crate::app::TimbreApp;
+use crate::app::tooltip::TipExt;
 use crate::app::widgets::borderless_icon_button;
 use crate::icons::{Icon, icon};
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, div, prelude::*, px};
+use timbre_client_kernel::ThemeMode;
 
 pub(crate) fn render_mode_dot_button(
     id: &'static str,
     which: Icon,
+    tooltip: &'static str,
     active: bool,
+    theme: ThemeMode,
     tokens: &ThemeTokens,
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
@@ -21,7 +25,11 @@ pub(crate) fn render_mode_dot_button(
         .flex()
         .items_center()
         .justify_center()
-        .child(borderless_icon_button(id, which, 16.0, 32.0, active, tokens).on_click(on_click))
+        .child(
+            borderless_icon_button(id, which, 16.0, 32.0, active, tokens)
+                .tip(tooltip, theme)
+                .on_click(on_click),
+        )
         .when(active, |slot| {
             slot.child(
                 div()
@@ -66,25 +74,28 @@ pub(crate) fn render_idle_transport_meta(tokens: &ThemeTokens) -> AnyElement {
 pub(crate) fn render_volume_group(
     volume: f32,
     slider: impl IntoElement,
+    theme: ThemeMode,
     tokens: &ThemeTokens,
     cx: &mut Context<TimbreApp>,
 ) -> AnyElement {
-    let vol_icon = if volume <= 0.01 {
+    let muted = volume <= 0.01;
+    let vol_icon = if muted {
         Icon::VolumeMute
     } else {
         Icon::Volume
     };
+    let tip = if muted { "Unmute (M)" } else { "Mute (M)" };
     div()
         .flex()
         .items_center()
         .gap(px(6.0))
         .mr(px(6.0))
         .child(
-            borderless_icon_button("bar-vol-mute", vol_icon, 15.0, 32.0, false, tokens).on_click(
-                cx.listener(move |this, _, _, cx| {
+            borderless_icon_button("bar-vol-mute", vol_icon, 15.0, 32.0, false, tokens)
+                .tip(tip, theme)
+                .on_click(cx.listener(move |this, _, _, cx| {
                     this.action_toggle_mute(volume, cx);
-                }),
-            ),
+                })),
         )
         .child(slider)
         .into_any_element()

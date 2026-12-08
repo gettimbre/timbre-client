@@ -5,6 +5,7 @@
 use crate::app::TimbreApp;
 use crate::app::ellipsis::EllipsisExt;
 use crate::app::state::Route;
+use crate::app::tooltip::TipExt;
 use crate::app::widgets::borderless_icon_button;
 use crate::icons::{Icon, icon};
 use crate::theme::ThemeTokens;
@@ -250,6 +251,7 @@ impl TimbreApp {
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let theme = self.state.theme;
         let mut row = div().flex_shrink_0().flex().items_center().gap(px(2.0));
         if let Some(server_id) = self
             .state
@@ -273,6 +275,7 @@ impl TimbreApp {
                     self.state.connection.busy_connecting,
                     tokens,
                 )
+                .tip("Reconnect to server", theme)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.action_connect_saved(server_id.clone(), cx);
                 })),
@@ -288,6 +291,7 @@ impl TimbreApp {
                         self.state.connection.busy_syncing,
                         tokens,
                     )
+                    .tip("Sync library", theme)
                     .on_click(cx.listener(|this, _, _, cx| this.action_sync_now(cx))),
                 )
                 .child(
@@ -299,6 +303,7 @@ impl TimbreApp {
                         self.state.connection.busy_scanning,
                         tokens,
                     )
+                    .tip("Scan server folders", theme)
                     .on_click(cx.listener(|this, _, _, cx| this.action_trigger_scan(false, cx))),
                 );
         }
@@ -311,12 +316,14 @@ impl TimbreApp {
                 self.state.settings_open,
                 tokens,
             )
+            .tip("Settings (Ctrl+,)", theme)
             .on_click(cx.listener(|this, _, window, cx| {
                 this.toggle_settings(None, Some(window), cx);
             })),
         )
         .child(
             borderless_icon_button("sidebar-logout", Icon::Logout, 14.0, 28.0, false, tokens)
+                .tip("Sign out", theme)
                 .on_click(cx.listener(|this, _, window, cx| this.action_logout(window, cx))),
         )
         .into_any_element()

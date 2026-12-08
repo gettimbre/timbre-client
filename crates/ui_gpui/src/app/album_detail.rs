@@ -13,6 +13,7 @@ use crate::app::state::{
     LoadPhase, Route, format_album_footer_audio, format_album_runtime, format_track_count,
     join_meta_parts,
 };
+use crate::app::tooltip::TipExt;
 use crate::app::widgets::{empty_stage, primary_icon_button, square_icon_button};
 use crate::icons::Icon;
 use crate::smooth_scroll::smooth_scroll_div;
@@ -167,6 +168,7 @@ impl TimbreApp {
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let theme = self.state.theme;
         let album_fav = self.state.catalog.is_album_favorite(&album.id);
         let is_active_album = self
             .playback
@@ -206,7 +208,8 @@ impl TimbreApp {
             }
         };
         let shuffle_btn = {
-            let btn = square_icon_button("al-shf-btn", Icon::Shuffle, false, tokens);
+            let btn = square_icon_button("al-shf-btn", Icon::Shuffle, false, tokens)
+                .tip("Shuffle album", theme);
             if tracks_loaded {
                 btn.on_click(cx.listener(|this, _, _, cx| {
                     this.action_play_source(TrackListSource::AlbumDetail, 0, true, cx);
@@ -216,6 +219,47 @@ impl TimbreApp {
             }
         };
 
+        let fav_tip = if album_fav {
+            "Remove from favorites"
+        } else {
+            "Like album"
+        };
+        let dl_tip = if all_offline {
+            "Saved offline"
+        } else {
+            "Download album"
+        };
+        let fav_btn = square_icon_button(
+            "al-fav-btn",
+            if album_fav {
+                Icon::HeartFill
+            } else {
+                Icon::Heart
+            },
+            album_fav,
+            tokens,
+        )
+        .tip(fav_tip, theme)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.action_toggle_album_favorite(&aid_fav, cx);
+        }));
+        let dl_btn = (!self.state.connection.offline_mode).then(|| {
+            square_icon_button(
+                "al-dl-btn",
+                if all_offline {
+                    Icon::Check
+                } else {
+                    Icon::Download
+                },
+                all_offline || self.state.connection.busy_downloading,
+                tokens,
+            )
+            .tip(dl_tip, theme)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.action_download_album(aid_dl.clone(), cx);
+            }))
+        });
+
         div()
             .pt(px(12.0))
             .flex()
@@ -224,39 +268,8 @@ impl TimbreApp {
             .gap(px(8.0))
             .child(play_btn)
             .child(shuffle_btn)
-            .child(
-                square_icon_button(
-                    "al-fav-btn",
-                    if album_fav {
-                        Icon::HeartFill
-                    } else {
-                        Icon::Heart
-                    },
-                    album_fav,
-                    tokens,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.action_toggle_album_favorite(&aid_fav, cx);
-                })),
-            )
-            .when(!self.state.connection.offline_mode, |row| {
-                let dl_icon = if all_offline {
-                    Icon::Check
-                } else {
-                    Icon::Download
-                };
-                row.child(
-                    square_icon_button(
-                        "al-dl-btn",
-                        dl_icon,
-                        all_offline || self.state.connection.busy_downloading,
-                        tokens,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.action_download_album(aid_dl.clone(), cx);
-                    })),
-                )
-            })
+            .child(fav_btn)
+            .when_some(dl_btn, gpui::ParentElement::child)
             .into_any_element()
     }
 }

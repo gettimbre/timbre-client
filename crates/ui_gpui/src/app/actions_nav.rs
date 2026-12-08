@@ -33,12 +33,31 @@ impl TimbreApp {
             .trigger(10.0, 0.34, SEARCH_BODY_OMEGA, self.state.reduce_motion);
     }
 
-    /// Transition the main workspace stage to `next`, clearing full-page
-    /// recovery and transient overlays, arming stage motion, updating focus,
-    /// and syncing leaves.
+    /// Transition the main workspace stage to `next`, recording history,
+    /// clearing full-page recovery and transient overlays, arming stage motion,
+    /// updating focus, and syncing leaves.
     pub(crate) fn navigate(
         &mut self,
         next: Route,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        self.navigate_with_history(next, true, window, cx);
+    }
+
+    /// Navigate back through history (or return to Albums when on Album Detail).
+    pub(crate) fn go_back(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        if let Some(prev) = self.state.pop_nav_history() {
+            self.navigate_with_history(prev, false, window, cx);
+        } else if self.state.route.is_album_detail() {
+            self.navigate_with_history(Route::Albums { detail: None }, false, window, cx);
+        }
+    }
+
+    fn navigate_with_history(
+        &mut self,
+        next: Route,
+        record_history: bool,
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
@@ -47,6 +66,9 @@ impl TimbreApp {
         let next_idx = next.section().sidebar_index();
         let is_search = next == Route::Search;
         let changed = self.state.apply_route(next);
+        if changed && record_history {
+            self.state.push_nav_history(prev_route.clone());
+        }
         self.smooth_scrolls.cancel_all();
         self.state.search_motion.clear();
         if self.state.expand_mounted {
@@ -300,7 +322,7 @@ impl TimbreApp {
         } else if self.state.settings_open {
             self.toggle_settings(Some(false), Some(window), cx);
         } else if self.state.route.is_album_detail() {
-            self.navigate(Route::Albums { detail: None }, Some(window), cx);
+            self.go_back(Some(window), cx);
         } else {
             self.focus.focus(window);
             self.sync_leaf_views(cx);

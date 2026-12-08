@@ -5,7 +5,6 @@
 use crate::app::TimbreApp;
 use crate::app::drawer::{DRAWER_HEADER_HEIGHT_PX, DRAWER_NOW_STRIP_HEIGHT_PX};
 use crate::app::layout::{CARD_RIGHT_MARGIN_PX, COLLAPSED_SIDEBAR_GUTTER_PX, SIDEBAR_WIDTH_PX};
-use crate::app::state::Route;
 use crate::app::surface::content_surface;
 use crate::icons::{Icon, icon};
 use crate::theme::{ThemeTokens, palette_detail_wash_top};
@@ -366,26 +365,7 @@ impl TimbreApp {
     }
 
     fn render_workspace_topbar(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
-        let show_back =
-            self.state.recovery.full_page.is_none() && self.state.route.is_album_detail();
-        let back_btn = show_back.then(|| {
-            div()
-                .id("top-back-library")
-                .w(px(28.0))
-                .h(px(28.0))
-                .rounded(px(8.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(|s| s.bg(tokens.control_fill))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.navigate(Route::Albums { detail: None }, Some(window), cx);
-                }))
-                .child(icon(Icon::ChevronLeft, 16.0, tokens.ink_primary))
-                .into_any_element()
-        });
-
-        render_frameless_topbar_with_controls(back_btn, false, tokens, cx)
+        let left_slot = self.render_workspace_topbar_left(tokens, cx);
+        render_frameless_topbar_with_controls(left_slot, false, tokens, cx)
     }
 }

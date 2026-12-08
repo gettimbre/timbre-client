@@ -222,3 +222,63 @@ fn smooth_scroll_passes_through_fractional_windows_touchpad_deltas() {
     // After the continuous gesture ends (> 200 ms), discrete mouse wheel smoothing re-engages.
     assert!(scroll.should_smooth_lines(-3.0, t_pad + Duration::from_millis(250)));
 }
+
+#[test]
+fn overlay_scroll_thumb_hides_when_fit_and_maps_offsets_monotonically() {
+    use timbre_ui_gpui::scroll_thumb::thumb_geometry;
+    assert_eq!(thumb_geometry(600.0, 0.0, 0.0), None);
+    assert_eq!(thumb_geometry(600.0, 0.5, 0.0), None);
+
+    let (top0, h0) = thumb_geometry(600.0, 2_400.0, 0.0).expect("scrollable");
+    let (top_mid, h_mid) = thumb_geometry(600.0, 2_400.0, -1_200.0).expect("mid");
+    let (top_end, h_end) = thumb_geometry(600.0, 2_400.0, -2_400.0).expect("end");
+    assert!((h0 - h_mid).abs() < 1e-4 && (h0 - h_end).abs() < 1e-4);
+    assert!(h0 >= 28.0 && top0 < top_mid && top_mid < top_end);
+    assert!(top_end + h_end <= 600.0);
+}
+
+#[test]
+fn extended_shortcuts_support_latin_and_russian_and_respect_input_focus() {
+    use timbre_ui_gpui::app::state::{ShortcutAction, resolve_shortcut};
+    assert_eq!(
+        resolve_shortcut("b", true, false),
+        Some(ShortcutAction::ToggleSidebar)
+    );
+    assert_eq!(
+        resolve_shortcut("\u{0438}", true, true),
+        Some(ShortcutAction::ToggleSidebar)
+    );
+    assert_eq!(
+        resolve_shortcut(",", true, false),
+        Some(ShortcutAction::ToggleSettings)
+    );
+    assert_eq!(
+        resolve_shortcut("left", true, false),
+        Some(ShortcutAction::PrevTrack)
+    );
+    assert_eq!(
+        resolve_shortcut("right", true, false),
+        Some(ShortcutAction::NextTrack)
+    );
+    assert_eq!(
+        resolve_shortcut("up", true, false),
+        Some(ShortcutAction::VolumeUp)
+    );
+    assert_eq!(
+        resolve_shortcut("down", true, false),
+        Some(ShortcutAction::VolumeDown)
+    );
+    assert_eq!(
+        resolve_shortcut("m", false, false),
+        Some(ShortcutAction::ToggleMute)
+    );
+    assert_eq!(
+        resolve_shortcut("l", false, false),
+        Some(ShortcutAction::ToggleLike)
+    );
+    // Single-key and Ctrl+arrow shortcuts never steal editing keys when an input is focused.
+    assert_eq!(resolve_shortcut("m", false, true), None);
+    assert_eq!(resolve_shortcut("l", false, true), None);
+    assert_eq!(resolve_shortcut("left", true, true), None);
+    assert_eq!(resolve_shortcut("right", true, true), None);
+}
