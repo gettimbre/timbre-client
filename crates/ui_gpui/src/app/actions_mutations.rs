@@ -282,7 +282,7 @@ impl TimbreApp {
         .detach();
     }
 
-    pub(crate) fn persist_ui_prefs(&self) {
+    fn collect_ui_prefs(&self) -> UiPrefs {
         let pos_ms = if self.state.playback.loading_track_key.is_some() {
             self.state.playback.elapsed_secs.saturating_mul(1_000)
         } else {
@@ -304,11 +304,19 @@ impl TimbreApp {
             self.state.playback.selected_output_device_id.clone(),
         );
         session.reduce_motion = self.state.reduce_motion;
-        self.host.save_ui_prefs(&UiPrefs {
+        UiPrefs {
             servers: self.state.connection.saved_servers.clone(),
             last_server_id: server_id,
             session,
-        });
+        }
+    }
+
+    pub(crate) fn persist_ui_prefs(&self) {
+        self.host.save_ui_prefs(&self.collect_ui_prefs());
+    }
+
+    pub(crate) fn persist_ui_prefs_sync(&self) {
+        self.host.save_ui_prefs_sync(&self.collect_ui_prefs());
     }
 
     pub(crate) fn resolve_track_local(&self, id: &TrackId) -> Option<Track> {

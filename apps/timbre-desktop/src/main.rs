@@ -1,4 +1,5 @@
 //! Desktop binary composition root for Timbre.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod coalescing;
 mod events;
@@ -16,9 +17,11 @@ mod range_source;
 
 use events::DesktopLogger;
 use host::DesktopHost;
+use std::backtrace::Backtrace;
 use std::path::PathBuf;
 use std::sync::Arc;
 use timbre_client_kernel::{Level, LogValue, Logger};
+use timbre_ui_gpui::host::AppHost;
 
 fn default_data_dir() -> PathBuf {
     #[cfg(target_os = "windows")]
@@ -48,6 +51,32 @@ fn default_data_dir() -> PathBuf {
     std::env::temp_dir().join("timbre-client")
 }
 
+fn install_panic_hook(logger: Arc<dyn Logger>) {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let location = info
+            .location()
+            .map_or_else(|| "unknown".to_owned(), ToString::to_string);
+        let payload = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|s| (*s).to_owned())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "non-string panic payload".to_owned());
+        let bt = Backtrace::force_capture().to_string();
+        logger.emit(
+            Level::Error,
+            events::log_events::PANIC_RECORDED,
+            &[
+                ("location", location.as_str().log_value()),
+                ("message", payload.as_str().log_value()),
+                ("backtrace", bt.as_str().log_value()),
+            ],
+        );
+        default_hook(info);
+    }));
+}
+
 fn main() {
     #[cfg(feature = "spike")]
     if std::env::var_os("TIMBRE_SPIKE").is_some() {
@@ -55,11 +84,15 @@ fn main() {
         return;
     }
 
-    let logger: Arc<dyn Logger> = Arc::new(DesktopLogger);
     let data_dir = default_data_dir();
+    let logger: Arc<dyn Logger> = Arc::new(DesktopLogger::new(&data_dir));
+    install_panic_hook(Arc::clone(&logger));
     match DesktopHost::new(&data_dir, Arc::clone(&logger)) {
         Ok(desktop_host) => {
-            timbre_ui_gpui::run_app(Arc::new(desktop_host));
+            let desktop_host = Arc::new(desktop_host);
+            let app_host: Arc<dyn AppHost> = Arc::clone(&desktop_host) as Arc<dyn AppHost>;
+            timbre_ui_gpui::run_app(app_host);
+            desktop_host.shutdown();
         }
         Err(err) => {
             logger.emit(

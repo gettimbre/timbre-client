@@ -52,15 +52,18 @@ pub(crate) struct DesktopHost {
 
 impl Drop for DesktopHost {
     fn drop(&mut self) {
-        // Join local SQLite prefs writer so final settings are never truncated on exit;
-        // signal remote network writers without blocking shutdown on HTTP timeouts.
-        self.prefs_writer.shutdown();
-        self.play_queue_writer.signal_shutdown();
-        self.outbox_flusher.signal_shutdown();
+        self.shutdown();
     }
 }
 
 impl DesktopHost {
+    /// Flush pending local preference writes and signal remote writers to exit
+    /// without blocking shutdown on potentially slow HTTP transfers.
+    pub(crate) fn shutdown(&self) {
+        self.prefs_writer.shutdown();
+        self.play_queue_writer.signal_shutdown();
+        self.outbox_flusher.signal_shutdown();
+    }
     /// Initialize storage, OS keychain, coalescing background writers, and the
     /// dedicated-thread desktop audio pipeline (parking cleanly if no DAC exists).
     pub(crate) fn new(data_dir: &Path, logger: Arc<dyn Logger>) -> Fallible<Self> {
@@ -112,8 +115,15 @@ impl DesktopHost {
             Arc::clone(&logger),
         ));
         let prefs_storage = Arc::clone(&storage);
+        let prefs_logger = Arc::clone(&logger);
         let prefs_writer = CoalescingSlot::spawn("timbre-prefs-writer", move |rec| {
-            let _ = prefs_storage.save_client_prefs(&rec);
+            if let Err(err) = prefs_storage.save_client_prefs(&rec) {
+                prefs_logger.emit(
+                    Level::Warn,
+                    log_events::PREFS_WRITE_FAILED,
+                    &[("code", err.code.as_str().log_value())],
+                );
+            }
         });
         let play_queue_writer = CoalescingSlot::spawn(
             "timbre-queue-sync",

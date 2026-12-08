@@ -321,6 +321,11 @@ impl AppHost for DesktopHost {
         self.prefs_writer.enqueue(prefs::to_storage(ui_prefs));
     }
 
+    fn save_ui_prefs_sync(&self, ui_prefs: &UiPrefs) {
+        self.prefs_writer
+            .write_sync_override(prefs::to_storage(ui_prefs));
+    }
+
     fn logger(&self) -> Arc<dyn Logger> {
         Arc::clone(&self.logger)
     }

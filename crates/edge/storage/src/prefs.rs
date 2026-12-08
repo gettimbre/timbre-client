@@ -117,8 +117,12 @@ impl SqliteStorage {
     pub fn load_client_prefs(&self) -> Fallible<ClientPrefsRecord> {
         let path = self.root.join("client_prefs.json");
         match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map_err(|err| corrupt_err(format!("decoding client_prefs.json: {err}"))),
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|err| {
+                // Preserve unreadable prefs before a subsequent save overwrites them.
+                let backup = self.root.join("client_prefs.json.corrupt");
+                let _ = std::fs::copy(&path, &backup);
+                corrupt_err(format!("decoding client_prefs.json: {err}"))
+            }),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 Ok(ClientPrefsRecord::default())
             }
@@ -150,5 +154,32 @@ impl SqliteStorage {
             .map_err(|err| io_err("renaming client_prefs.json", &err))?;
         guard.disarm();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::SqliteStorage;
+    use std::sync::Arc;
+    use timbre_client_kernel::{Level, LogEvent, Logger, Value};
+
+    struct NoopLog;
+    impl Logger for NoopLog {
+        fn enabled(&self, _: Level, _: LogEvent) -> bool {
+            false
+        }
+        fn emit(&self, _: Level, _: LogEvent, _: &[(&'static str, Value<'_>)]) {}
+    }
+
+    #[test]
+    fn corrupt_client_prefs_is_backed_up_before_error() {
+        let dir = std::env::temp_dir().join(format!("timbre_prefs_corrupt_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let storage = SqliteStorage::new(&dir, Arc::new(NoopLog)).expect("storage");
+        std::fs::write(dir.join("client_prefs.json"), b"{not-json").expect("write");
+        assert!(storage.load_client_prefs().is_err());
+        let backup = std::fs::read_to_string(dir.join("client_prefs.json.corrupt")).expect("bak");
+        assert_eq!(backup, "{not-json");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

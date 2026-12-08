@@ -88,7 +88,7 @@ pub fn run_app(host: Arc<dyn AppHost>) {
                     let app_entity = cx.new(|cx| TimbreApp::new(window_host, window, cx));
                     let weak_close = app_entity.downgrade();
                     window.on_window_should_close(cx, move |_, cx| {
-                        let _ = weak_close.update(cx, |app, _| app.persist_ui_prefs());
+                        let _ = weak_close.update(cx, |app, _| app.persist_ui_prefs_sync());
                         true
                     });
                     app_entity

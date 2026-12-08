@@ -1,9 +1,15 @@
-//! Desktop composition root failure codes, log events, and stderr logger.
+//! Desktop composition root failure codes, log events, and rolling file + stderr logger.
 
+use std::fs::{self, File, OpenOptions};
 use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
 use timbre_client_kernel::{
     ClientFailure, FailureCode, Level, LogEvent, Logger, RecoveryKind, Value,
 };
+
+const MAX_LOG_BYTES: u64 = 2 * 1024 * 1024;
 
 /// Failure codes owned by `timbre-desktop`.
 pub(crate) mod failures {
@@ -72,10 +78,90 @@ pub(crate) mod log_events {
     pub(crate) const STREAM_FINISHED: LogEvent = LogEvent::new("desktop.stream_finished");
     /// Outbox mutation moved to dead-letter queue after 404 or 409.
     pub(crate) const OUTBOX_DEAD_LETTER: LogEvent = LogEvent::new("desktop.outbox_dead_letter");
+    /// Uncaught panic captured by the desktop panic hook.
+    pub(crate) const PANIC_RECORDED: LogEvent = LogEvent::new("desktop.panic_recorded");
+    /// Persisting local UI preferences failed.
+    pub(crate) const PREFS_WRITE_FAILED: LogEvent = LogEvent::new("desktop.prefs_write_failed");
 }
 
-/// Compact structured stderr logger for the desktop binary.
-pub(crate) struct DesktopLogger;
+struct LogFileState {
+    path: PathBuf,
+    prev_path: PathBuf,
+    file: Option<File>,
+    written_bytes: u64,
+}
+
+impl LogFileState {
+    fn open(data_dir: &Path) -> Self {
+        let log_dir = data_dir.join("logs");
+        let _ = fs::create_dir_all(&log_dir);
+        let path = log_dir.join("timbre.log");
+        let prev_path = log_dir.join("timbre.log.prev");
+        let mut state = Self {
+            path,
+            prev_path,
+            file: None,
+            written_bytes: 0,
+        };
+        state.reopen();
+        state
+    }
+
+    fn reopen(&mut self) {
+        let file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)
+            .ok();
+        self.written_bytes = file
+            .as_ref()
+            .and_then(|f| f.metadata().ok())
+            .map_or(0, |m| m.len());
+        self.file = file;
+    }
+
+    fn write_line(&mut self, line: &str) {
+        let next_bytes = self
+            .written_bytes
+            .saturating_add(u64::try_from(line.len()).unwrap_or(u64::MAX));
+        if next_bytes > MAX_LOG_BYTES {
+            self.file = None;
+            let _ = fs::remove_file(&self.prev_path);
+            let _ = fs::rename(&self.path, &self.prev_path);
+            self.reopen();
+        }
+        if self.file.is_none() {
+            self.reopen();
+        }
+        if let Some(file) = self.file.as_mut()
+            && file.write_all(line.as_bytes()).is_ok()
+        {
+            let _ = file.flush();
+            self.written_bytes = self
+                .written_bytes
+                .saturating_add(u64::try_from(line.len()).unwrap_or(0));
+        }
+    }
+}
+
+/// Compact structured rolling-file and stderr logger for the desktop binary.
+pub(crate) struct DesktopLogger {
+    file: Mutex<LogFileState>,
+}
+
+impl DesktopLogger {
+    pub(crate) fn new(data_dir: &Path) -> Self {
+        Self {
+            file: Mutex::new(LogFileState::open(data_dir)),
+        }
+    }
+}
+
+fn unix_secs_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
 
 impl Logger for DesktopLogger {
     fn enabled(&self, level: Level, _event: LogEvent) -> bool {
@@ -83,11 +169,43 @@ impl Logger for DesktopLogger {
     }
 
     fn emit(&self, level: Level, event: LogEvent, fields: &[(&'static str, Value<'_>)]) {
-        let mut stderr = std::io::stderr().lock();
-        let _ = write!(stderr, "[{level:?}] {}", event.as_str());
+        use std::fmt::Write as _;
+        let mut line = String::with_capacity(128);
+        let _ = write!(line, "{} [{level:?}] {}", unix_secs_now(), event.as_str());
         for (key, value) in fields {
-            let _ = write!(stderr, " {key}={value:?}");
+            let _ = write!(line, " {key}={value:?}");
         }
-        let _ = writeln!(stderr);
+        line.push('\n');
+
+        {
+            let mut stderr = std::io::stderr().lock();
+            let _ = stderr.write_all(line.as_bytes());
+        }
+        self.file
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .write_line(&line);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DesktopLogger, log_events};
+    use std::fs;
+    use timbre_client_kernel::{Level, LogValue, Logger};
+
+    #[test]
+    fn desktop_logger_persists_structured_lines_to_rolling_file() {
+        let dir = std::env::temp_dir().join(format!("timbre_log_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let logger = DesktopLogger::new(&dir);
+        logger.emit(
+            Level::Info,
+            log_events::HOST_STARTED,
+            &[("ok", true.log_value())],
+        );
+        let contents = fs::read_to_string(dir.join("logs").join("timbre.log")).expect("log file");
+        assert!(contents.contains("[Info] desktop.host_started ok=Bool(true)"));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

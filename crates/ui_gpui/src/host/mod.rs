@@ -356,6 +356,11 @@ pub trait AppHost: Send + Sync {
     /// Persist desktop UI preferences and saved server profiles.
     fn save_ui_prefs(&self, prefs: &UiPrefs);
 
+    /// Synchronously flush final desktop UI preferences before window teardown.
+    fn save_ui_prefs_sync(&self, prefs: &UiPrefs) {
+        self.save_ui_prefs(prefs);
+    }
+
     /// Borrow the structured application logger.
     fn logger(&self) -> Arc<dyn Logger>;
 }
