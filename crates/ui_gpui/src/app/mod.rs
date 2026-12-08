@@ -34,8 +34,10 @@ mod drawer_queue;
 mod drawer_queue_row;
 mod ellipsis;
 mod expand;
+mod expand_sheet;
 mod favorites;
 mod folders;
+mod hero_flight;
 mod init;
 mod init_leaves;
 pub mod layout;
@@ -47,6 +49,7 @@ mod recovery;
 mod recovery_tls;
 mod search;
 pub mod search_results;
+mod search_suggest;
 mod settings;
 mod sidebar;
 mod sidebar_nav;
@@ -65,6 +68,8 @@ mod window_chrome;
 
 use crate::app::art_cache::ArtGpuCache;
 use crate::app::cached_panes::{DrawerPaneView, OverlayHostView, SidebarPaneView, StagePaneView};
+use crate::app::expand_sheet::ExpandSheetView;
+use crate::app::hero_flight::{DetailCoverProbe, HeroFlightView};
 use crate::app::state::{AppViewState, Route, ShortcutAction, resolve_shortcut};
 use crate::app::text_input::TextInput;
 use crate::host::AppHost;
@@ -99,12 +104,16 @@ pub struct TimbreApp {
     pub(crate) stage_pane: Entity<StagePaneView>,
     pub(crate) drawer_pane: Entity<DrawerPaneView>,
     pub(crate) overlay_host: Entity<OverlayHostView>,
+    pub(crate) expand_sheet: Entity<ExpandSheetView>,
+    pub(crate) hero_flight_view: Entity<HeroFlightView>,
     pub(crate) sidebar_rail: Entity<RailView>,
     pub(crate) drawer_rail: Entity<RailView>,
     pub(crate) sidebar_nav_probe: Rc<Cell<SidebarNavProbe>>,
     pub(crate) drawer_tab_probe: Rc<Cell<DrawerTabProbe>>,
+    pub(crate) detail_cover_probe: Rc<Cell<DetailCoverProbe>>,
     pub(crate) measured_stage_width_px: Rc<Cell<Option<f32>>>,
     pub(crate) ambient: Entity<AmbientView>,
+    pub(crate) expand_ambient: Entity<AmbientView>,
     pub(crate) brand_sphere: Entity<SphereView>,
     pub(crate) onboarding_sphere: Entity<SphereView>,
     pub(crate) recovery_full_sphere: Entity<SphereView>,
@@ -303,10 +312,8 @@ impl Render for TimbreApp {
 
         // Keep the root div transparent so `AmbientGradientElement`'s straight-alpha
         // pixels let Windows Acrylic blur shine through smoothly.
-        let body = if connected && self.state.expand_open {
-            self.render_expand_shell(window, cx)
-        } else if connected {
-            self.render_connected_shell(&tokens, cx)
+        let body = if connected {
+            self.render_connected_layers(&tokens, cx)
         } else if let Some(full) = self.state.recovery.full_page.as_ref() {
             div()
                 .relative()

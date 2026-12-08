@@ -53,8 +53,7 @@ pub(crate) fn render_now_playing_card(
     tokens: &ThemeTokens,
     view: &WeakEntity<TimbreApp>,
 ) -> AnyElement {
-    let q_idx = row.q_idx;
-    let v_jump = view.clone();
+    let v_expand = view.clone();
     let cover = div()
         .w(px(40.0))
         .h(px(40.0))
@@ -96,12 +95,13 @@ pub(crate) fn render_now_playing_card(
         .px(px(10.0))
         .rounded(px(8.0))
         .bg(tokens.accent_soft_fill)
+        .hover(|s| s.bg(tokens.active_fill))
         .flex()
         .items_center()
         .gap(px(10.0))
         .cursor_pointer()
-        .on_click(move |_, _, cx| {
-            let _ = v_jump.update(cx, |app, cx| app.action_jump_queue(q_idx, cx));
+        .on_click(move |_, window, cx| {
+            let _ = v_expand.update(cx, |app, cx| app.toggle_expand(Some(true), window, cx));
         })
         .child(cover)
         .child(queue_text_col(&row.title, &row.subtitle, true, tokens))

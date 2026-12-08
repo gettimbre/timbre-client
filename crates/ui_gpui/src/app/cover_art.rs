@@ -96,6 +96,35 @@ pub(crate) fn render_cover_box_with_shadow(
     theme: ThemeMode,
     tokens: &ThemeTokens,
 ) -> Div {
+    render_cover_box_with_shadow_scale(
+        art,
+        album_id,
+        title,
+        size_px,
+        radius_px,
+        shadow_kind,
+        1.0,
+        theme,
+        tokens,
+    )
+}
+
+/// Render cover artwork with explicit [`CoverShadow`] scaled by `shadow_scale` (`0..=1`).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "cover rendering combines optional decoded GPU image, deterministic identity, sizing, scaled shadow, and theme"
+)]
+pub(crate) fn render_cover_box_with_shadow_scale(
+    art: Option<Arc<RenderImage>>,
+    album_id: &str,
+    title: &str,
+    size_px: f32,
+    radius_px: f32,
+    shadow_kind: CoverShadow,
+    shadow_scale: f32,
+    theme: ThemeMode,
+    tokens: &ThemeTokens,
+) -> Div {
     let mut frame = div()
         .w(px(size_px))
         .h(px(size_px))
@@ -103,7 +132,11 @@ pub(crate) fn render_cover_box_with_shadow(
         .rounded(px(radius_px))
         .relative();
 
-    if let Some(shadow) = cover_shadow(shadow_kind, theme) {
+    let scale = shadow_scale.clamp(0.0, 1.0);
+    if scale > 0.01
+        && let Some(mut shadow) = cover_shadow(shadow_kind, theme)
+    {
+        shadow.color = shadow.color.opacity(scale);
         frame = frame.shadow(vec![shadow]);
     }
 

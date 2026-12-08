@@ -4,13 +4,19 @@
 //! rebuild only on discrete state changes.
 
 use crate::app::TimbreApp;
-use gpui::{Context, Render, WeakEntity, Window, canvas, div, prelude::*, px};
+use crate::app::hero_flight::StageOriginProbe;
+use crate::app::motion::motion_wrap_fill;
+use gpui::{
+    Background, Context, Render, WeakEntity, Window, canvas, div, linear_color_stop,
+    linear_gradient, prelude::*, px,
+};
 use std::cell::Cell;
 use std::rc::Rc;
 #[cfg(all(test, feature = "spike"))]
 use std::sync::Arc;
 #[cfg(all(test, feature = "spike"))]
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
 /// Cached left sidebar pane wrapper observing `TimbreApp` state updates.
 pub(crate) struct SidebarPaneView {
@@ -43,11 +49,12 @@ impl Render for SidebarPaneView {
     }
 }
 
-/// Cached main workspace stage wrapper capturing live painted card width for
-/// responsive column grids.
+/// Cached main workspace stage wrapper capturing live painted card width and
+/// origin for responsive column grids and hero cover flight coordinates.
 pub(crate) struct StagePaneView {
     app: WeakEntity<TimbreApp>,
     measured_width_px: Rc<Cell<Option<f32>>>,
+    stage_origin: Rc<Cell<StageOriginProbe>>,
     #[cfg(all(test, feature = "spike"))]
     pub(crate) renders: Arc<AtomicU64>,
 }
@@ -56,10 +63,12 @@ impl StagePaneView {
     pub(crate) fn new(
         app: WeakEntity<TimbreApp>,
         measured_width_px: Rc<Cell<Option<f32>>>,
+        stage_origin: Rc<Cell<StageOriginProbe>>,
     ) -> Self {
         Self {
             app,
             measured_width_px,
+            stage_origin,
             #[cfg(all(test, feature = "spike"))]
             renders: Arc::new(AtomicU64::new(0)),
         }
@@ -75,12 +84,32 @@ impl Render for StagePaneView {
         };
         let stage = app_entity.update(cx, |app, cx| {
             let tokens = app.theme_tokens(cx);
-            app.render_main_stage(window, &tokens, cx)
+            let raw = app.render_main_stage(window, &tokens, cx);
+            let sample = app.state.stage_motion.sample(Instant::now());
+            let veil_bg: Background = if let Some((_, alpha)) = sample {
+                match app.album_detail_card_wash(&tokens, cx) {
+                    Some(wash_top) => linear_gradient(
+                        180.0,
+                        linear_color_stop(wash_top.opacity(alpha), 0.0),
+                        linear_color_stop(tokens.surface.opacity(alpha), 0.60),
+                    ),
+                    None => tokens.surface.opacity(alpha).into(),
+                }
+            } else {
+                gpui::transparent_black().into()
+            };
+            motion_wrap_fill(raw, sample, veil_bg, 11.0)
         });
         let width_slot = Rc::clone(&self.measured_width_px);
+        let origin_slot = Rc::clone(&self.stage_origin);
         let stage_weak = cx.weak_entity();
         let probe = canvas(
             move |bounds, _, cx| {
+                origin_slot.set(StageOriginProbe {
+                    valid: true,
+                    x: f32::from(bounds.origin.x),
+                    y: f32::from(bounds.origin.y),
+                });
                 let w = f32::from(bounds.size.width);
                 let prev = width_slot.get();
                 if w > 0.0 && prev.is_none_or(|p| (p - w).abs() >= 1.0) {

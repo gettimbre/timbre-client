@@ -199,13 +199,21 @@ impl TimbreApp {
         };
         Some(
             div()
+                .id("drawer-now-expand")
                 .h(px(DRAWER_NOW_STRIP_HEIGHT_PX))
-                .px(px(12.0))
+                .mx(px(4.0))
+                .px(px(8.0))
                 .py(px(8.0))
+                .rounded(px(8.0))
                 .flex_shrink_0()
                 .flex()
                 .items_center()
                 .gap(px(10.0))
+                .cursor_pointer()
+                .hover(|s| s.bg(tokens.hover_fill))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.toggle_expand(Some(true), window, cx);
+                }))
                 .child(render_cover_box(
                     cover_img,
                     track.album_id.as_str(),

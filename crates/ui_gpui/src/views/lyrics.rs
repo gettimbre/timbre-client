@@ -32,6 +32,7 @@ pub struct LyricsView {
     line_height_px: f32,
     intro_started: Option<Instant>,
     reduce_motion: bool,
+    hidden: bool,
     on_seek: Option<SeekCallback>,
     #[cfg(all(test, feature = "spike"))]
     renders: Arc<AtomicU64>,
@@ -83,6 +84,7 @@ impl LyricsView {
             line_height_px,
             intro_started: None,
             reduce_motion: false,
+            hidden: false,
             on_seek,
             #[cfg(all(test, feature = "spike"))]
             renders: Arc::new(AtomicU64::new(0)),
@@ -127,6 +129,15 @@ impl LyricsView {
         cx.notify();
     }
 
+    /// Pause repaint scheduling while fully occluded (for example beneath Expand).
+    pub fn set_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
+        if self.hidden == hidden {
+            return;
+        }
+        self.hidden = hidden;
+        cx.notify();
+    }
+
     /// Start the 180 ms Expand paint-time glyph fade-in (no-op under reduced motion).
     pub fn begin_intro(&mut self, now: Instant, cx: &mut Context<Self>) {
         if self.reduce_motion {
@@ -162,7 +173,8 @@ impl Render for LyricsView {
         )
         .typography(self.font_size_px, self.line_height_px)
         .intro_started(self.intro_started)
-        .reduce_motion(self.reduce_motion);
+        .reduce_motion(self.reduce_motion)
+        .hidden(self.hidden);
         if let Some(cb) = &self.on_seek {
             el = el.on_seek(Arc::clone(cb));
         }

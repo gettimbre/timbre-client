@@ -4,18 +4,18 @@
 
 use crate::app::TimbreApp;
 use crate::app::drawer::{DRAWER_HEADER_HEIGHT_PX, DRAWER_NOW_STRIP_HEIGHT_PX};
-use crate::app::expand::expand_backdrop;
 use crate::app::layout::{CARD_RIGHT_MARGIN_PX, COLLAPSED_SIDEBAR_GUTTER_PX, SIDEBAR_WIDTH_PX};
 use crate::app::state::Route;
 use crate::app::surface::content_surface;
 use crate::icons::{Icon, icon};
 use crate::theme::{ThemeTokens, palette_detail_wash_top};
 use crate::views::{cached_fill, cached_fixed, cached_fixed_h};
-use gpui::{
-    AnyElement, AnyView, Context, Hsla, Rgba, Window, WindowControlArea, div, prelude::*, px,
-};
+use gpui::{AnyElement, AnyView, Context, Hsla, Rgba, WindowControlArea, div, prelude::*, px};
 use timbre_client_core::RightTab;
 use timbre_client_kernel::ThemeMode;
+
+const WINDOW_CONTROLS_WIDTH_PX: f32 = 138.0;
+const TRANSPORT_BAR_HEIGHT_PX: f32 = 76.0;
 
 pub(crate) fn render_window_controls(
     tokens: &ThemeTokens,
@@ -105,6 +105,25 @@ pub(crate) fn render_frameless_topbar(
     tokens: &ThemeTokens,
     cx: &mut Context<TimbreApp>,
 ) -> AnyElement {
+    render_frameless_topbar_with_controls(left_slot, true, tokens, cx)
+}
+
+pub(crate) fn render_frameless_topbar_with_controls(
+    left_slot: Option<AnyElement>,
+    include_controls: bool,
+    tokens: &ThemeTokens,
+    cx: &mut Context<TimbreApp>,
+) -> AnyElement {
+    let right_slot = if include_controls {
+        render_window_controls(tokens, cx)
+    } else {
+        div()
+            .w(px(WINDOW_CONTROLS_WIDTH_PX))
+            .h(px(40.0))
+            .flex_shrink_0()
+            .into_any_element()
+    };
+
     div()
         .h(px(40.0))
         .w_full()
@@ -120,43 +139,67 @@ pub(crate) fn render_frameless_topbar(
                 .occlude()
                 .window_control_area(WindowControlArea::Drag),
         )
-        .child(render_window_controls(tokens, cx))
+        .child(right_slot)
         .into_any_element()
 }
 
 impl TimbreApp {
-    pub(crate) fn render_expand_shell(
+    /// Compose the full connected shell stack: persistent cached workspace,
+    /// animated Expand sheet layer, root bottom transport bar, and pinned
+    /// top-right OS caption buttons that never move or blink during Expand.
+    pub(crate) fn render_connected_layers(
         &self,
-        window: &Window,
+        tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (expand_theme, expand_pal) = self.expand_theme_and_palette(cx);
-        let transport_tokens = self.expand_tokens(cx);
-        let overlay = self.render_expand_overlay(window, cx).into_any_element();
+        let workspace = self.render_connected_workspace(tokens, cx);
+        let (bar_theme, bar_tokens) = if self.state.expand_bar_dark {
+            let (theme, _) = self.expand_theme_and_palette(cx);
+            (theme, self.expand_tokens(cx))
+        } else {
+            (self.state.theme, *tokens)
+        };
+        let controls_tokens = if self.state.expand_controls_dark {
+            self.expand_tokens(cx)
+        } else {
+            *tokens
+        };
         let transport_bar = self
-            .render_transport_bar_with_tokens(expand_theme, &transport_tokens, cx)
+            .render_transport_bar_with_tokens(bar_theme, &bar_tokens, cx)
             .into_any_element();
-        div()
+        let controls = render_window_controls(&controls_tokens, cx);
+
+        let mut stack = div()
             .relative()
             .size_full()
             .overflow_hidden()
-            .bg(expand_backdrop(expand_theme, expand_pal))
-            .flex()
-            .flex_col()
+            .child(workspace);
+
+        if self.state.expand_mounted {
+            stack = stack.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .overflow_hidden()
+                    .child(AnyView::from(self.expand_sheet.clone())),
+            );
+        }
+
+        stack
             .child(
                 div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .w_full()
-                    .overflow_hidden()
-                    .relative()
-                    .child(overlay),
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(px(TRANSPORT_BAR_HEIGHT_PX))
+                    .child(transport_bar),
             )
-            .child(transport_bar)
+            .child(div().absolute().top_0().right_0().child(controls))
             .into_any_element()
     }
 
-    pub(crate) fn render_connected_shell(
+    fn render_connected_workspace(
         &self,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
@@ -168,62 +211,67 @@ impl TimbreApp {
         let stage_cached = AnyView::from(self.stage_pane.clone())
             .cached(cached_fill())
             .into_any_element();
-        let card = content_surface(stage_cached, wash, self.state.theme, tokens);
+        let stage_host = if self.state.hero_flight.is_some() {
+            div()
+                .relative()
+                .size_full()
+                .min_w(px(0.0))
+                .min_h(px(0.0))
+                .overflow_hidden()
+                .child(stage_cached)
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .overflow_hidden()
+                        .child(AnyView::from(self.hero_flight_view.clone())),
+                )
+                .into_any_element()
+        } else {
+            stage_cached
+        };
+        let card = content_surface(stage_host, wash, self.state.theme, tokens);
         let right_drawer = self
             .state
             .right_drawer_open
             .then(|| self.render_drawer_slot(tokens));
-        let transport_bar = self
-            .render_transport_bar_with_tokens(self.state.theme, tokens, cx)
-            .into_any_element();
 
         div()
             .relative()
             .size_full()
+            .pb(px(TRANSPORT_BAR_HEIGHT_PX))
             .overflow_hidden()
             .flex()
-            .flex_col()
+            .when_some(sidebar, gpui::ParentElement::child)
             .child(
                 div()
                     .flex_1()
-                    .min_h(px(0.0))
-                    .w_full()
+                    .min_w(px(0.0))
+                    .h_full()
                     .overflow_hidden()
                     .flex()
-                    .when_some(sidebar, gpui::ParentElement::child)
+                    .flex_col()
+                    .child(topbar)
                     .child(
                         div()
                             .flex_1()
-                            .min_w(px(0.0))
-                            .h_full()
+                            .min_h(px(0.0))
+                            .w_full()
                             .overflow_hidden()
+                            .when(!sidebar_open, |row| row.pl(px(COLLAPSED_SIDEBAR_GUTTER_PX)))
                             .flex()
-                            .flex_col()
-                            .child(topbar)
                             .child(
                                 div()
                                     .flex_1()
-                                    .min_h(px(0.0))
-                                    .w_full()
-                                    .overflow_hidden()
-                                    .when(!sidebar_open, |row| {
-                                        row.pl(px(COLLAPSED_SIDEBAR_GUTTER_PX))
-                                    })
+                                    .min_w(px(0.0))
+                                    .h_full()
+                                    .mr(px(CARD_RIGHT_MARGIN_PX))
                                     .flex()
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w(px(0.0))
-                                            .h_full()
-                                            .mr(px(CARD_RIGHT_MARGIN_PX))
-                                            .flex()
-                                            .child(card),
-                                    )
-                                    .when_some(right_drawer, gpui::ParentElement::child),
-                            ),
+                                    .child(card),
+                            )
+                            .when_some(right_drawer, gpui::ParentElement::child),
                     ),
             )
-            .child(transport_bar)
             .into_any_element()
     }
 
@@ -288,7 +336,11 @@ impl TimbreApp {
         .into_any_element()
     }
 
-    fn album_detail_card_wash(&self, tokens: &ThemeTokens, cx: &Context<Self>) -> Option<Hsla> {
+    pub(crate) fn album_detail_card_wash(
+        &self,
+        tokens: &ThemeTokens,
+        cx: &Context<Self>,
+    ) -> Option<Hsla> {
         if self.state.theme != ThemeMode::Song
             || !self.state.route.is_album_detail()
             || self.state.recovery.full_page.is_some()
@@ -334,6 +386,6 @@ impl TimbreApp {
                 .into_any_element()
         });
 
-        render_frameless_topbar(back_btn, tokens, cx)
+        render_frameless_topbar_with_controls(back_btn, false, tokens, cx)
     }
 }

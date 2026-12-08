@@ -21,6 +21,8 @@ pub use helpers::{
 pub use selection::{LoadPhase, Selection};
 pub use substates::{ConnectionState, PendingTlsPrompt, PlaybackUiState, RecoveryUiState};
 
+use crate::app::hero_flight::HeroFlightState;
+use crate::app::motion::MotionSlot;
 use crate::host::derive_server_id;
 use timbre_client_core::{
     RecoveryContext, RecoveryRouter, RecoverySurface, RightTab, ToastRecovery,
@@ -54,8 +56,22 @@ pub struct AppViewState {
     pub right_tab: RightTab,
     /// Whether the full-viewport Expand lyrics/cover overlay is open.
     pub expand_open: bool,
+    /// Whether the Expand sheet view stays mounted (true while open or animating out).
+    pub expand_mounted: bool,
+    /// Whether the Expand sheet currently covers the bottom transport bar (`p >= 0.10`).
+    pub expand_bar_dark: bool,
+    /// Whether the Expand sheet currently covers the top caption buttons (`p >= 0.90`).
+    pub expand_controls_dark: bool,
     /// Whether the Audio & Settings popover is open.
     pub settings_open: bool,
+    /// Monotonically incremented on route changes to tag destination geometry probes.
+    pub route_gen: u64,
+    /// Active stage transition slot (tabs, Album Detail push/pop).
+    pub stage_motion: MotionSlot,
+    /// Active Search body transition slot (filter change, idle/results flip, refresh).
+    pub search_motion: MotionSlot,
+    /// Active shared-element album cover flight from gallery/search into Album Detail.
+    pub hero_flight: Option<HeroFlightState>,
     /// Mirrored catalog, derived indexes, favorites, and search cache.
     pub catalog: CatalogState,
     /// Stale-safe active Album Detail selection.
@@ -95,7 +111,14 @@ impl Default for AppViewState {
             right_drawer_open: false,
             right_tab: RightTab::Queue,
             expand_open: false,
+            expand_mounted: false,
+            expand_bar_dark: false,
+            expand_controls_dark: false,
             settings_open: false,
+            route_gen: 0,
+            stage_motion: MotionSlot::idle(),
+            search_motion: MotionSlot::idle(),
+            hero_flight: None,
             catalog: CatalogState::default(),
             selected_album: Selection::default(),
             selected_artist: Selection::default(),
@@ -124,6 +147,8 @@ impl AppViewState {
     pub fn apply_route(&mut self, next: Route) -> bool {
         let prev = std::mem::replace(&mut self.route, next);
         let changed = prev != self.route;
+        self.route_gen = self.route_gen.wrapping_add(1);
+        self.hero_flight = None;
         self.recovery.full_page = None;
         self.expand_open = false;
         self.settings_open = false;
@@ -217,6 +242,7 @@ impl AppViewState {
         let next_epoch = self.session_epoch.wrapping_add(1);
         let theme = self.theme;
         let reduce_motion = self.reduce_motion;
+        let suggested_seed = self.catalog.suggested_seed.wrapping_add(1).max(1);
         let saved_servers = std::mem::take(&mut self.connection.saved_servers);
         let output_devices = std::mem::take(&mut self.playback.output_devices);
         let selected_output_device_id = self.playback.selected_output_device_id.take();
@@ -224,6 +250,10 @@ impl AppViewState {
             session_epoch: next_epoch,
             theme,
             reduce_motion,
+            catalog: CatalogState {
+                suggested_seed,
+                ..CatalogState::default()
+            },
             connection: ConnectionState {
                 saved_servers,
                 ..ConnectionState::default()
@@ -261,6 +291,12 @@ impl AppViewState {
         match RecoveryRouter::route(failure, &ctx) {
             RecoverySurface::FullPage(full) => {
                 self.expand_open = false;
+                self.expand_mounted = false;
+                self.expand_bar_dark = false;
+                self.expand_controls_dark = false;
+                self.hero_flight = None;
+                self.stage_motion.clear();
+                self.search_motion.clear();
                 self.settings_open = false;
                 self.needs_root_focus = true;
                 self.recovery.full_page = Some(full);

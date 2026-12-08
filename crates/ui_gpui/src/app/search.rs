@@ -4,6 +4,7 @@
 
 use crate::app::TimbreApp;
 use crate::app::layout::content_card_inner_width;
+use crate::app::motion::motion_wrap_flow;
 use crate::app::search_results::ensure_cached_search;
 use crate::app::state::SearchFilter;
 use crate::app::surface::card_page_header;
@@ -12,8 +13,10 @@ use crate::icons::{Icon, icon};
 use crate::theme::ThemeTokens;
 use crate::views::cached_fixed;
 use gpui::{
-    AnyElement, AnyView, Context, FontWeight, MouseButton, Window, div, hsla, point, prelude::*, px,
+    AnyElement, AnyView, Background, Context, FontWeight, MouseButton, Window, div, hsla, point,
+    prelude::*, px,
 };
+use std::time::Instant;
 use timbre_client_kernel::ThemeMode;
 
 impl TimbreApp {
@@ -30,11 +33,17 @@ impl TimbreApp {
         let search_box = self.render_search_box(&trimmed, window, tokens, cx);
         let filter_tabs = self.render_search_tabs(tokens, cx);
 
-        let body = if trimmed.is_empty() && !has_filter {
-            self.render_search_idle_card(tokens)
+        let raw_body = if trimmed.is_empty() && !has_filter {
+            self.render_search_suggested(tokens, cx)
         } else {
             self.render_search_results(&trimmed, window, tokens, cx)
         };
+        let sample = self.state.search_motion.sample(Instant::now());
+        let veil_bg: Background = sample.map_or_else(
+            || gpui::transparent_black().into(),
+            |(_, alpha)| tokens.surface.opacity(alpha).into(),
+        );
+        let body = motion_wrap_flow(raw_body, sample, veil_bg, 8.0);
 
         div()
             .size_full()
@@ -122,10 +131,14 @@ impl TimbreApp {
                         tokens,
                     )
                     .on_click(cx.listener(|this, _, window, cx| {
+                        let was_non_empty = !this.state.search_query.trim().is_empty();
                         this.state.search_query.clear();
                         this.state.catalog.cached_search = None;
                         this.search_input
                             .update(cx, |input, cx| input.set_value("", cx));
+                        if was_non_empty {
+                            this.trigger_search_motion();
+                        }
                         let handle = this.search_input.read(cx).focus_handle().clone();
                         handle.focus(window);
                         this.sync_leaf_views(cx);
@@ -146,7 +159,7 @@ impl TimbreApp {
         box_el.into_any_element()
     }
 
-    fn render_search_idle_card(&self, tokens: &ThemeTokens) -> AnyElement {
+    pub(crate) fn render_search_idle_card(&self, tokens: &ThemeTokens) -> AnyElement {
         div()
             .w_full()
             .pt(px(136.0))
@@ -203,10 +216,13 @@ impl TimbreApp {
             row = row.child(
                 text_tab(("srch-pill", idx), label, active, tokens).on_click(cx.listener(
                     move |this, _, _, cx| {
-                        this.state.search_filter = target.clone();
-                        this.state.catalog.cached_search = None;
-                        this.search_scroll.set_offset(point(px(0.0), px(0.0)));
-                        cx.notify();
+                        if this.state.search_filter != target {
+                            this.state.search_filter = target.clone();
+                            this.state.catalog.cached_search = None;
+                            this.search_scroll.set_offset(point(px(0.0), px(0.0)));
+                            this.trigger_search_motion();
+                            cx.notify();
+                        }
                     },
                 )),
             );
@@ -249,6 +265,7 @@ impl TimbreApp {
                         this.state.catalog.cached_search = None;
                         this.search_input
                             .update(cx, |input, cx| input.set_value("", cx));
+                        this.trigger_search_motion();
                         this.sync_leaf_views(cx);
                         cx.notify();
                     }),

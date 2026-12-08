@@ -62,6 +62,7 @@ pub struct SpringLyricsElement {
     line_height_px: f32,
     intro_started: Option<Instant>,
     reduce_motion: bool,
+    hidden: bool,
     on_seek: Option<SeekCallback>,
 }
 
@@ -84,6 +85,7 @@ impl SpringLyricsElement {
             line_height_px: 48.0,
             intro_started: None,
             reduce_motion: false,
+            hidden: false,
             on_seek: None,
         }
     }
@@ -107,6 +109,13 @@ impl SpringLyricsElement {
     #[must_use]
     pub fn reduce_motion(mut self, reduce: bool) -> Self {
         self.reduce_motion = reduce;
+        self
+    }
+
+    /// Pause repaint scheduling while fully occluded beneath Expand.
+    #[must_use]
+    pub fn hidden(mut self, hidden: bool) -> Self {
+        self.hidden = hidden;
         self
     }
 
@@ -304,10 +313,12 @@ impl SpringLyricsElement {
         let spring_moving = !self.reduce_motion
             && (state.spring.velocity().abs() > 0.01
                 || (target_scroll - state.spring.position()).abs() > 0.05);
-        if spring_moving || intro_active {
-            window.request_animation_frame();
-        } else if synced && snap.state == PlaybackState::Playing {
-            schedule_repaint(window, cx, &state.scheduled, now + LYRICS_FRAME_INTERVAL);
+        if !self.hidden {
+            if spring_moving || intro_active {
+                window.request_animation_frame();
+            } else if synced && snap.state == PlaybackState::Playing {
+                schedule_repaint(window, cx, &state.scheduled, now + LYRICS_FRAME_INTERVAL);
+            }
         }
         targets
     }

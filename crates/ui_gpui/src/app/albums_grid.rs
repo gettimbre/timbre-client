@@ -11,9 +11,11 @@ use crate::app::state::format_track_count;
 use crate::icons::{Icon, icon};
 use crate::theme::ThemeTokens;
 use gpui::{
-    AnyElement, Context, FontWeight, RenderImage, Rgba, WeakEntity, Window, div, hsla, prelude::*,
-    px, uniform_list,
+    AnyElement, Bounds, Context, FontWeight, Pixels, RenderImage, Rgba, WeakEntity, Window, canvas,
+    div, hsla, prelude::*, px, uniform_list,
 };
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 use timbre_client_kernel::{Album, PlaybackState, ThemeMode};
 
@@ -142,6 +144,8 @@ pub(crate) fn render_gallery_album_card(
         args.album.display_artist.clone()
     };
 
+    let cover_bounds = Rc::new(Cell::new(None::<Bounds<Pixels>>));
+    let probe_bounds = Rc::clone(&cover_bounds);
     let cover = render_cover_box(
         args.art.clone(),
         args.album.id.as_str(),
@@ -151,6 +155,14 @@ pub(crate) fn render_gallery_album_card(
         false,
         args.theme,
         args.tokens,
+    )
+    .child(
+        canvas(
+            move |bounds, _, _| probe_bounds.set(Some(bounds)),
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .inset_0(),
     )
     .child(
         div()
@@ -173,8 +185,9 @@ pub(crate) fn render_gallery_album_card(
         .gap(px(8.0))
         .cursor_pointer()
         .on_click(move |_, window, cx| {
+            let src = cover_bounds.get();
             let _ = v_click.update(cx, |app, cx| {
-                app.open_album(aid.clone(), Some(window), cx);
+                app.open_album_from(aid.clone(), src, 8.0, Some(window), cx);
             });
         })
         .child(cover)

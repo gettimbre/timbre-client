@@ -32,7 +32,7 @@ pub use recovery::{
     BannerRecovery, FullPageRecovery, RecoveryAction, RecoveryContext, RecoveryRouter,
     RecoverySurface, TlsDialogRecovery, ToastRecovery,
 };
-pub use search::{SearchEntry, SearchHit, SearchIndex, fold_text};
+pub use search::{SearchEntry, SearchHit, SearchIndex, fold_text, suggest_tracks};
 pub use sphere::{SphereProjector, SphereQuad};
 pub use sync::{
     DEFAULT_MAX_RESETS_PER_DOMAIN, DEFAULT_MAX_SYNC_PAGES, DEFAULT_SYNC_PAGE_LIMIT, SyncConfig,

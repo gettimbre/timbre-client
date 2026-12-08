@@ -5,7 +5,7 @@ use crate::app::state::{AlbumFilter, SearchFilter, TrackSort};
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
-use timbre_client_core::{SearchIndex, fold_text};
+use timbre_client_core::{SearchIndex, fold_text, suggest_tracks};
 use timbre_client_kernel::{
     Album, AlbumId, AlbumSort, ArtId, Artist, FavoriteKind, LibraryRoot, PlaylistSummary,
     SearchEntry, Track, TrackId, catalog_sort_key,
@@ -112,6 +112,12 @@ pub struct CatalogState {
     pub queue_tracks: Vec<Track>,
     /// Memoized Queue drawer display rows for `(queue_generation, library_epoch)`.
     pub cached_queue_rows: Option<CachedQueueRows>,
+    /// Deterministic seed controlling the Search idle suggested-tracks order.
+    pub suggested_seed: u64,
+    /// `library_epoch` when [`Self::suggested_track_ids`] was last generated.
+    pub suggested_epoch: u64,
+    /// Cached album-diverse track ids suggested when Search query is empty.
+    pub suggested_track_ids: Vec<TrackId>,
 }
 
 impl Default for CatalogState {
@@ -146,6 +152,9 @@ impl Default for CatalogState {
             cached_search: None,
             queue_tracks: Vec::new(),
             cached_queue_rows: None,
+            suggested_seed: 1,
+            suggested_epoch: u64::MAX,
+            suggested_track_ids: Vec::new(),
         }
     }
 }
@@ -236,6 +245,24 @@ impl CatalogState {
         self.library_epoch = self.library_epoch.wrapping_add(1);
         self.cached_search = None;
         self.cached_queue_rows = None;
+    }
+
+    /// Ensure [`Self::suggested_track_ids`] is populated for the current catalog.
+    pub fn ensure_suggested_tracks(&mut self) {
+        if self.suggested_epoch == self.library_epoch
+            && (!self.suggested_track_ids.is_empty() || self.tracks.is_empty())
+        {
+            return;
+        }
+        self.suggested_track_ids = suggest_tracks(&self.tracks, self.suggested_seed, 15);
+        self.suggested_epoch = self.library_epoch;
+    }
+
+    /// Advance the suggestion seed and regenerate [`Self::suggested_track_ids`].
+    pub fn refresh_suggested_tracks(&mut self) {
+        self.suggested_seed = self.suggested_seed.wrapping_add(1).max(1);
+        self.suggested_track_ids = suggest_tracks(&self.tracks, self.suggested_seed, 15);
+        self.suggested_epoch = self.library_epoch;
     }
 }
 

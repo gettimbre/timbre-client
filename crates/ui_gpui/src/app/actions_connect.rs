@@ -32,6 +32,17 @@ impl TimbreApp {
             return;
         }
         self.state.reduce_motion = reduce;
+        if reduce {
+            self.state.stage_motion.clear();
+            self.state.search_motion.clear();
+            self.state.hero_flight = None;
+            let open = self.state.expand_open;
+            self.state.expand_mounted = self
+                .expand_sheet
+                .update(cx, |sheet, cx| sheet.set_open(open, true, cx));
+            self.state.expand_bar_dark = open;
+            self.state.expand_controls_dark = open;
+        }
         self.sync_leaf_views(cx);
         self.persist_ui_prefs();
         cx.notify();

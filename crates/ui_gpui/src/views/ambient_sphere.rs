@@ -11,6 +11,7 @@ use timbre_client_kernel::{SmokedPalette, SphereMode, ThemeMode};
 
 /// Dedicated leaf view hosting `AmbientGradientElement`.
 pub struct AmbientView {
+    id: SharedString,
     theme: ThemeMode,
     song_palette: Option<SmokedPalette>,
     animate: bool,
@@ -20,9 +21,20 @@ pub struct AmbientView {
 }
 
 impl AmbientView {
-    /// Create an ambient background leaf view.
+    /// Create an ambient background leaf view with the default root id.
     pub fn new(theme: ThemeMode, song_palette: Option<SmokedPalette>, animate: bool) -> Self {
+        Self::with_id("ambient-bg", theme, song_palette, animate)
+    }
+
+    /// Create an ambient background leaf view with an explicit element id.
+    pub fn with_id(
+        id: impl Into<SharedString>,
+        theme: ThemeMode,
+        song_palette: Option<SmokedPalette>,
+        animate: bool,
+    ) -> Self {
         Self {
+            id: id.into(),
             theme,
             song_palette,
             animate,
@@ -67,7 +79,7 @@ impl Render for AmbientView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(all(test, feature = "spike"))]
         self.renders.fetch_add(1, Ordering::Relaxed);
-        AmbientGradientElement::new("ambient-bg", self.theme, self.song_palette)
+        AmbientGradientElement::new(self.id.clone(), self.theme, self.song_palette)
             .animate(self.animate)
             .snap_palette(self.snap_palette)
     }

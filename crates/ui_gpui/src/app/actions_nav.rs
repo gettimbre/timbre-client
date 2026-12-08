@@ -2,65 +2,19 @@
 //! teardown, epoch-scoped background tasks, and audio device enumeration.
 
 use crate::app::TimbreApp;
+use crate::app::expand_sheet::ExpandSheetView;
+use crate::app::hero_flight::{HeroFlightState, find_known_album};
 use crate::app::layout::shift_stage_width_for_drawer;
+use crate::app::motion::{
+    SEARCH_BODY_OMEGA, STAGE_ALBUM_BACK_OMEGA, STAGE_ALBUM_OPEN_OMEGA, STAGE_TAB_OMEGA,
+};
 use crate::app::state::Route;
-use crate::host::AppHost;
-use gpui::{Context, ScrollStrategy, Window, point, px};
-use std::sync::Arc;
-use std::time::Instant;
+use gpui::{Bounds, Context, Pixels, ScrollStrategy, Window, point, px};
+use std::time::{Duration, Instant};
 use timbre_client_core::RightTab;
 use timbre_client_kernel::AlbumId;
 
 impl TimbreApp {
-    /// Run `work` on GPUI's background executor and apply the result only if
-    /// `state.session_epoch` has not changed since the task was spawned.
-    pub(crate) fn spawn_scoped<T, Work, Apply>(
-        &self,
-        work: Work,
-        apply: Apply,
-        cx: &mut Context<Self>,
-    ) where
-        T: Send + 'static,
-        Work: FnOnce(Arc<dyn AppHost>) -> T + Send + 'static,
-        Apply: FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
-    {
-        let epoch = self.state.session_epoch;
-        let host = Arc::clone(&self.host);
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { work(host) })
-                .await;
-            let _ = this.update(cx, |app, cx| {
-                if app.state.session_epoch != epoch {
-                    return;
-                }
-                apply(app, result, cx);
-            });
-        })
-        .detach();
-    }
-
-    /// Enumerate host audio output devices on a background thread.
-    pub(crate) fn spawn_device_enum(&self, notify_always: bool, cx: &mut Context<Self>) {
-        let host = Arc::clone(&self.host);
-        cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(async move { host.list_output_devices() })
-                .await;
-            if let Ok(devs) = res {
-                let _ = this.update(cx, |app, cx| {
-                    app.state.playback.output_devices = devs;
-                    if notify_always || app.state.settings_open {
-                        cx.notify();
-                    }
-                });
-            }
-        })
-        .detach();
-    }
-
     /// Synchronize the vertical sidebar accent rail with the current route and
     /// full-page recovery visibility.
     pub(crate) fn sync_sidebar_rail(&self, now: Instant, cx: &mut Context<Self>) {
@@ -71,16 +25,59 @@ impl TimbreApp {
             .update(cx, |rail, cx| rail.set_sidebar_row(row, now, cx));
     }
 
+    /// Arm a short spring-slide + surface veil for the Search body (filter tab
+    /// switches, suggested/results phase flips, and Refresh, never per keystroke).
+    pub(crate) fn trigger_search_motion(&mut self) {
+        self.state
+            .search_motion
+            .trigger(10.0, 0.34, SEARCH_BODY_OMEGA, self.state.reduce_motion);
+    }
+
     /// Transition the main workspace stage to `next`, clearing full-page
-    /// recovery and transient overlays, updating focus, and syncing leaves.
+    /// recovery and transient overlays, arming stage motion, updating focus,
+    /// and syncing leaves.
     pub(crate) fn navigate(
         &mut self,
         next: Route,
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
+        let prev_route = self.state.route.clone();
+        let prev_idx = prev_route.section().sidebar_index();
+        let next_idx = next.section().sidebar_index();
         let is_search = next == Route::Search;
-        self.state.apply_route(next);
+        let changed = self.state.apply_route(next);
+        self.state.search_motion.clear();
+        if self.state.expand_mounted {
+            let reduce = self.state.reduce_motion;
+            self.state.expand_mounted = self
+                .expand_sheet
+                .update(cx, |sheet, cx| sheet.set_open(false, reduce, cx));
+            if !self.state.expand_mounted {
+                self.state.expand_bar_dark = false;
+                self.state.expand_controls_dark = false;
+            }
+        }
+        if changed {
+            let reduce = self.state.reduce_motion;
+            if self.state.route.is_album_detail() {
+                self.state
+                    .stage_motion
+                    .trigger(16.0, 0.42, STAGE_ALBUM_OPEN_OMEGA, reduce);
+            } else if prev_route.is_album_detail() {
+                self.state
+                    .stage_motion
+                    .trigger(-12.0, 0.35, STAGE_ALBUM_BACK_OMEGA, reduce);
+            } else {
+                let dy = match (prev_idx, next_idx) {
+                    (Some(a), Some(b)) if b < a => -10.0,
+                    _ => 10.0,
+                };
+                self.state
+                    .stage_motion
+                    .trigger(dy, 0.36, STAGE_TAB_OMEGA, reduce);
+            }
+        }
         self.expand_lyrics.update(cx, |v, _| v.clear_intro());
         if let Some(win) = window {
             if is_search {
@@ -97,10 +94,23 @@ impl TimbreApp {
         cx.notify();
     }
 
-    /// Navigate to Album Detail for `album_id` and hydrate its track list.
+    /// Navigate to Album Detail for `album_id` without a source cover rect.
     pub(crate) fn open_album(
         &mut self,
         album_id: AlbumId,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_album_from(album_id, None, 8.0, window, cx);
+    }
+
+    /// Navigate to Album Detail for `album_id`, launching a shared-element
+    /// hero cover flight when `src_bounds` is known and motion is enabled.
+    pub(crate) fn open_album_from(
+        &mut self,
+        album_id: AlbumId,
+        src_bounds: Option<Bounds<Pixels>>,
+        src_radius: f32,
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
@@ -111,10 +121,44 @@ impl TimbreApp {
             window,
             cx,
         );
+        if !self.state.reduce_motion
+            && let Some(bounds) = src_bounds
+            && let Some(album) = find_known_album(&self.state, &album_id)
+        {
+            self.state.hero_flight = Some(HeroFlightState::new(
+                album.id.clone(),
+                album.name.clone(),
+                album.cover_art_id.clone(),
+                self.state.route_gen,
+                bounds,
+                src_radius,
+            ));
+            self.hero_flight_view.update(cx, |_, cx| cx.notify());
+            cx.notify();
+        }
         self.action_select_album(album_id, cx);
     }
 
-    /// Toggle or explicitly set the full-viewport Expand overlay.
+    /// Update transport-bar and caption-button polarity when the rising or
+    /// falling Expand sheet crosses their vertical bands.
+    pub(crate) fn sync_expand_chrome_polarity(
+        &mut self,
+        bar_dark: bool,
+        controls_dark: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.expand_bar_dark == bar_dark
+            && self.state.expand_controls_dark == controls_dark
+        {
+            return;
+        }
+        self.state.expand_bar_dark = bar_dark;
+        self.state.expand_controls_dark = controls_dark;
+        self.sync_leaf_views(cx);
+        cx.notify();
+    }
+
+    /// Toggle or explicitly set the full-viewport Expand sheet.
     pub(crate) fn toggle_expand(
         &mut self,
         open: Option<bool>,
@@ -126,11 +170,26 @@ impl TimbreApp {
             return;
         }
         let was_open = self.state.expand_open;
+        let was_mounted = self.state.expand_mounted;
+        let reduce = self.state.reduce_motion;
         self.state.expand_open = next;
         self.state.settings_open = false;
-        if !was_open && next {
+        self.state.expand_mounted = self
+            .expand_sheet
+            .update(cx, |sheet, cx| sheet.set_open(next, reduce, cx));
+        if reduce {
+            self.state.expand_bar_dark = next;
+            self.state.expand_controls_dark = next;
+        } else if !self.state.expand_mounted {
+            self.state.expand_bar_dark = false;
+            self.state.expand_controls_dark = false;
+        }
+        if !was_open && !was_mounted && next {
+            // Delay the 180ms glyph fade slightly so lyrics arrive cleanly as
+            // the rising sheet nears the top without blinking.
+            let intro_start = Instant::now() + Duration::from_millis(120);
             self.expand_lyrics
-                .update(cx, |v, cx| v.begin_intro(Instant::now(), cx));
+                .update(cx, |v, cx| v.begin_intro(intro_start, cx));
         } else if was_open && !next {
             self.expand_lyrics.update(cx, |v, _| v.clear_intro());
         }
@@ -144,7 +203,13 @@ impl TimbreApp {
         let now = Instant::now();
         let was_open = self.state.right_drawer_open;
         let was_visible = was_open && !self.state.expand_open;
+        let reduce = self.state.reduce_motion;
         self.state.expand_open = false;
+        if self.state.expand_mounted {
+            self.state.expand_mounted = self
+                .expand_sheet
+                .update(cx, |sheet, cx| sheet.set_open(false, reduce, cx));
+        }
         self.expand_lyrics.update(cx, |v, _| v.clear_intro());
         if was_visible && self.state.right_tab == tab {
             self.state.right_drawer_open = false;
@@ -284,6 +349,7 @@ impl TimbreApp {
         if let Some(win) = window {
             self.focus.focus(win);
         }
+        self.expand_sheet.update(cx, ExpandSheetView::snap_closed);
         self.expand_lyrics.update(cx, |v, _| v.clear_intro());
         self.sync_sidebar_rail(Instant::now(), cx);
         self.sync_leaf_views(cx);

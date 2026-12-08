@@ -307,7 +307,7 @@ impl TimbreApp {
     pub(crate) fn action_set_volume(&mut self, volume: f32, cx: &mut Context<Self>) {
         let clamped = self.playback.set_volume(volume);
         self.host.set_volume(clamped);
-        let bar_theme = if self.state.expand_open {
+        let bar_theme = if self.state.expand_bar_dark {
             self.expand_theme_and_palette(cx).0
         } else {
             self.state.theme

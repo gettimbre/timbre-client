@@ -100,13 +100,22 @@ impl TimbreApp {
                     .flex_col()
                     .gap(px(1.0))
                     .child(
-                        div()
-                            .w_full()
-                            .min_w(px(0.0))
-                            .text_size(px(13.5))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(tokens.ink_primary)
-                            .child_ellipsis(track.title.clone()),
+                        div().w_full().min_w(px(0.0)).flex().child(
+                            div()
+                                .id("bar-title-expand")
+                                .max_w_full()
+                                .min_w(px(0.0))
+                                .flex_shrink()
+                                .text_size(px(13.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(tokens.ink_primary)
+                                .cursor_pointer()
+                                .hover(gpui::Styled::underline)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.toggle_expand(None, window, cx);
+                                }))
+                                .child_ellipsis(track.title.clone()),
+                        ),
                     )
                     .child(
                         div()

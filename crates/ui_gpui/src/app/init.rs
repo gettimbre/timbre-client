@@ -2,10 +2,13 @@
 //! text inputs, GPU texture release hooks, artwork subscriptions, and polling.
 
 use crate::app::TimbreApp;
+use crate::app::actions_playback::unix_now_ms;
 use crate::app::art_cache::{ArtGpuCache, ArtLoaded};
 use crate::app::cached_panes::{DrawerPaneView, OverlayHostView, SidebarPaneView, StagePaneView};
+use crate::app::expand_sheet::ExpandSheetView;
+use crate::app::hero_flight::{DetailCoverProbe, HeroFlightView, StageOriginProbe};
 use crate::app::init_leaves::{InputEntities, create_inputs, create_leaf_views};
-use crate::app::state::{AppViewState, ConnectionState, PlaybackUiState};
+use crate::app::state::{AppViewState, CatalogState, ConnectionState, PlaybackUiState};
 use crate::app::text_input::EscapeCallback;
 use crate::host::{AppHost, UiPrefs};
 use crate::theme::tokens_for;
@@ -36,10 +39,10 @@ impl TimbreApp {
         let measured_stage_width_px = Rc::new(Cell::new(None));
         let sidebar_nav_probe = Rc::new(Cell::new(SidebarNavProbe::default()));
         let drawer_tab_probe = Rc::new(Cell::new(DrawerTabProbe::default()));
+        let stage_origin_probe = Rc::new(Cell::new(StageOriginProbe::default()));
+        let detail_cover_probe = Rc::new(Cell::new(DetailCoverProbe::default()));
         let (sidebar_pane, stage_pane, drawer_pane) =
-            create_cached_panes(&measured_stage_width_px, cx);
-        let weak_overlay = cx.weak_entity();
-        let overlay_host = cx.new(|_| OverlayHostView::new(weak_overlay));
+            create_cached_panes(&measured_stage_width_px, &stage_origin_probe, cx);
         let (sidebar_rail, drawer_rail) =
             create_rail_views(&state, &sidebar_nav_probe, &drawer_tab_probe, cx);
 
@@ -52,19 +55,18 @@ impl TimbreApp {
             state.reduce_motion,
             cx,
         );
+        let (overlay_host, expand_sheet, hero_flight_view) = create_overlay_views(
+            &leaves.expand_ambient,
+            &stage_origin_probe,
+            &detail_cover_probe,
+            cx,
+        );
         let initial_url = state.connection.saved_servers.first().map_or_else(
             || "https://127.0.0.1:4533".to_owned(),
             |s| s.base_url.clone(),
         );
         let inputs = create_inputs(initial_url, theme, window, cx);
-        wire_input_callbacks(&inputs, cx);
-
-        let search_handle = inputs.search.read(cx).focus_handle().clone();
-        let focus_subs = vec![
-            cx.on_focus(&search_handle, window, |_, _, cx| cx.notify()),
-            cx.on_blur(&search_handle, window, |_, _, cx| cx.notify()),
-        ];
-
+        let focus_subs = wire_inputs_and_focus(&inputs, window, cx);
         let focus = cx.focus_handle();
         focus.focus(window);
 
@@ -79,12 +81,16 @@ impl TimbreApp {
             stage_pane,
             drawer_pane,
             overlay_host,
+            expand_sheet,
+            hero_flight_view,
             sidebar_rail,
             drawer_rail,
             sidebar_nav_probe,
             drawer_tab_probe,
+            detail_cover_probe,
             measured_stage_width_px,
             ambient: leaves.ambient,
+            expand_ambient: leaves.expand_ambient,
             brand_sphere: leaves.brand_sphere,
             onboarding_sphere: leaves.onboarding_sphere,
             recovery_full_sphere: leaves.recovery_full_sphere,
@@ -138,6 +144,10 @@ fn build_initial_state(ui_prefs: &UiPrefs) -> AppViewState {
         sidebar_open: ui_prefs.session.sidebar_open,
         right_drawer_open: ui_prefs.session.right_drawer_open,
         right_tab: ui_prefs.session.right_tab,
+        catalog: CatalogState {
+            suggested_seed: unix_now_ms().max(1),
+            ..CatalogState::default()
+        },
         connection: ConnectionState {
             saved_servers: ui_prefs.servers.clone(),
             last_art_server_id: restored_server_id,
@@ -205,8 +215,33 @@ fn create_rail_views(
     (sidebar_rail, drawer_rail)
 }
 
+fn create_overlay_views(
+    expand_ambient: &Entity<crate::views::AmbientView>,
+    stage_origin_probe: &Rc<Cell<StageOriginProbe>>,
+    detail_cover_probe: &Rc<Cell<DetailCoverProbe>>,
+    cx: &mut Context<TimbreApp>,
+) -> (
+    Entity<OverlayHostView>,
+    Entity<ExpandSheetView>,
+    Entity<HeroFlightView>,
+) {
+    let self_entity = cx.entity();
+    let weak_app = cx.weak_entity();
+    let overlay_host = cx.new(|_| OverlayHostView::new(weak_app.clone()));
+    let sheet_ambient = expand_ambient.clone();
+    let expand_sheet = cx.new(|cx| {
+        cx.observe(&self_entity, |_, _, cx| cx.notify()).detach();
+        ExpandSheetView::new(weak_app.clone(), sheet_ambient)
+    });
+    let origin = Rc::clone(stage_origin_probe);
+    let detail = Rc::clone(detail_cover_probe);
+    let hero_flight_view = cx.new(|_| HeroFlightView::new(weak_app, origin, detail));
+    (overlay_host, expand_sheet, hero_flight_view)
+}
+
 fn create_cached_panes(
     measured_stage_width_px: &Rc<Cell<Option<f32>>>,
+    stage_origin_probe: &Rc<Cell<StageOriginProbe>>,
     cx: &mut Context<TimbreApp>,
 ) -> (
     Entity<SidebarPaneView>,
@@ -220,9 +255,10 @@ fn create_cached_panes(
         SidebarPaneView::new(weak_app.clone())
     });
     let stage_width_slot = Rc::clone(measured_stage_width_px);
+    let stage_origin_slot = Rc::clone(stage_origin_probe);
     let stage_pane = cx.new(|cx| {
         cx.observe(&self_entity, |_, _, cx| cx.notify()).detach();
-        StagePaneView::new(weak_app.clone(), stage_width_slot)
+        StagePaneView::new(weak_app.clone(), stage_width_slot, stage_origin_slot)
     });
     let drawer_pane = cx.new(|cx| {
         cx.observe(&self_entity, |_, _, cx| cx.notify()).detach();
@@ -244,6 +280,19 @@ fn start_polling_loop(cx: &mut Context<TimbreApp>) {
     .detach();
 }
 
+fn wire_inputs_and_focus(
+    inputs: &InputEntities,
+    window: &mut Window,
+    cx: &mut Context<TimbreApp>,
+) -> Vec<gpui::Subscription> {
+    wire_input_callbacks(inputs, cx);
+    let search_handle = inputs.search.read(cx).focus_handle().clone();
+    vec![
+        cx.on_focus(&search_handle, window, |_, _, cx| cx.notify()),
+        cx.on_blur(&search_handle, window, |_, _, cx| cx.notify()),
+    ]
+}
+
 fn wire_input_callbacks(inputs: &InputEntities, cx: &mut Context<TimbreApp>) {
     let weak_esc = cx.weak_entity();
     let refocus_root: EscapeCallback = Arc::new(move |window, cx| {
@@ -263,6 +312,7 @@ fn wire_input_callbacks(inputs: &InputEntities, cx: &mut Context<TimbreApp>) {
                 this.search_scroll
                     .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
                 if was_active != now_active {
+                    this.trigger_search_motion();
                     this.sync_leaf_views(cx);
                 }
                 cx.notify();

@@ -1,14 +1,65 @@
 //! Sync, library scan, failure-to-recovery routing, and recovery button actions.
 
 use crate::app::TimbreApp;
+use crate::app::expand_sheet::ExpandSheetView;
 use crate::app::state::Route;
+use crate::host::AppHost;
 use crate::log_events::RECOVERY_ACTION;
 use gpui::{Context, Window};
+use std::sync::Arc;
 use std::time::Instant;
 use timbre_client_core::{RecoveryAction, RecoveryRouter};
 use timbre_client_kernel::{AuthMode, ClientFailure, Level, LogValue, PlaybackState};
 
 impl TimbreApp {
+    /// Run `work` on GPUI's background executor and apply the result only if
+    /// `state.session_epoch` has not changed since the task was spawned.
+    pub(crate) fn spawn_scoped<T, Work, Apply>(
+        &self,
+        work: Work,
+        apply: Apply,
+        cx: &mut Context<Self>,
+    ) where
+        T: Send + 'static,
+        Work: FnOnce(Arc<dyn AppHost>) -> T + Send + 'static,
+        Apply: FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    {
+        let epoch = self.state.session_epoch;
+        let host = Arc::clone(&self.host);
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { work(host) })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                if app.state.session_epoch != epoch {
+                    return;
+                }
+                apply(app, result, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Enumerate host audio output devices on a background thread.
+    pub(crate) fn spawn_device_enum(&self, notify_always: bool, cx: &mut Context<Self>) {
+        let host = Arc::clone(&self.host);
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { host.list_output_devices() })
+                .await;
+            if let Ok(devs) = res {
+                let _ = this.update(cx, |app, cx| {
+                    app.state.playback.output_devices = devs;
+                    if notify_always || app.state.settings_open {
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
     pub(crate) fn action_sync_now(&mut self, cx: &mut Context<Self>) {
         if self.state.connection.offline_mode {
             return;
@@ -208,6 +259,9 @@ impl TimbreApp {
             })
             .unwrap_or_else(|| "https://127.0.0.1:4533".to_owned());
         self.state.apply_failure(failure, &fallback_url);
+        if !self.state.expand_mounted {
+            self.expand_sheet.update(cx, ExpandSheetView::snap_closed);
+        }
         self.sync_sidebar_rail(Instant::now(), cx);
         self.sync_leaf_views(cx);
         cx.notify();

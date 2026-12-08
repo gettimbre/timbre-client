@@ -38,6 +38,7 @@ pub const fn should_animate_sphere(mode: SphereMode) -> bool {
 
 pub(crate) struct LeafViews {
     pub(crate) ambient: Entity<AmbientView>,
+    pub(crate) expand_ambient: Entity<AmbientView>,
     pub(crate) brand_sphere: Entity<SphereView>,
     pub(crate) onboarding_sphere: Entity<SphereView>,
     pub(crate) recovery_full_sphere: Entity<SphereView>,
@@ -105,6 +106,11 @@ pub(crate) fn create_leaf_views(
     LeafViews {
         ambient: cx.new(|cx| {
             let mut v = AmbientView::new(theme, None, false);
+            v.set_snap_palette(reduce_motion, cx);
+            v
+        }),
+        expand_ambient: cx.new(|cx| {
+            let mut v = AmbientView::with_id("expand-ambient-bg", theme, None, false);
             v.set_snap_palette(reduce_motion, cx);
             v
         }),
@@ -263,30 +269,36 @@ impl TimbreApp {
     pub(crate) fn sync_leaf_views(&self, cx: &mut Context<Self>) {
         let theme = self.state.theme;
         let playing = self.state.playback.playback_state == PlaybackState::Playing;
-        let (ambient_theme, ambient_pal) = if self.state.expand_open {
-            self.expand_theme_and_palette(cx)
-        } else {
-            (theme, self.active_song_palette(cx))
-        };
+        let workspace_pal = self.active_song_palette(cx);
+        let (expand_theme, expand_pal) = self.expand_theme_and_palette(cx);
         let accent_pal = self.effective_track_palette(cx);
-        let bar_theme = if self.state.expand_open {
-            ambient_theme
+        let bar_theme = if self.state.expand_bar_dark {
+            expand_theme
         } else {
             theme
         };
-        let bar_pal = if self.state.expand_open {
-            ambient_pal
+        let bar_pal = if self.state.expand_bar_dark {
+            expand_pal
         } else {
             accent_pal
         };
         let reduce = self.state.reduce_motion;
-        let ambient_animate =
-            !reduce && should_animate_ambient(ambient_theme, ambient_pal.is_some(), playing);
+        let workspace_covered = self.state.expand_open && self.state.expand_controls_dark;
+        let ambient_animate = !reduce
+            && !workspace_covered
+            && should_animate_ambient(theme, workspace_pal.is_some(), playing);
+        let expand_ambient_animate = !reduce
+            && self.state.expand_mounted
+            && should_animate_ambient(expand_theme, expand_pal.is_some(), playing);
         self.ambient.update(cx, |v, cx| {
-            v.set_state(ambient_theme, ambient_pal, ambient_animate, cx);
+            v.set_state(theme, workspace_pal, ambient_animate, cx);
             v.set_snap_palette(reduce, cx);
         });
-        self.sync_sphere_leaves(theme, accent_pal, reduce, cx);
+        self.expand_ambient.update(cx, |v, cx| {
+            v.set_state(expand_theme, expand_pal, expand_ambient_animate, cx);
+            v.set_snap_palette(reduce, cx);
+        });
+        self.sync_sphere_leaves(theme, accent_pal, reduce || workspace_covered, cx);
         let accent_color = self.theme_tokens(cx).accent;
         self.sidebar_rail
             .update(cx, |r, cx| r.set_style(accent_color, reduce, cx));
@@ -295,9 +307,10 @@ impl TimbreApp {
         self.drawer_lyrics.update(cx, |v, cx| {
             v.set_theme(theme, cx);
             v.set_reduce_motion(reduce, cx);
+            v.set_hidden(workspace_covered, cx);
         });
         self.expand_lyrics.update(cx, |v, cx| {
-            v.set_theme(ambient_theme, cx);
+            v.set_theme(expand_theme, cx);
             v.set_reduce_motion(reduce, cx);
         });
         self.scrubber

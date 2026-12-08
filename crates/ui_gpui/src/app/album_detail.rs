@@ -7,6 +7,7 @@ use crate::app::TimbreApp;
 use crate::app::actions_playback::TrackListSource;
 use crate::app::art_cache::ArtSize;
 use crate::app::cover_art::render_cover_box;
+use crate::app::hero_flight::{DetailCoverProbe, find_known_album};
 use crate::app::state::{
     LoadPhase, Route, format_album_footer_audio, format_album_runtime, format_track_count,
     join_meta_parts,
@@ -14,7 +15,8 @@ use crate::app::state::{
 use crate::app::widgets::{empty_stage, primary_icon_button, square_icon_button};
 use crate::icons::Icon;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, canvas, div, prelude::*, px};
+use std::rc::Rc;
 use std::time::Instant;
 use timbre_client_kernel::{Album, PlaybackState, Track};
 
@@ -35,7 +37,7 @@ impl TimbreApp {
 
         let phase = self.state.selected_album.phase(Instant::now());
         if let Some(aid) = self.state.selected_album.id()
-            && let Some(album) = self.state.catalog.albums.iter().find(|a| &a.id == aid)
+            && let Some(album) = find_known_album(&self.state, aid)
         {
             let hero = self.render_album_hero(album, &[], false, tokens, cx);
             let hint = (phase == LoadPhase::Slow).then(|| {
@@ -98,14 +100,36 @@ impl TimbreApp {
         let hero_img = self.cover_image(album.cover_art_id.as_ref(), ArtSize::Hero, cx);
         let actions = self.render_album_hero_actions(album, tracks, tracks_loaded, tokens, cx);
         let meta_col = render_album_hero_meta(album, tracks, actions, tokens, cx);
-
-        div()
-            .w_full()
-            .min_w(px(0.0))
-            .flex()
-            .items_end()
-            .gap(px(26.0))
-            .child(render_cover_box(
+        let hide_static_cover = self
+            .state
+            .hero_flight
+            .as_ref()
+            .is_some_and(|f| f.album_id == album.id);
+        let probe_slot = Rc::clone(&self.detail_cover_probe);
+        let route_gen = self.state.route_gen;
+        let probe = canvas(
+            move |bounds, _, _| {
+                probe_slot.set(DetailCoverProbe {
+                    route_gen,
+                    valid: true,
+                    x: f32::from(bounds.origin.x),
+                    y: f32::from(bounds.origin.y),
+                    size: f32::from(bounds.size.width),
+                });
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .inset_0();
+        let cover_slot = if hide_static_cover {
+            div()
+                .w(px(232.0))
+                .h(px(232.0))
+                .flex_shrink_0()
+                .relative()
+                .child(probe)
+        } else {
+            render_cover_box(
                 hero_img,
                 album.id.as_str(),
                 &album.name,
@@ -114,7 +138,17 @@ impl TimbreApp {
                 true,
                 theme,
                 tokens,
-            ))
+            )
+            .child(probe)
+        };
+
+        div()
+            .w_full()
+            .min_w(px(0.0))
+            .flex()
+            .items_end()
+            .gap(px(26.0))
+            .child(cover_slot)
             .child(meta_col)
             .into_any_element()
     }

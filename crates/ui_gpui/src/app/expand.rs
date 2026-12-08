@@ -8,7 +8,7 @@ use crate::app::art_cache::ArtSize;
 use crate::app::cover_art::{CoverShadow, render_cover_box_with_shadow};
 use crate::app::ellipsis::EllipsisExt;
 use crate::app::state::format_album_footer_audio;
-use crate::app::window_chrome::render_frameless_topbar;
+use crate::app::window_chrome::render_frameless_topbar_with_controls;
 use crate::icons::{Icon, icon};
 use crate::theme::{ThemeTokens, palette_wash_top};
 use crate::views::cached_fill;
@@ -68,7 +68,12 @@ impl TimbreApp {
             .size_full()
             .flex()
             .flex_col()
-            .child(render_frameless_topbar(Some(top_left), &tokens, cx))
+            .child(render_frameless_topbar_with_controls(
+                Some(top_left),
+                false,
+                &tokens,
+                cx,
+            ))
             .child(
                 div()
                     .flex_1()

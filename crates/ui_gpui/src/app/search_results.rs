@@ -13,7 +13,9 @@ use crate::app::state::{
 use crate::app::widgets::{primary_icon_button, with_tnum};
 use crate::icons::Icon;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px};
+use gpui::{AnyElement, Bounds, Context, FontWeight, Pixels, canvas, div, prelude::*, px};
+use std::cell::Cell;
+use std::rc::Rc;
 use timbre_client_core::fold_text;
 use timbre_client_kernel::{Album, PlaybackState, SearchEntry};
 
@@ -137,6 +139,9 @@ impl TimbreApp {
         let runtime_str = format_album_runtime(album.duration_ms);
         let sub = join_meta_parts(&[&album.display_artist, &year_str, &tr_str, &runtime_str]);
 
+        let cover_bounds = Rc::new(Cell::new(None::<Bounds<Pixels>>));
+        let probe_bounds = Rc::clone(&cover_bounds);
+
         div()
             .id("srch-top-album")
             .p(px(18.0))
@@ -148,18 +153,28 @@ impl TimbreApp {
             .gap(px(12.0))
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.open_album(aid.clone(), Some(window), cx);
+                this.open_album_from(aid.clone(), cover_bounds.get(), 8.0, Some(window), cx);
             }))
-            .child(render_cover_box(
-                art,
-                album.id.as_str(),
-                &album.name,
-                88.0,
-                8.0,
-                false,
-                theme,
-                tokens,
-            ))
+            .child(
+                render_cover_box(
+                    art,
+                    album.id.as_str(),
+                    &album.name,
+                    88.0,
+                    8.0,
+                    false,
+                    theme,
+                    tokens,
+                )
+                .child(
+                    canvas(
+                        move |bounds, _, _| probe_bounds.set(Some(bounds)),
+                        |_, (), _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                ),
+            )
             .child(
                 div()
                     .flex()
