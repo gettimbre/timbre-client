@@ -5,9 +5,9 @@ use crate::host::{ActiveServer, DesktopHost, now_ms};
 use std::sync::{PoisonError, RwLock};
 use timbre_client_core::{DeliveryOutcome, OutboxOpKind, OutboxQueue, OutboxTargetKind};
 use timbre_client_kernel::{
-    Backend, CacheStore, Fallible, FavoriteKind, Level, LogValue, Logger, NowPlayingReport,
-    PlayQueue, Playlist, PlaylistCreate, PlaylistId, PlaylistSummary, PlaylistUpdate, RecoveryKind,
-    SavePlayQueue, ScrobbleReport, ServerId, TrackId,
+    Backend, CacheStore, ClientFailure, Fallible, FavoriteKind, Level, LogValue, Logger,
+    NowPlayingReport, PlayQueue, Playlist, PlaylistCreate, PlaylistId, PlaylistSummary,
+    PlaylistUpdate, RecoveryKind, SavePlayQueue, ScrobbleReport, ServerId, TrackId,
 };
 use timbre_edge_storage::SqliteStorage;
 
@@ -306,6 +306,10 @@ fn deliver_outbox_op(backend: &dyn Backend, kind: &OutboxOpKind) -> DeliveryOutc
             )
             .map(|_| ()),
     };
+    classify_delivery_result(result)
+}
+
+fn classify_delivery_result(result: Result<(), Box<ClientFailure>>) -> DeliveryOutcome {
     match result {
         Ok(()) => DeliveryOutcome::Delivered,
         Err(err) if err.recovery == RecoveryKind::NotFound => DeliveryOutcome::NotFound {
@@ -318,7 +322,10 @@ fn deliver_outbox_op(backend: &dyn Backend, kind: &OutboxOpKind) -> DeliveryOutc
             if matches!(
                 err.recovery,
                 RecoveryKind::AuthRevoked | RecoveryKind::Offline
-            ) =>
+            ) || (err.recovery == RecoveryKind::ServerUnreachable
+                && err
+                    .http_status
+                    .is_none_or(|s| matches!(s, 408 | 429 | 502 | 503 | 504))) =>
         {
             DeliveryOutcome::Deferred {
                 reason: err.public_message,
@@ -352,5 +359,41 @@ const fn from_outbox_target(kind: OutboxTargetKind) -> FavoriteKind {
         OutboxTargetKind::Track => FavoriteKind::Track,
         OutboxTargetKind::Album => FavoriteKind::Album,
         OutboxTargetKind::Artist => FavoriteKind::Artist,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::events::failures::NOT_CONNECTED;
+
+    fn classify(rec: RecoveryKind, status: Option<u16>) -> DeliveryOutcome {
+        let mut e = ClientFailure::new(NOT_CONNECTED, rec, "err");
+        if let Some(s) = status {
+            e = e.with_http_status(s);
+        }
+        classify_delivery_result(Err(Box::new(e)))
+    }
+
+    #[test]
+    fn outage_unreachable_failures_defer_without_burning_attempts() {
+        let mut outbox = OutboxQueue::new("desktop", 99);
+        let seq = outbox.enqueue_favorite(OutboxTargetKind::Track, "tr-1", true);
+        for i in 0..20 {
+            let status = (i % 2 == 1).then_some(503);
+            let outcome = classify(RecoveryKind::ServerUnreachable, status);
+            assert!(outbox.record_outcome(seq, outcome).is_none());
+        }
+        assert_eq!(outbox.pending_len(), 1);
+        assert_eq!(outbox.dead_letters().len(), 0);
+        assert_eq!(outbox.peek().unwrap().attempts, 0);
+        assert!(matches!(
+            classify(RecoveryKind::ServerUnreachable, Some(500)),
+            DeliveryOutcome::Retryable { .. }
+        ));
+        assert!(matches!(
+            classify(RecoveryKind::Internal, Some(400)),
+            DeliveryOutcome::Rejected { .. }
+        ));
     }
 }

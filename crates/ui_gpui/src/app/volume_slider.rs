@@ -5,7 +5,8 @@ use crate::theme::tokens_for;
 use gpui::{
     App, Bounds, Corners, DispatchPhase, Element, ElementId, EntityId, GlobalElementId, Hitbox,
     HitboxBehavior, InspectorElementId, IntoElement, LayoutId, Length, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, ScrollWheelEvent, Style, Window, fill, point, px, size,
+    MouseMoveEvent, MouseUpEvent, Pixels, ScrollDelta, ScrollWheelEvent, Style, Window, fill,
+    point, px, size,
 };
 use std::panic::Location;
 use std::sync::Arc;
@@ -271,11 +272,10 @@ fn register_volume_listeners(
         if phase != DispatchPhase::Bubble || !wheel_hitbox.is_hovered(window) {
             return;
         }
-        let dy = f32::from(event.delta.pixel_delta(px(16.0)).y);
-        if !dy.is_finite() || dy.abs() < 0.01 {
+        let step = volume_wheel_step(event.delta);
+        if step.abs() < 0.0005 {
             return;
         }
-        let step = if dy > 0.0 { 0.05_f32 } else { -0.05_f32 };
         let next = (wheel_vol + step).clamp(0.0, 1.0);
         wheel_commit(next, cx);
         cx.stop_propagation();
@@ -325,6 +325,29 @@ pub(crate) fn volume_from_x(left_x: f32, width: f32, click_x: f32) -> f32 {
     ((click_x - left_x) / width).clamp(0.0, 1.0)
 }
 
+/// Convert a scroll-wheel or touchpad delta into a clamped volume delta.
+/// Mouse-wheel detents (`Lines`) step 5% per notch; touchpad `Pixels` scale proportionally.
+pub(crate) fn volume_wheel_step(delta: ScrollDelta) -> f32 {
+    let raw = match delta {
+        ScrollDelta::Lines(lines) => {
+            if lines.y.is_finite() && lines.y.abs() >= 0.01 {
+                lines.y.signum() * 0.05
+            } else {
+                0.0
+            }
+        }
+        ScrollDelta::Pixels(pixels) => {
+            let dy = f32::from(pixels.y);
+            if dy.is_finite() {
+                (dy / 48.0) * 0.05
+            } else {
+                0.0
+            }
+        }
+    };
+    raw.clamp(-0.10, 0.10)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -346,5 +369,13 @@ mod tests {
         assert!((volume_from_x(10.0, f32::NAN, 20.0) - 0.0).abs() < f32::EPSILON);
         assert!((volume_from_x(10.0, 100.0, f32::NAN) - 0.0).abs() < f32::EPSILON);
         assert!((volume_from_x(10.0, 100.0, 60.0) - 0.5).abs() < 1e-6);
+
+        assert!((volume_wheel_step(ScrollDelta::Lines(point(0.0, 3.0))) - 0.05).abs() < 1e-6);
+        assert!((volume_wheel_step(ScrollDelta::Lines(point(0.0, -1.0))) + 0.05).abs() < 1e-6);
+        let fine = volume_wheel_step(ScrollDelta::Pixels(point(px(0.0), px(4.8))));
+        assert!((fine - 0.005).abs() < 1e-6);
+        assert!(
+            (volume_wheel_step(ScrollDelta::Pixels(point(px(0.0), px(999.0)))) - 0.10).abs() < 1e-6
+        );
     }
 }

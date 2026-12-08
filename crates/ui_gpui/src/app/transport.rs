@@ -61,6 +61,11 @@ impl TimbreApp {
         let fav = self.state.catalog.is_track_favorite(&track.id);
         let tid = track.id.clone();
         let subtitle_row = render_transport_subtitle(track, tokens, cx);
+        let expand_tip = if self.state.expand_open {
+            "Close Expand (F)"
+        } else {
+            "Expand (F)"
+        };
 
         div()
             .flex_1()
@@ -74,7 +79,7 @@ impl TimbreApp {
                     .flex_shrink_0()
                     .cursor_pointer()
                     .hover(|s| s.opacity(0.86))
-                    .tip("Expand (F)", theme)
+                    .tip(expand_tip, theme)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.toggle_expand(None, window, cx);
                     }))
@@ -109,7 +114,7 @@ impl TimbreApp {
                                 .text_color(tokens.ink_primary)
                                 .cursor_pointer()
                                 .hover(gpui::Styled::underline)
-                                .tip("Expand (F)", theme)
+                                .tip(expand_tip, theme)
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.toggle_expand(None, window, cx);
                                 }))

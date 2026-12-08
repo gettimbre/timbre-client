@@ -18,12 +18,13 @@ const THUMB_INSET_RIGHT_PX: f32 = 3.0;
 const THUMB_REST_W_PX: f32 = 4.0;
 const THUMB_ACTIVE_W_PX: f32 = 6.0;
 const THUMB_MIN_H_PX: f32 = 28.0;
-const RAIL_HIT_W_PX: f32 = 14.0;
+const RAIL_HIT_W_PX: f32 = 10.0;
 
 #[derive(Default)]
 struct ThumbInner {
     last_offset_y: f32,
     initialized: bool,
+    visible: bool,
     last_active: Option<Instant>,
     dragging: bool,
     drag_offset_in_thumb: f32,
@@ -110,7 +111,7 @@ pub(crate) fn paint_scroll_thumb(
         let moved = s.initialized && (offset_y - s.last_offset_y).abs() > 0.5;
         s.initialized = true;
         s.last_offset_y = offset_y;
-        if moved || rail_hovered || s.dragging {
+        if moved || s.dragging || (rail_hovered && s.last_active.is_some()) {
             s.last_active = Some(now);
         }
         let (a, wake) = match s.last_active {
@@ -130,6 +131,7 @@ pub(crate) fn paint_scroll_thumb(
                 }
             }
         };
+        s.visible = a > 0.01;
         (a, s.dragging, wake)
     };
 
@@ -210,6 +212,7 @@ fn register_thumb_drag_listeners(
         if phase != DispatchPhase::Capture
             || event.button != MouseButton::Left
             || !hitbox.should_handle_scroll(window)
+            || !down_thumb.inner.borrow().visible
         {
             return;
         }
