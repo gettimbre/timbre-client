@@ -10,7 +10,7 @@ use timbre_ui_gpui::app::motion::{
     Spring, UNIT_EPS_POS, UNIT_EPS_VEL,
 };
 use timbre_ui_gpui::app::state::CatalogState;
-use timbre_ui_gpui::smooth_scroll::{SmoothScrollState, step_exp_scroll};
+use timbre_ui_gpui::smooth_scroll::{SmoothScrollState, is_discrete_wheel_lines, step_exp_scroll};
 
 #[test]
 fn unit_progress_springs_match_omega_timing_and_retarget_with_omega_continuity() {
@@ -181,4 +181,44 @@ fn smooth_scroll_is_refresh_rate_independent_reverses_instantly_and_honors_exter
             .is_none()
     );
     assert!(!scroll.is_active());
+}
+
+#[test]
+fn smooth_scroll_passes_through_fractional_windows_touchpad_deltas() {
+    for discrete in [-6.0_f32, -3.0, -1.0, 1.0, 3.0, 6.0] {
+        assert!(is_discrete_wheel_lines(discrete), "discrete={discrete}");
+    }
+    for fractional in [
+        0.0_f32,
+        0.08,
+        -0.25,
+        0.5,
+        -1.35,
+        2.4,
+        f32::NAN,
+        f32::INFINITY,
+    ] {
+        assert!(
+            !is_discrete_wheel_lines(fractional),
+            "fractional={fractional}"
+        );
+    }
+
+    let t0 = Instant::now();
+    let scroll = SmoothScrollState::new();
+    // Discrete wheel engages smoothing when idle.
+    assert!(scroll.should_smooth_lines(-3.0, t0));
+    assert!(scroll.apply_wheel_impulse(0.0, 500.0, -108.0, t0));
+    assert!(scroll.is_active());
+
+    // Fractional Windows Precision Touchpad packet cancels wheel inertia and enters pass-through.
+    let t_pad = t0 + Duration::from_millis(20);
+    assert!(!scroll.should_smooth_lines(-0.25, t_pad));
+    assert!(!scroll.is_active());
+
+    // A mid-gesture touchpad packet landing on a whole line stays in native pass-through.
+    assert!(!scroll.should_smooth_lines(-1.0, t_pad + Duration::from_millis(16)));
+
+    // After the continuous gesture ends (> 200 ms), discrete mouse wheel smoothing re-engages.
+    assert!(scroll.should_smooth_lines(-3.0, t_pad + Duration::from_millis(250)));
 }

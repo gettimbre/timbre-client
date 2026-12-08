@@ -70,10 +70,10 @@ use crate::app::art_cache::ArtGpuCache;
 use crate::app::cached_panes::{DrawerPaneView, OverlayHostView, SidebarPaneView, StagePaneView};
 use crate::app::expand_sheet::ExpandSheetView;
 use crate::app::hero_flight::{DetailCoverProbe, HeroFlightView};
+use crate::app::state::SmoothScrollStates;
 use crate::app::state::{AppViewState, Route, ShortcutAction, resolve_shortcut};
 use crate::app::text_input::TextInput;
 use crate::host::AppHost;
-use crate::smooth_scroll::SmoothScrollStates;
 use crate::theme::{ThemeTokens, tokens_for_with_palette};
 use crate::views::{
     AmbientView, ClockLabelView, DrawerTabProbe, LyricsView, RailView, ScrubberView,

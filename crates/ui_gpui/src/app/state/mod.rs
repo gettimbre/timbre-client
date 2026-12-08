@@ -19,6 +19,7 @@ pub use helpers::{
     AlbumFilter, NavSection, Route, SearchFilter, ShortcutAction, TrackSort, resolve_shortcut,
 };
 pub use selection::{LoadPhase, Selection};
+pub(crate) use substates::SmoothScrollStates;
 pub use substates::{ConnectionState, PendingTlsPrompt, PlaybackUiState, RecoveryUiState};
 
 use crate::app::hero_flight::HeroFlightState;

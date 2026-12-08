@@ -8,10 +8,10 @@ use crate::app::cached_panes::{DrawerPaneView, OverlayHostView, SidebarPaneView,
 use crate::app::expand_sheet::ExpandSheetView;
 use crate::app::hero_flight::{DetailCoverProbe, HeroFlightView, StageOriginProbe};
 use crate::app::init_leaves::{InputEntities, create_inputs, create_leaf_views};
+use crate::app::state::SmoothScrollStates;
 use crate::app::state::{AppViewState, CatalogState, ConnectionState, PlaybackUiState};
 use crate::app::text_input::EscapeCallback;
 use crate::host::{AppHost, UiPrefs};
-use crate::smooth_scroll::SmoothScrollStates;
 use crate::theme::tokens_for;
 use crate::views::{DrawerTabProbe, RailView, SidebarNavProbe};
 use gpui::{Context, Entity, ScrollHandle, Timer, UniformListScrollHandle, Window, prelude::*};

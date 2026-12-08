@@ -11,20 +11,19 @@ use gpui::{
 use std::cell::RefCell;
 use std::panic::Location;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Exponential decay rate (`s^-1`) for mouse-wheel smooth scrolling.
-/// Starts moving immediately on frame 0 (no sluggish spring ramp-in) and
-/// settles smoothly across ~280-340 ms independent of display refresh rate.
 pub const SMOOTH_SCROLL_LAMBDA: f32 = 15.0;
 /// Logical pixel distance per Windows wheel line (`3 lines` -> `108 px`).
 pub const PIXELS_PER_WHEEL_LINE: f32 = 36.0;
 /// Settle threshold in logical pixels below which the scroll snaps and sleeps.
 pub const SMOOTH_SCROLL_SETTLE_PX: f32 = 0.25;
-/// Maximum step delta time to prevent jumps after window pause or wake.
 const MAX_DT_SECS: f32 = 0.05;
-/// Tolerance for detecting programmatic scroll resets (`scroll_to_item` / `set_offset`).
 const EXTERNAL_CHANGE_EPS_PX: f32 = 1.5;
+/// Hold native pass-through across a continuous touchpad gesture so a packet
+/// landing on a whole line does not momentarily re-engage wheel smoothing.
+const CONTINUOUS_HOLD: Duration = Duration::from_millis(200);
 
 #[derive(Clone, Copy, Debug, Default)]
 struct SmoothInner {
@@ -33,6 +32,7 @@ struct SmoothInner {
     target_y: f32,
     last_written_y: f32,
     last_frame: Option<Instant>,
+    continuous_until: Option<Instant>,
 }
 
 /// Shared smooth-scroll state bound to one scrollable container.
@@ -52,6 +52,7 @@ impl SmoothScrollState {
         let mut s = self.inner.borrow_mut();
         s.active = false;
         s.last_frame = None;
+        s.continuous_until = None;
     }
 
     /// Returns `true` while smooth scrolling is still gliding toward its target.
@@ -59,9 +60,23 @@ impl SmoothScrollState {
         self.inner.borrow().active
     }
 
+    /// Return `true` for discrete notched mouse wheels; cancel smoothing and hold
+    /// native pass-through for fractional Windows Precision Touchpad line deltas.
+    pub fn should_smooth_lines(&self, lines_y: f32, now: Instant) -> bool {
+        let mut s = self.inner.borrow_mut();
+        if !is_discrete_wheel_lines(lines_y) || s.continuous_until.is_some_and(|until| now < until)
+        {
+            s.active = false;
+            s.last_frame = None;
+            s.continuous_until = Some(now + CONTINUOUS_HOLD);
+            return false;
+        }
+        s.continuous_until = None;
+        true
+    }
+
     /// Accumulate a wheel impulse (`delta_px`: positive scrolls up toward 0,
-    /// negative scrolls down toward `-max_y`). Returns `true` if movement began
-    /// or target changed and a repaint should be scheduled.
+    /// negative scrolls down toward `-max_y`).
     pub fn apply_wheel_impulse(
         &self,
         actual_offset_y: f32,
@@ -69,12 +84,8 @@ impl SmoothScrollState {
         delta_px: f32,
         now: Instant,
     ) -> bool {
-        if !actual_offset_y.is_finite()
-            || !max_y.is_finite()
-            || !delta_px.is_finite()
-            || max_y <= 0.5
-            || delta_px.abs() < 0.01
-        {
+        let finite = actual_offset_y.is_finite() && max_y.is_finite() && delta_px.is_finite();
+        if !finite || max_y <= 0.5 || delta_px.abs() < 0.01 {
             return false;
         }
         let min_y = -max_y.max(0.0);
@@ -147,6 +158,12 @@ impl SmoothScrollState {
     }
 }
 
+/// True for whole-line notched mouse wheel detents; false for fractional Windows
+/// Precision Touchpad or high-resolution wheel deltas.
+pub fn is_discrete_wheel_lines(lines_y: f32) -> bool {
+    lines_y.is_finite() && lines_y.abs() >= 0.99 && (lines_y - lines_y.round()).abs() <= 0.02
+}
+
 /// Pure frame-rate-independent exponential smoothing step from `current` toward `target`.
 pub fn step_exp_scroll(current: f32, target: f32, dt_secs: f32) -> f32 {
     if !dt_secs.is_finite() || dt_secs <= 0.0 {
@@ -154,44 +171,6 @@ pub fn step_exp_scroll(current: f32, target: f32, dt_secs: f32) -> f32 {
     }
     let decay = (-SMOOTH_SCROLL_LAMBDA * dt_secs).exp();
     target + (current - target) * decay
-}
-
-/// Collection of smooth-scroll states owned by `TimbreApp`.
-#[derive(Default)]
-pub(crate) struct SmoothScrollStates {
-    pub(crate) albums: SmoothScrollState,
-    pub(crate) tracks: SmoothScrollState,
-    pub(crate) artists: SmoothScrollState,
-    pub(crate) artist_detail: SmoothScrollState,
-    pub(crate) folders: SmoothScrollState,
-    pub(crate) favorites: SmoothScrollState,
-    pub(crate) playlists_list: SmoothScrollState,
-    pub(crate) playlist_tracks: SmoothScrollState,
-    pub(crate) album_detail: SmoothScrollState,
-    pub(crate) search: SmoothScrollState,
-    pub(crate) queue: SmoothScrollState,
-    pub(crate) settings_devices: SmoothScrollState,
-}
-
-impl SmoothScrollStates {
-    pub(crate) fn cancel_all(&self) {
-        for slot in [
-            &self.albums,
-            &self.tracks,
-            &self.artists,
-            &self.artist_detail,
-            &self.folders,
-            &self.favorites,
-            &self.playlists_list,
-            &self.playlist_tracks,
-            &self.album_detail,
-            &self.search,
-            &self.queue,
-            &self.settings_devices,
-        ] {
-            slot.cancel();
-        }
-    }
 }
 
 #[derive(Clone)]
@@ -209,17 +188,11 @@ impl ScrollTarget {
     }
 
     fn set_offset_y(&self, y: f32) {
-        match self {
-            Self::Div(h) => {
-                let x = h.offset().x;
-                h.set_offset(point(x, px(y)));
-            }
-            Self::Uniform(h) => {
-                let base = h.0.borrow().base_handle.clone();
-                let x = base.offset().x;
-                base.set_offset(point(x, px(y)));
-            }
-        }
+        let base = match self {
+            Self::Div(h) => h.clone(),
+            Self::Uniform(h) => h.0.borrow().base_handle.clone(),
+        };
+        base.set_offset(point(base.offset().x, px(y)));
     }
 
     fn max_scroll_y(&self) -> f32 {
@@ -240,16 +213,14 @@ impl ScrollTarget {
     }
 }
 
-/// Wrap an `.overflow_y_scroll()` element tracked by `handle` in native-refresh
-/// smooth mouse-wheel scrolling.
-pub(crate) fn smooth_scroll_div(
-    handle: &ScrollHandle,
+fn wrap_smooth(
+    target: ScrollTarget,
     state: &SmoothScrollState,
     reduce_motion: bool,
     child: impl IntoElement,
 ) -> AnyElement {
     SmoothScrollElement {
-        target: ScrollTarget::Div(handle.clone()),
+        target,
         state: state.clone(),
         reduce_motion,
         child: child.into_any_element(),
@@ -257,21 +228,34 @@ pub(crate) fn smooth_scroll_div(
     .into_any_element()
 }
 
-/// Wrap a `uniform_list` tracked by `handle` in native-refresh smooth
-/// mouse-wheel scrolling.
+/// Wrap an `.overflow_y_scroll()` element tracked by `handle` in smooth wheel scrolling.
+pub(crate) fn smooth_scroll_div(
+    handle: &ScrollHandle,
+    state: &SmoothScrollState,
+    reduce_motion: bool,
+    child: impl IntoElement,
+) -> AnyElement {
+    wrap_smooth(
+        ScrollTarget::Div(handle.clone()),
+        state,
+        reduce_motion,
+        child,
+    )
+}
+
+/// Wrap a `uniform_list` tracked by `handle` in smooth wheel scrolling.
 pub(crate) fn smooth_scroll_list(
     handle: &UniformListScrollHandle,
     state: &SmoothScrollState,
     reduce_motion: bool,
     child: impl IntoElement,
 ) -> AnyElement {
-    SmoothScrollElement {
-        target: ScrollTarget::Uniform(handle.clone()),
-        state: state.clone(),
+    wrap_smooth(
+        ScrollTarget::Uniform(handle.clone()),
+        state,
         reduce_motion,
-        child: child.into_any_element(),
-    }
-    .into_any_element()
+        child,
+    )
 }
 
 struct SmoothScrollElement {
@@ -358,7 +342,14 @@ impl Element for SmoothScrollElement {
                 }
                 match event.delta {
                     ScrollDelta::Lines(lines) => {
-                        if event.modifiers.shift || lines.y.abs() <= f32::EPSILON {
+                        if event.modifiers.shift
+                            || lines.y.abs() <= f32::EPSILON
+                            || lines.x.abs() > f32::EPSILON
+                        {
+                            return;
+                        }
+                        let now = Instant::now();
+                        if !state.should_smooth_lines(lines.y, now) {
                             return;
                         }
                         let max_y = target.max_scroll_y();
@@ -366,19 +357,12 @@ impl Element for SmoothScrollElement {
                             return;
                         }
                         let delta_px = lines.y * PIXELS_PER_WHEEL_LINE;
-                        if state.apply_wheel_impulse(
-                            target.offset_y(),
-                            max_y,
-                            delta_px,
-                            Instant::now(),
-                        ) {
+                        if state.apply_wheel_impulse(target.offset_y(), max_y, delta_px, now) {
                             cx.stop_propagation();
                             cx.notify(view_id);
                         }
                     }
-                    ScrollDelta::Pixels(_) => {
-                        state.cancel();
-                    }
+                    ScrollDelta::Pixels(_) => state.cancel(),
                 }
             });
         }

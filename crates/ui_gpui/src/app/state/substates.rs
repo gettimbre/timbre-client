@@ -206,3 +206,41 @@ pub struct RecoveryUiState {
     /// Focused TLS certificate trust dialog.
     pub tls_prompt: Option<PendingTlsPrompt>,
 }
+
+/// Collection of smooth-scroll states owned by `TimbreApp`.
+#[derive(Default)]
+pub(crate) struct SmoothScrollStates {
+    pub(crate) albums: crate::smooth_scroll::SmoothScrollState,
+    pub(crate) tracks: crate::smooth_scroll::SmoothScrollState,
+    pub(crate) artists: crate::smooth_scroll::SmoothScrollState,
+    pub(crate) artist_detail: crate::smooth_scroll::SmoothScrollState,
+    pub(crate) folders: crate::smooth_scroll::SmoothScrollState,
+    pub(crate) favorites: crate::smooth_scroll::SmoothScrollState,
+    pub(crate) playlists_list: crate::smooth_scroll::SmoothScrollState,
+    pub(crate) playlist_tracks: crate::smooth_scroll::SmoothScrollState,
+    pub(crate) album_detail: crate::smooth_scroll::SmoothScrollState,
+    pub(crate) search: crate::smooth_scroll::SmoothScrollState,
+    pub(crate) queue: crate::smooth_scroll::SmoothScrollState,
+    pub(crate) settings_devices: crate::smooth_scroll::SmoothScrollState,
+}
+
+impl SmoothScrollStates {
+    pub(crate) fn cancel_all(&self) {
+        for slot in [
+            &self.albums,
+            &self.tracks,
+            &self.artists,
+            &self.artist_detail,
+            &self.folders,
+            &self.favorites,
+            &self.playlists_list,
+            &self.playlist_tracks,
+            &self.album_detail,
+            &self.search,
+            &self.queue,
+            &self.settings_devices,
+        ] {
+            slot.cancel();
+        }
+    }
+}
