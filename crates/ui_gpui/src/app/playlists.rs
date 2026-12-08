@@ -5,7 +5,7 @@ use crate::app::TimbreApp;
 use crate::app::actions_playback::TrackListSource;
 use crate::app::album_tracks::{SecondaryRowIds, render_secondary_track_row};
 use crate::app::ellipsis::EllipsisExt;
-use crate::app::layout::SPLIT_LIST_WIDTH_PX;
+use crate::app::layout::{content_card_width, split_list_width};
 use crate::app::playlists_header::{render_playlist_detail_header, render_playlist_list_row};
 use crate::app::state::{LoadPhase, format_album_runtime, format_count, format_track_count};
 use crate::app::surface::card_page_header;
@@ -13,7 +13,7 @@ use crate::app::widgets::empty_stage;
 use crate::icons::Icon;
 use crate::smooth_scroll::{smooth_scroll_div, smooth_scroll_list};
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px, uniform_list};
+use gpui::{AnyElement, Context, FontWeight, Window, div, prelude::*, px, uniform_list};
 use std::time::Instant;
 use timbre_client_kernel::Playlist;
 
@@ -26,6 +26,7 @@ const PL_ROW_IDS: SecondaryRowIds = SecondaryRowIds {
 impl TimbreApp {
     pub(crate) fn render_playlists_view(
         &self,
+        window: &Window,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -33,7 +34,14 @@ impl TimbreApp {
         let count_str = (total > 0).then(|| format_count(total));
         let page_header = card_page_header("Playlists", count_str, None, tokens);
 
-        let left_col = self.render_playlist_sidebar(tokens, cx);
+        let card_w = content_card_width(
+            window,
+            self.state.sidebar_open,
+            self.state.right_drawer_open,
+            self.measured_stage_width_px.get(),
+        );
+        let split_w = split_list_width(card_w);
+        let left_col = self.render_playlist_sidebar(split_w, tokens, cx);
         let detail = if let Some((playlist, tracks)) = self.state.selected_playlist.value() {
             self.render_playlist_detail(playlist, tracks.len(), tokens, cx)
         } else {
@@ -60,7 +68,12 @@ impl TimbreApp {
             )
     }
 
-    fn render_playlist_sidebar(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
+    fn render_playlist_sidebar(
+        &self,
+        split_w: f32,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let selected_id = self.state.selected_playlist.id();
         let mut list = div().flex().flex_col().gap(px(2.0));
         for (idx, pl) in self.state.catalog.playlists.iter().enumerate() {
@@ -68,7 +81,7 @@ impl TimbreApp {
         }
 
         div()
-            .w(px(SPLIT_LIST_WIDTH_PX))
+            .w(px(split_w))
             .h_full()
             .flex_shrink_0()
             .pl(px(12.0))
@@ -230,19 +243,12 @@ impl TimbreApp {
             .flex()
             .flex_col()
             .gap(px(16.0))
-            .child(
-                div()
-                    .w_full()
-                    .max_w(px(1080.0))
-                    .flex_shrink_0()
-                    .child(header),
-            )
+            .child(div().w_full().flex_shrink_0().child(header))
             .child(
                 div()
                     .flex_1()
                     .min_h(px(0.0))
                     .w_full()
-                    .max_w(px(1080.0))
                     .overflow_hidden()
                     .child(rows),
             )

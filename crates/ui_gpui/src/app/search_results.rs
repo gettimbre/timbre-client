@@ -6,6 +6,7 @@ use crate::app::albums_grid::{GalleryCardArgs, render_gallery_album_card};
 use crate::app::art_cache::ArtSize;
 use crate::app::cover_art::render_cover_box;
 use crate::app::ellipsis::EllipsisExt;
+use crate::app::layout::fluid_album_grid;
 use crate::app::state::{
     AppViewState, CachedSearch, SearchFilter, format_album_runtime, format_duration_ms,
     format_track_count, join_meta_parts,
@@ -116,7 +117,7 @@ pub fn collect_search_matches(
                 };
                 text_ok && genre_ok
             })
-            .take(8)
+            .take(16)
             .map(|(al, _)| al.clone())
             .collect()
     };
@@ -267,12 +268,14 @@ impl TimbreApp {
     pub(crate) fn render_search_albums(
         &self,
         albums: &[Album],
+        avail_w: f32,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.state.theme;
         let active_album_id = self.playback.active_track().map(|t| t.album_id.clone());
         let is_playing = self.state.playback.playback_state == PlaybackState::Playing;
+        let cover_side = fluid_album_grid(avail_w, 24.0).1;
         let view = cx.entity().downgrade();
 
         let mut album_cards = div().flex().flex_wrap().gap(px(24.0));
@@ -286,7 +289,7 @@ impl TimbreApp {
                 &GalleryCardArgs {
                     album: al,
                     art,
-                    cover_side: 176.0,
+                    cover_side,
                     is_active_album: is_active,
                     is_playing,
                     theme,

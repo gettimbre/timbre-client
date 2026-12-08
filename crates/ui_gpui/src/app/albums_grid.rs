@@ -6,7 +6,7 @@ use crate::app::TimbreApp;
 use crate::app::art_cache::ArtSize;
 use crate::app::cover_art::render_cover_box;
 use crate::app::ellipsis::EllipsisExt;
-use crate::app::layout::content_card_inner_width;
+use crate::app::layout::{content_card_inner_width, fluid_album_grid};
 use crate::app::state::format_track_count;
 use crate::icons::{Icon, icon};
 use crate::smooth_scroll::smooth_scroll_list;
@@ -54,15 +54,7 @@ impl TimbreApp {
         );
         let gap_x = 24.0_f32;
         let gap_y = 28.0_f32;
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "positive finite width ratio clamped to 1..=8 columns"
-        )]
-        let cols = (((avail_w + gap_x) / (176.0 + gap_x)).floor() as usize).clamp(1, 8);
-        let cols_f = f32::from(u16::try_from(cols).unwrap_or(1)).max(1.0);
-        let raw_side = ((avail_w - gap_x * (cols_f - 1.0)) / cols_f).floor();
-        let cover_side = raw_side.clamp(176.0, 232.0).min(avail_w);
+        let (cols, cover_side) = fluid_album_grid(avail_w, gap_x);
         let row_h = (cover_side + 46.0 + gap_y).ceil();
 
         let albums = Arc::clone(&self.state.catalog.albums);

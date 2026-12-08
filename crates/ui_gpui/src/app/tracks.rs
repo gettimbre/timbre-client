@@ -31,7 +31,7 @@ impl TimbreApp {
             self.state.right_drawer_open,
             self.measured_stage_width_px.get(),
         );
-        let show_album = card_w >= 900.0;
+        let show_album = card_w >= 760.0;
 
         div()
             .size_full()

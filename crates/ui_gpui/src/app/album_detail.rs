@@ -8,7 +8,7 @@ use crate::app::actions_playback::TrackListSource;
 use crate::app::art_cache::ArtSize;
 use crate::app::cover_art::render_cover_box;
 use crate::app::hero_flight::{DetailCoverProbe, find_known_album};
-use crate::app::layout::CONTENT_MAX_W_PX;
+use crate::app::layout::content_card_width;
 use crate::app::state::{
     LoadPhase, Route, format_album_footer_audio, format_album_runtime, format_track_count,
     join_meta_parts,
@@ -18,7 +18,7 @@ use crate::app::widgets::{empty_stage, primary_icon_button, square_icon_button};
 use crate::icons::Icon;
 use crate::smooth_scroll::smooth_scroll_div;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, FontWeight, canvas, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, Window, canvas, div, prelude::*, px};
 use std::rc::Rc;
 use std::time::Instant;
 use timbre_client_kernel::{Album, PlaybackState, Track};
@@ -26,13 +26,20 @@ use timbre_client_kernel::{Album, PlaybackState, Track};
 impl TimbreApp {
     pub(crate) fn render_album_detail_stage(
         &self,
+        window: &Window,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let card_w = content_card_width(
+            window,
+            self.state.sidebar_open,
+            self.state.right_drawer_open,
+            self.measured_stage_width_px.get(),
+        );
         if let Some(detail) = self.state.selected_album.value() {
             let album = &detail.album;
             let tracks = &detail.tracks.items;
-            let hero = self.render_album_hero(album, tracks, true, tokens, cx);
+            let hero = self.render_album_hero(album, tracks, true, card_w, tokens, cx);
             let track_list = self.render_album_track_list(album, tracks, tokens, cx);
             let footer = render_album_detail_footer(album, tracks, tokens);
             return self.wrap_album_detail_scroll(hero, Some(track_list), footer);
@@ -42,7 +49,7 @@ impl TimbreApp {
         if let Some(aid) = self.state.selected_album.id()
             && let Some(album) = find_known_album(&self.state, aid)
         {
-            let hero = self.render_album_hero(album, &[], false, tokens, cx);
+            let hero = self.render_album_hero(album, &[], false, card_w, tokens, cx);
             let hint = (phase == LoadPhase::Slow).then(|| {
                 div()
                     .px(px(12.0))
@@ -83,7 +90,6 @@ impl TimbreApp {
                 .child(
                     div()
                         .w_full()
-                        .max_w(px(CONTENT_MAX_W_PX))
                         .min_w(px(0.0))
                         .flex()
                         .flex_col()
@@ -100,10 +106,19 @@ impl TimbreApp {
         album: &Album,
         tracks: &[Track],
         tracks_loaded: bool,
+        card_w: f32,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.state.theme;
+        let hero_side = if card_w < 640.0 {
+            164.0
+        } else if card_w < 860.0 {
+            196.0
+        } else {
+            232.0
+        };
+        let hero_gap = if card_w < 640.0 { 18.0 } else { 26.0 };
         let hero_img = self.cover_image(album.cover_art_id.as_ref(), ArtSize::Hero, cx);
         let actions = self.render_album_hero_actions(album, tracks, tracks_loaded, tokens, cx);
         let meta_col = render_album_hero_meta(album, tracks, actions, tokens, cx);
@@ -130,8 +145,8 @@ impl TimbreApp {
         .inset_0();
         let cover_slot = if hide_static_cover {
             div()
-                .w(px(232.0))
-                .h(px(232.0))
+                .w(px(hero_side))
+                .h(px(hero_side))
                 .flex_shrink_0()
                 .relative()
                 .child(probe)
@@ -140,7 +155,7 @@ impl TimbreApp {
                 hero_img,
                 album.id.as_str(),
                 &album.name,
-                232.0,
+                hero_side,
                 10.0,
                 true,
                 theme,
@@ -154,7 +169,7 @@ impl TimbreApp {
             .min_w(px(0.0))
             .flex()
             .items_end()
-            .gap(px(26.0))
+            .gap(px(hero_gap))
             .child(cover_slot)
             .child(meta_col)
             .into_any_element()

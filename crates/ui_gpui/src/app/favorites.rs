@@ -6,7 +6,7 @@ use crate::app::actions_playback::TrackListSource;
 use crate::app::album_tracks::{SecondaryRowIds, render_secondary_track_row};
 use crate::app::albums_grid::{GalleryCardArgs, render_gallery_album_card};
 use crate::app::art_cache::ArtSize;
-use crate::app::layout::{CONTENT_MAX_W_PX, content_card_inner_width};
+use crate::app::layout::{content_card_inner_width, fluid_album_grid};
 use crate::app::state::{format_album_count, format_track_count, join_meta_parts};
 use crate::app::surface::card_page_header;
 use crate::app::widgets::{primary_icon_button, titled_section};
@@ -90,7 +90,6 @@ impl TimbreApp {
                     .child(
                         div()
                             .w_full()
-                            .max_w(px(CONTENT_MAX_W_PX))
                             .flex()
                             .flex_col()
                             .gap(px(24.0))
@@ -120,7 +119,7 @@ impl TimbreApp {
             self.state.right_drawer_open,
             self.measured_stage_width_px.get(),
         );
-        let cover_side = ((avail_w - 4.0 * 24.0) / 5.0).clamp(176.0, 212.0);
+        let cover_side = fluid_album_grid(avail_w, 24.0).1;
         let view = cx.entity().downgrade();
 
         let mut album_strip = div().flex().flex_wrap().gap(px(24.0));

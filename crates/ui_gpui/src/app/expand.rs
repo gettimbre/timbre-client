@@ -60,15 +60,16 @@ impl TimbreApp {
         let vp = window.viewport_size();
         let vp_w = f32::from(vp.width);
         let vp_h = f32::from(vp.height);
+        let pad_x = if vp_w < 860.0 { 28.0 } else { 56.0 };
         let max_by_w = if self.state.playback.has_lyrics {
-            ((vp_w - 168.0) * 0.5).max(200.0)
+            ((vp_w - pad_x * 2.0 - 48.0) * 0.5).max(180.0)
         } else {
-            (vp_w - 112.0).max(240.0)
+            (vp_w - pad_x * 2.0).max(200.0)
         };
-        let cover_side = (vp_h * 0.46).min(max_by_w).clamp(240.0, 520.0);
+        let cover_side = (vp_h * 0.46).min(max_by_w).clamp(180.0, 520.0);
 
         let top_left = render_expand_close_btn(expand_theme, &tokens, cx);
-        let stage = self.render_expand_stage(cover_side, expand_theme, &tokens, cx);
+        let stage = self.render_expand_stage(cover_side, vp_w < 860.0, expand_theme, &tokens, cx);
 
         div()
             .id("expand-overlay")
@@ -86,7 +87,7 @@ impl TimbreApp {
                 div()
                     .flex_1()
                     .min_h(px(0.0))
-                    .px(px(56.0))
+                    .px(px(pad_x))
                     .pb(px(28.0))
                     .flex()
                     .items_center()
@@ -98,6 +99,7 @@ impl TimbreApp {
     fn render_expand_stage(
         &self,
         cover_side: f32,
+        compact: bool,
         expand_theme: ThemeMode,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
@@ -157,11 +159,11 @@ impl TimbreApp {
 
         div()
             .w_full()
-            .max_w(px(1200.0))
+            .max_w(px(1360.0))
             .h_full()
             .flex()
             .items_center()
-            .gap(px(56.0))
+            .gap(px(if compact { 28.0 } else { 56.0 }))
             .child(left_col)
             .child(
                 div()

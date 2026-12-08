@@ -101,7 +101,6 @@ impl TimbreApp {
                 col.child(
                     div()
                         .w_full()
-                        .max_w(px(crate::app::layout::CONTENT_MAX_W_PX))
                         .flex_shrink_0()
                         .flex()
                         .flex_col()
@@ -123,7 +122,6 @@ impl TimbreApp {
                     .flex_1()
                     .min_h(px(0.0))
                     .w_full()
-                    .max_w(px(crate::app::layout::CONTENT_MAX_W_PX))
                     .overflow_hidden()
                     .child(list),
             )

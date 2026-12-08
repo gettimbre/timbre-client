@@ -15,19 +15,50 @@ pub const CARD_RIGHT_MARGIN_PX: f32 = 8.0;
 pub const CARD_BORDER_PX: f32 = 1.0;
 /// Combined horizontal padding (`24px` left + `24px` right) inside content pages.
 pub const CARD_INNER_PAD_X_PX: f32 = 48.0;
-/// Split-pane list column width used by Artists and Playlists.
+/// Split-pane list column default width used by Artists and Playlists.
 pub const SPLIT_LIST_WIDTH_PX: f32 = 260.0;
-/// Shared maximum readable content width across detail and section pages.
-pub const CONTENT_MAX_W_PX: f32 = 1080.0;
+
+/// Responsive split-pane rail width for Artists and Playlists across narrow,
+/// standard, and ultrawide viewports.
+pub fn split_list_width(card_w: f32) -> f32 {
+    if !card_w.is_finite() || card_w <= 0.0 {
+        return SPLIT_LIST_WIDTH_PX;
+    }
+    (card_w * 0.22).clamp(200.0, 280.0).floor()
+}
+
+/// Compute `(columns, cover_side)` for a responsive album gallery filling
+/// `avail_w` cleanly from narrow split-screen windows up to ultrawide displays.
+pub fn fluid_album_grid(avail_w: f32, gap: f32) -> (usize, f32) {
+    if !avail_w.is_finite() || avail_w <= 0.0 {
+        return (1, 184.0);
+    }
+    let min_card = if avail_w < 520.0 {
+        156.0_f32
+    } else {
+        184.0_f32
+    };
+    let max_card = 252.0_f32;
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "positive finite width ratio clamped to 1..=18 columns"
+    )]
+    let cols = (((avail_w + gap) / (min_card + gap)).floor() as usize).clamp(1, 18);
+    let cols_f = f32::from(u16::try_from(cols).unwrap_or(1)).max(1.0);
+    let raw_side = ((avail_w - gap * (cols_f - 1.0)) / cols_f).floor();
+    let side = if cols == 1 {
+        raw_side.clamp(136.0, max_card).min(avail_w)
+    } else {
+        raw_side.clamp(min_card, max_card)
+    };
+    (cols, side)
+}
 
 /// Compute even square album card side length inside the Artist Detail column
-/// so rows fill cleanly without leaving a dead right gutter.
+/// so rows fill cleanly across standard and ultrawide viewports.
 pub fn artist_album_grid_side(detail_inner_w: f32) -> f32 {
-    let gap = 24.0_f32;
-    let min_card = 176.0_f32;
-    let w = detail_inner_w.clamp(min_card, CONTENT_MAX_W_PX);
-    let cols = ((w + gap) / (min_card + gap)).floor().max(1.0);
-    ((w - gap * (cols - 1.0)) / cols).clamp(min_card, 212.0)
+    fluid_album_grid(detail_inner_w, 24.0).1
 }
 
 /// Compute the cold-start inner stage width inside the raised content card's

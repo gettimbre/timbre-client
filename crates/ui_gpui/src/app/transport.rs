@@ -96,7 +96,7 @@ impl TimbreApp {
             )
             .child(
                 div()
-                    .max_w(px(240.0))
+                    .max_w(px(440.0))
                     .flex_shrink()
                     .min_w(px(0.0))
                     .flex()
@@ -165,8 +165,8 @@ impl TimbreApp {
 
         div()
             .flex_1()
-            .max_w(px(540.0))
-            .min_w(px(280.0))
+            .max_w(px(640.0))
+            .min_w(px(220.0))
             .flex()
             .flex_col()
             .items_center()
@@ -241,7 +241,7 @@ impl TimbreApp {
     fn render_transport_scrubber(&self) -> AnyElement {
         div()
             .w_full()
-            .max_w(px(480.0))
+            .max_w(px(580.0))
             .flex()
             .items_center()
             .gap(px(10.0))

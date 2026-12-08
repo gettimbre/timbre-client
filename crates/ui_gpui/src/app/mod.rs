@@ -240,7 +240,7 @@ impl TimbreApp {
                 .into_any_element();
         }
         match &self.state.route {
-            Route::Albums { detail: Some(_) } => self.render_album_detail_stage(tokens, cx),
+            Route::Albums { detail: Some(_) } => self.render_album_detail_stage(window, tokens, cx),
             Route::Albums { detail: None } => self
                 .render_albums_view(window, tokens, cx)
                 .into_any_element(),
@@ -254,7 +254,9 @@ impl TimbreApp {
             Route::Favorites => self
                 .render_favorites_view(window, tokens, cx)
                 .into_any_element(),
-            Route::Playlists => self.render_playlists_view(tokens, cx).into_any_element(),
+            Route::Playlists => self
+                .render_playlists_view(window, tokens, cx)
+                .into_any_element(),
             Route::Search => self
                 .render_search_view(window, tokens, cx)
                 .into_any_element(),

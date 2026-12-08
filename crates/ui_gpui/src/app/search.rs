@@ -70,7 +70,6 @@ impl TimbreApp {
                     .child(
                         div()
                             .w_full()
-                            .max_w(px(1080.0))
                             .min_w(px(0.0))
                             .flex()
                             .flex_col()
@@ -304,16 +303,17 @@ impl TimbreApp {
             hits.first()
                 .map(|top| self.render_search_top_track(top, tokens, cx))
         };
-        let album_cards = self.render_search_albums(matching_albums, tokens, cx);
-        let track_limit = if tracks_only { hits.len() } else { 5 };
-        let track_rows = self.render_search_tracks(hits, track_limit, tokens, cx);
         let inner_w = content_card_inner_width(
             window,
             self.state.sidebar_open,
             self.state.right_drawer_open,
             self.measured_stage_width_px.get(),
         );
+        let album_cards = self.render_search_albums(matching_albums, inner_w, tokens, cx);
+        let track_limit = if tracks_only { hits.len() } else { 5 };
+        let track_rows = self.render_search_tracks(hits, track_limit, tokens, cx);
         let stack_top = inner_w < 680.0;
+        let top_card_w = (inner_w * 0.28).clamp(290.0, 420.0).floor();
 
         div()
             .w_full()
@@ -332,7 +332,7 @@ impl TimbreApp {
                             row.child(
                                 div()
                                     .when(stack_top, gpui::Styled::w_full)
-                                    .when(!stack_top, |d| d.w(px(310.0)).flex_shrink_0())
+                                    .when(!stack_top, |d| d.w(px(top_card_w)).flex_shrink_0())
                                     .flex()
                                     .flex_col()
                                     .gap(px(10.0))

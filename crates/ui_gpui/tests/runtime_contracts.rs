@@ -211,13 +211,29 @@ fn ambient_and_sphere_idle_gates_only_animate_active_states() {
 
 #[test]
 fn artist_album_grid_side_fills_rows_evenly_across_widths() {
-    use timbre_ui_gpui::app::layout::artist_album_grid_side;
-    for w in [580.0_f32, 735.0, 960.0, 1080.0] {
-        let side = artist_album_grid_side(w);
-        assert!((176.0..=212.0).contains(&side), "w={w} side={side}");
-        let cols = ((w + 24.0) / (side + 24.0)).floor();
-        assert!(cols >= 2.0, "w={w} cols={cols}");
+    use timbre_ui_gpui::app::layout::{artist_album_grid_side, fluid_album_grid, split_list_width};
+    for w in [580.0_f32, 735.0, 990.0, 1630.0, 2000.0, 2800.0] {
+        let (cols, side) = fluid_album_grid(w, 24.0);
+        assert!((side - artist_album_grid_side(w)).abs() < f32::EPSILON);
+        assert!((184.0..=252.0).contains(&side), "w={w} side={side}");
+        assert!(cols >= 2, "w={w} cols={cols}");
+        let cols_f = f32::from(u16::try_from(cols).unwrap());
+        let used = cols_f * side + (cols_f - 1.0) * 24.0;
+        assert!(used <= w + 0.5, "w={w} overflowed used={used}");
+        assert!(
+            w - used < w * 0.15,
+            "w={w} left excessive right slack: used={used}"
+        );
     }
+    // Narrow Artist detail (372px) fits two crisp side-by-side cards instead of one wide card.
+    let (narrow_cols, narrow_side) = fluid_album_grid(372.0, 24.0);
+    assert_eq!(narrow_cols, 2);
+    assert!((156.0..=180.0).contains(&narrow_side));
+    // Ultrawide Artist detail (2000px) must flow past the old 5-column 1080px cap.
+    let (ultra_cols, _) = fluid_album_grid(2000.0, 24.0);
+    assert!(ultra_cols >= 9, "ultrawide cols={ultra_cols}");
+    assert!((200.0..=280.0).contains(&split_list_width(700.0)));
+    assert!((200.0..=280.0).contains(&split_list_width(2320.0)));
 }
 
 #[test]

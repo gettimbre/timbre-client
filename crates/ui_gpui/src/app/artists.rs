@@ -9,8 +9,7 @@ use crate::app::art_cache::ArtSize;
 use crate::app::artists_header::artist_display_name;
 use crate::app::ellipsis::EllipsisExt;
 use crate::app::layout::{
-    CARD_INNER_PAD_X_PX, CONTENT_MAX_W_PX, SPLIT_LIST_WIDTH_PX, artist_album_grid_side,
-    content_card_inner_width,
+    CARD_INNER_PAD_X_PX, artist_album_grid_side, content_card_width, split_list_width,
 };
 use crate::app::state::{LoadPhase, format_album_count, format_count};
 use crate::app::surface::card_page_header;
@@ -47,9 +46,16 @@ impl TimbreApp {
         });
         let page_header = card_page_header("Artists", count_str, None, tokens);
 
-        let left_list = self.render_artists_list(tokens, cx);
+        let card_w = content_card_width(
+            window,
+            self.state.sidebar_open,
+            self.state.right_drawer_open,
+            self.measured_stage_width_px.get(),
+        );
+        let split_w = split_list_width(card_w);
+        let left_list = self.render_artists_list(split_w, tokens, cx);
         let detail_stage = if let Some((detail, tracks)) = self.state.selected_artist.value() {
-            self.render_artist_detail(detail, tracks, window, tokens, cx)
+            self.render_artist_detail(detail, tracks, card_w, split_w, tokens, cx)
         } else {
             self.render_artist_pending_stage(tokens)
         };
@@ -90,7 +96,6 @@ impl TimbreApp {
                 .child(
                     div()
                         .w_full()
-                        .max_w(px(CONTENT_MAX_W_PX))
                         .flex()
                         .flex_col()
                         .gap(px(18.0))
@@ -132,7 +137,12 @@ impl TimbreApp {
         }
     }
 
-    fn render_artists_list(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
+    fn render_artists_list(
+        &self,
+        split_w: f32,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let artists = Arc::clone(&self.state.catalog.artists);
         let selected_id = self.state.selected_artist.id().cloned();
         let total = artists.len();
@@ -153,7 +163,7 @@ impl TimbreApp {
         .track_scroll(scroll);
 
         div()
-            .w(px(SPLIT_LIST_WIDTH_PX))
+            .w(px(split_w))
             .h_full()
             .flex_shrink_0()
             .pl(px(12.0))
@@ -173,12 +183,15 @@ impl TimbreApp {
         &self,
         detail: &ArtistDetail,
         tracks: &[Track],
-        window: &Window,
+        card_w: f32,
+        split_w: f32,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let header = self.render_artist_detail_header(detail, tracks, tokens, cx);
-        let albums_row = self.render_artist_albums(&detail.albums.items, window, tokens, cx);
+        let detail_inner_w = (card_w - split_w - CARD_INNER_PAD_X_PX).max(176.0);
+        let albums_row =
+            self.render_artist_albums(&detail.albums.items, detail_inner_w, tokens, cx);
         let tracks_col = self.render_artist_tracks(tracks, tokens, cx);
 
         smooth_scroll_div(
@@ -197,7 +210,6 @@ impl TimbreApp {
                 .child(
                     div()
                         .w_full()
-                        .max_w(px(CONTENT_MAX_W_PX))
                         .min_w(px(0.0))
                         .flex()
                         .flex_col()
@@ -217,20 +229,13 @@ impl TimbreApp {
     fn render_artist_albums(
         &self,
         albums: &[Album],
-        window: &Window,
+        detail_inner_w: f32,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.state.theme;
         let active_album_id = self.playback.active_track().map(|t| t.album_id.clone());
         let is_playing = self.state.playback.playback_state == PlaybackState::Playing;
-        let inner_w = content_card_inner_width(
-            window,
-            self.state.sidebar_open,
-            self.state.right_drawer_open,
-            self.measured_stage_width_px.get(),
-        );
-        let detail_inner_w = (inner_w - SPLIT_LIST_WIDTH_PX - CARD_INNER_PAD_X_PX).max(176.0);
         let cover_side = artist_album_grid_side(detail_inner_w);
         let view = cx.entity().downgrade();
 

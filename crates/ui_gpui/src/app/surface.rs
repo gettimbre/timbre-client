@@ -92,13 +92,16 @@ pub(crate) fn card_page_header_tall(
 ) -> AnyElement {
     div()
         .w_full()
-        .h(px(height_px))
+        .min_h(px(height_px))
         .px(px(24.0))
+        .py(px(10.0))
         .flex_shrink_0()
         .flex()
+        .flex_wrap()
         .items_center()
         .justify_between()
-        .gap(px(16.0))
+        .gap_x(px(16.0))
+        .gap_y(px(8.0))
         .child(
             div()
                 .flex()
