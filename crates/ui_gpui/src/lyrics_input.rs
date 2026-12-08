@@ -47,19 +47,24 @@ impl ManualScrollState {
     }
 }
 
+pub(crate) fn manual_scroll_remaining_ms(manual: &ManualScrollState, synced: bool) -> Option<u64> {
+    if !synced || !manual.active.load(Ordering::Acquire) {
+        return None;
+    }
+    let since = unix_now_ms().saturating_sub(manual.last_scroll_ms.load(Ordering::Acquire));
+    if since < MANUAL_SCROLL_RESUME_MS {
+        Some(MANUAL_SCROLL_RESUME_MS - since)
+    } else {
+        manual.active.store(false, Ordering::Release);
+        None
+    }
+}
+
 pub(crate) fn is_manual_scroll_active(manual: &ManualScrollState, synced: bool) -> bool {
     if !synced {
         return true;
     }
-    if !manual.active.load(Ordering::Acquire) {
-        return false;
-    }
-    let since = unix_now_ms().saturating_sub(manual.last_scroll_ms.load(Ordering::Acquire));
-    if since < MANUAL_SCROLL_RESUME_MS {
-        return true;
-    }
-    manual.active.store(false, Ordering::Release);
-    false
+    manual_scroll_remaining_ms(manual, true).is_some()
 }
 
 #[expect(

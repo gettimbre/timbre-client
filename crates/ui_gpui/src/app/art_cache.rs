@@ -5,6 +5,8 @@
 pub use crate::app::art_decode::{decode_square_cover_image, decode_to_render_image};
 pub use crate::app::art_lru::BoundedLru;
 
+use crate::app::art_lru::TransientBackoff;
+
 use gpui::{App, Context, EventEmitter, RenderImage, Window};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -17,23 +19,23 @@ pub const MAX_CONCURRENT_ART_FETCHES: usize = 4;
 const MAX_QUEUED_ART_FETCHES: usize = 64;
 const MISSING_ART_TTL: Duration = Duration::from_secs(300);
 
-/// Maximum cached mini `RenderImage` textures (40px list rows & queue).
+/// Maximum cached mini, thumb, and hero `RenderImage` textures.
 pub const MINI_LRU_CAPACITY: usize = 384;
 /// Maximum cached thumbnail `RenderImage` textures (album grid & artist cards).
 pub const THUMB_LRU_CAPACITY: usize = 128;
 /// Maximum cached hero `RenderImage` textures (Album Detail & Expand overlay).
 pub const HERO_LRU_CAPACITY: usize = 16;
-/// Pixel size requested for mini cover art.
+/// Pixel sizes requested for mini, thumbnail, and hero cover art.
 pub const MINI_ART_SIZE_PX: u32 = 96;
 /// Pixel size requested for thumbnail cover art.
 pub const THUMB_ART_SIZE_PX: u32 = 256;
 /// Pixel size requested for hero / Expand cover art.
 pub const HERO_ART_SIZE_PX: u32 = 512;
 
-/// GPU artwork decode size tier.
+/// GPU artwork decode size tier (`96px` mini, `256px` thumb, `512px` hero).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ArtSize {
-    /// Compact `96px` decode for `36px..48px` rows (avoids downscale shimmer).
+    /// Compact `96px` decode for list rows and queue.
     Mini,
     /// Medium `256px` decode for gallery cards and avatars.
     Thumb,
@@ -43,13 +45,8 @@ pub enum ArtSize {
 
 impl ArtSize {
     const fn bit(self) -> u8 {
-        match self {
-            Self::Mini => 1 << 0,
-            Self::Thumb => 1 << 1,
-            Self::Hero => 1 << 2,
-        }
+        1 << self.slot()
     }
-
     const fn slot(self) -> usize {
         match self {
             Self::Mini => 0,
@@ -70,7 +67,7 @@ pub enum ArtFetchOutcome {
     },
     /// Server confirmed this artwork id does not exist (`Ok(None)`).
     NotFound,
-    /// Transient transport/IO failure; do not cache as permanently missing.
+    /// Transient transport/IO failure; retries with exponential backoff.
     TransientError,
 }
 
@@ -91,6 +88,7 @@ pub struct ArtFetchTracker {
     queued: HashMap<ArtId, u8>,
     pending_queue: VecDeque<(ArtId, ArtSize)>,
     missing: HashMap<ArtId, [Option<Instant>; 3]>,
+    backoff: TransientBackoff<ArtId>,
 }
 
 impl ArtFetchTracker {
@@ -106,14 +104,17 @@ impl ArtFetchTracker {
             .is_some_and(|at| now.saturating_duration_since(at) < MISSING_ART_TTL)
     }
 
-    /// Claim `(art_id, size)` if not already cached, in-flight, queued, or fresh-missing.
-    /// Returns `Some(epoch)` when a worker slot is available immediately, or queues
-    /// the request behind `MAX_CONCURRENT_ART_FETCHES` and returns `None`.
+    fn is_suppressed(&self, art_id: &ArtId, size: ArtSize, now: Instant) -> bool {
+        self.is_missing_fresh(art_id, size, now)
+            || self.backoff.is_cooling_down(art_id, size.slot(), now)
+    }
+
+    /// Claim `(art_id, size)` if not already cached, in-flight, queued, or cooling down.
     pub fn begin(&mut self, art_id: &ArtId, size: ArtSize, already_cached: bool) -> Option<u64> {
         let bit = size.bit();
         let now = Instant::now();
         if already_cached
-            || self.is_missing_fresh(art_id, size, now)
+            || self.is_suppressed(art_id, size, now)
             || (self.in_flight.get(art_id).copied().unwrap_or(0) & bit) != 0
             || (self.queued.get(art_id).copied().unwrap_or(0) & bit) != 0
         {
@@ -140,7 +141,7 @@ impl ArtFetchTracker {
             let (art_id, size) = self.pending_queue.pop_back()?;
             let bit = size.bit();
             clear_bit(&mut self.queued, &art_id, bit);
-            if self.is_missing_fresh(&art_id, size, Instant::now())
+            if self.is_suppressed(&art_id, size, Instant::now())
                 || (self.in_flight.get(&art_id).copied().unwrap_or(0) & bit) != 0
             {
                 continue;
@@ -167,6 +168,7 @@ impl ArtFetchTracker {
         if clear_bit(&mut self.in_flight, art_id, bit) {
             self.active_count = self.active_count.saturating_sub(1);
         }
+        self.backoff.clear_slot(art_id, size.slot());
         if not_found {
             let entry = self
                 .missing
@@ -183,7 +185,20 @@ impl ArtFetchTracker {
         true
     }
 
-    /// Advance epoch and clear all in-flight, queued, and missing markers.
+    /// Complete a transient failure with exponential retry backoff (`15s..=120s`).
+    pub fn finish_transient(&mut self, fetch_epoch: u64, art_id: &ArtId, size: ArtSize) -> bool {
+        if fetch_epoch != self.epoch {
+            return false;
+        }
+        if clear_bit(&mut self.in_flight, art_id, size.bit()) {
+            self.active_count = self.active_count.saturating_sub(1);
+        }
+        self.backoff
+            .record_failure(art_id, size.slot(), Instant::now());
+        true
+    }
+
+    /// Advance epoch and clear all in-flight, queued, missing, and backoff markers.
     pub fn reset(&mut self) {
         self.epoch = self.epoch.wrapping_add(1);
         self.active_count = 0;
@@ -191,11 +206,13 @@ impl ArtFetchTracker {
         self.queued.clear();
         self.pending_queue.clear();
         self.missing.clear();
+        self.backoff.clear();
     }
 
-    /// Clear confirmed-missing markers (for example after a library rescan or sync).
+    /// Clear confirmed-missing and transient backoff markers (e.g. rescan or reconnect).
     pub fn clear_missing(&mut self) {
         self.missing.clear();
+        self.backoff.clear();
     }
 }
 
@@ -299,11 +316,18 @@ impl ArtGpuCache {
         outcome: ArtFetchOutcome,
         cx: &mut Context<Self>,
     ) -> Option<(u64, ArtId, ArtSize)> {
-        let not_found = matches!(
-            outcome,
-            ArtFetchOutcome::NotFound | ArtFetchOutcome::Loaded { image: None, .. }
-        );
-        if !self.tracker.finish(fetch_epoch, &art_id, size, not_found) {
+        let accepted = match &outcome {
+            ArtFetchOutcome::TransientError => {
+                self.tracker.finish_transient(fetch_epoch, &art_id, size)
+            }
+            ArtFetchOutcome::NotFound | ArtFetchOutcome::Loaded { image: None, .. } => {
+                self.tracker.finish(fetch_epoch, &art_id, size, true)
+            }
+            ArtFetchOutcome::Loaded { image: Some(_), .. } => {
+                self.tracker.finish(fetch_epoch, &art_id, size, false)
+            }
+        };
+        if !accepted {
             if let ArtFetchOutcome::Loaded {
                 image: Some(stale), ..
             } = outcome
@@ -312,7 +336,7 @@ impl ArtGpuCache {
             }
             return None;
         }
-        let next = self.tracker.pop_next_queued();
+        let mut next = self.tracker.pop_next_queued();
         let ArtFetchOutcome::Loaded { image, palette } = outcome else {
             return next;
         };
@@ -338,35 +362,32 @@ impl ArtGpuCache {
         if changed {
             cx.emit(ArtLoaded { art_id });
         }
-        next
+        next.take()
     }
 
     /// Clear transient fetch tracking on retry or server switch and drop all GPU
     /// textures, passing `window` whenever called inside a window event callback.
     pub fn clear_and_drop_in(&mut self, mut window: Option<&mut Window>, cx: &mut App) {
         self.tracker.reset();
-        for img in self.minis.drain_all() {
+        let all = self
+            .minis
+            .drain_all()
+            .into_iter()
+            .chain(self.thumbs.drain_all())
+            .chain(self.heroes.drain_all())
+            .chain(self.pending_drop.drain(..));
+        for img in all {
             cx.drop_image(img, window.as_deref_mut());
-        }
-        for img in self.thumbs.drain_all() {
-            cx.drop_image(img, window.as_deref_mut());
-        }
-        for img in self.heroes.drain_all() {
-            cx.drop_image(img, window.as_deref_mut());
-        }
-        for stale in self.pending_drop.drain(..) {
-            cx.drop_image(stale, window.as_deref_mut());
         }
         self.palettes.clear();
     }
 
-    /// Clear transient fetch tracking and drop all GPU textures across all live
-    /// windows (for `observe_release` and outside-window callbacks).
+    /// Clear transient fetch tracking and drop all GPU textures across live windows.
     pub fn clear_and_drop(&mut self, cx: &mut App) {
         self.clear_and_drop_in(None, cx);
     }
 
-    /// Clear confirmed-missing markers (e.g. after a library rescan).
+    /// Clear confirmed-missing and transient backoff markers.
     pub fn clear_missing(&mut self) {
         self.tracker.clear_missing();
     }

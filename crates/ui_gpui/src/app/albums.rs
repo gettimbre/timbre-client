@@ -3,7 +3,7 @@
 
 use crate::app::TimbreApp;
 use crate::app::layout::content_card_width;
-use crate::app::state::{AlbumFilter, format_count};
+use crate::app::state::{AlbumFilter, format_album_count, format_count};
 use crate::app::surface::card_page_header_tall;
 use crate::app::widgets::{empty_stage, text_tab};
 use crate::theme::ThemeTokens;
@@ -11,7 +11,7 @@ use gpui::{AnyElement, Context, ScrollStrategy, Window, div, prelude::*, px};
 use timbre_client_kernel::AlbumSort;
 
 const ALBUM_SORTS: [(AlbumSort, &str); 4] = [
-    (AlbumSort::Newest, "Newest"),
+    (AlbumSort::Newest, "Recently added"),
     (AlbumSort::Name, "A-Z"),
     (AlbumSort::Artist, "Artist"),
     (AlbumSort::Year, "Year"),
@@ -28,9 +28,13 @@ impl TimbreApp {
         let filtered = self.state.catalog.filtered_album_indices.len();
         let count_str = (total > 0).then(|| {
             if self.state.catalog.album_filter == AlbumFilter::All {
-                format_count(total)
+                format_album_count(total)
             } else {
-                format!("{} of {}", format_count(filtered), format_count(total))
+                format!(
+                    "{} of {}",
+                    format_count(filtered),
+                    format_album_count(total)
+                )
             }
         });
         let card_w = content_card_width(

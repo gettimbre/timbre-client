@@ -8,6 +8,7 @@ use crate::app::actions_playback::TrackListSource;
 use crate::app::art_cache::ArtSize;
 use crate::app::cover_art::render_cover_box;
 use crate::app::hero_flight::{DetailCoverProbe, find_known_album};
+use crate::app::layout::CONTENT_MAX_W_PX;
 use crate::app::state::{
     LoadPhase, Route, format_album_footer_audio, format_album_runtime, format_track_count,
     join_meta_parts,
@@ -81,7 +82,7 @@ impl TimbreApp {
                 .child(
                     div()
                         .w_full()
-                        .max_w(px(880.0))
+                        .max_w(px(CONTENT_MAX_W_PX))
                         .min_w(px(0.0))
                         .flex()
                         .flex_col()
@@ -346,16 +347,14 @@ fn render_album_hero_meta(
 }
 
 fn render_album_detail_footer(
-    album: &Album,
+    _album: &Album,
     tracks: &[Track],
     tokens: &ThemeTokens,
 ) -> Option<AnyElement> {
-    let released = album.year.map_or_default(|y| format!("Released {y}"));
-    let audio = tracks
+    let text = tracks
         .first()
         .and_then(|t| format_album_footer_audio(t, false))
         .unwrap_or_default();
-    let text = join_meta_parts(&[&released, &audio]);
     if text.is_empty() {
         return None;
     }

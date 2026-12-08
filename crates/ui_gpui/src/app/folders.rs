@@ -79,7 +79,12 @@ impl TimbreApp {
             return self.render_folders_pending_body(banner, tokens);
         };
         let row_count = usize::from(folder.parent_id.is_some()) + folder.children.items.len();
-        let folder_name = folder.name.clone();
+        let show_sub_heading = folder.parent_id.is_some();
+        let folder_path = if folder.relative_path.trim().is_empty() {
+            folder.name.clone()
+        } else {
+            folder.relative_path.clone()
+        };
         let list = self.render_folder_entries_list(row_count, tokens, cx);
 
         div()
@@ -92,29 +97,33 @@ impl TimbreApp {
             .flex()
             .flex_col()
             .gap(px(12.0))
-            .child(
-                div()
-                    .w_full()
-                    .max_w(px(1060.0))
-                    .flex_shrink_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.0))
-                    .when_some(banner, gpui::ParentElement::child)
-                    .child(
-                        div()
-                            .text_size(px(17.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(tokens.ink_primary)
-                            .child(folder_name),
-                    ),
-            )
+            .when(banner.is_some() || show_sub_heading, |col| {
+                col.child(
+                    div()
+                        .w_full()
+                        .max_w(px(crate::app::layout::CONTENT_MAX_W_PX))
+                        .flex_shrink_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.0))
+                        .when_some(banner, gpui::ParentElement::child)
+                        .when(show_sub_heading, |inner| {
+                            inner.child(
+                                div()
+                                    .text_size(px(15.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(tokens.ink_primary)
+                                    .child(folder_path),
+                            )
+                        }),
+                )
+            })
             .child(
                 div()
                     .flex_1()
                     .min_h(px(0.0))
                     .w_full()
-                    .max_w(px(1060.0))
+                    .max_w(px(crate::app::layout::CONTENT_MAX_W_PX))
                     .overflow_hidden()
                     .child(list),
             )
@@ -334,7 +343,7 @@ fn render_folder_dir_row(
                         .child_ellipsis(name.to_owned()),
                 ),
         )
-        .child(div().text_xs().text_color(tokens.ink_faint).child("Folder"))
+        .child(icon(Icon::ArrowRight, 12.0, tokens.ink_faint))
         .into_any_element()
 }
 

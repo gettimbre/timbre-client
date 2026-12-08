@@ -17,6 +17,18 @@ pub const CARD_BORDER_PX: f32 = 1.0;
 pub const CARD_INNER_PAD_X_PX: f32 = 48.0;
 /// Split-pane list column width used by Artists and Playlists.
 pub const SPLIT_LIST_WIDTH_PX: f32 = 260.0;
+/// Shared maximum readable content width across detail and section pages.
+pub const CONTENT_MAX_W_PX: f32 = 1080.0;
+
+/// Compute even square album card side length inside the Artist Detail column
+/// so rows fill cleanly without leaving a dead right gutter.
+pub fn artist_album_grid_side(detail_inner_w: f32) -> f32 {
+    let gap = 24.0_f32;
+    let min_card = 176.0_f32;
+    let w = detail_inner_w.clamp(min_card, CONTENT_MAX_W_PX);
+    let cols = ((w + gap) / (min_card + gap)).floor().max(1.0);
+    ((w - gap * (cols - 1.0)) / cols).clamp(min_card, 212.0)
+}
 
 /// Compute the cold-start inner stage width inside the raised content card's
 /// `border_1` perimeter before the first layout pass probes its live bounds.

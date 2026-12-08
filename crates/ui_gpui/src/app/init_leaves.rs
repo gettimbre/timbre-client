@@ -245,7 +245,7 @@ pub(crate) fn create_inputs(
         search: new_input(
             (
                 "global-search-input",
-                "Search albums, artists, tracks, folders...",
+                "Search albums and tracks...",
                 false,
                 true,
                 9.0,

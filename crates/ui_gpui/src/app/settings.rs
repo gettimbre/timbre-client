@@ -41,7 +41,7 @@ impl TimbreApp {
             .id("settings-popover")
             .occlude()
             .absolute()
-            .bottom(px(84.0))
+            .bottom(px(128.0))
             .left(px(16.0))
             .w(px(356.0))
             .p(px(18.0))
@@ -222,6 +222,7 @@ impl TimbreApp {
                 device_row_button(
                     "set-dev-default",
                     "OS Default Output",
+                    None,
                     selected_dev.is_none(),
                     tokens,
                 )
@@ -233,13 +234,18 @@ impl TimbreApp {
         for (idx, dev) in self.state.playback.output_devices.iter().enumerate() {
             let is_sel = selected_dev == Some(dev.id.as_str());
             let dev_id = dev.id.clone();
-            let label = format!("{} ({} Hz)", dev.name, dev.default_sample_rate);
+            let rate = format_sample_rate_khz(dev.default_sample_rate);
             dev_list = dev_list.child(
-                device_row_button(("set-dev", idx), label, is_sel, tokens).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        this.action_switch_output_device(Some(dev_id.clone()), cx);
-                    },
-                )),
+                device_row_button(
+                    ("set-dev", idx),
+                    dev.name.clone(),
+                    Some(rate),
+                    is_sel,
+                    tokens,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.action_switch_output_device(Some(dev_id.clone()), cx);
+                })),
             );
         }
         smooth_scroll_div(
@@ -316,9 +322,20 @@ fn section_label(title: &'static str, tokens: &ThemeTokens) -> gpui::Div {
         .child(title)
 }
 
+fn format_sample_rate_khz(hz: u32) -> String {
+    if hz.is_multiple_of(1_000) {
+        format!("{} kHz", hz / 1_000)
+    } else if hz >= 1_000 {
+        format!("{}.{} kHz", hz / 1_000, (hz % 1_000) / 100)
+    } else {
+        format!("{hz} Hz")
+    }
+}
+
 fn device_row_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
+    trailing: Option<String>,
     selected: bool,
     tokens: &ThemeTokens,
 ) -> gpui::Stateful<gpui::Div> {
@@ -365,4 +382,13 @@ fn device_row_button(
         })
         .child(leading)
         .child(div().flex_1().min_w(px(0.0)).child_ellipsis(label.into()))
+        .when_some(trailing, |row, rate| {
+            row.child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(11.0))
+                    .text_color(tokens.ink_faint)
+                    .child(rate),
+            )
+        })
 }

@@ -148,8 +148,8 @@ pub(crate) fn render_upcoming_row(
         .child(queue_text_col(&row.title, &row.subtitle, false, tokens))
         .child(
             div()
-                .w(px(62.0))
-                .h(px(26.0))
+                .w(px(86.0))
+                .h(px(28.0))
                 .flex_shrink_0()
                 .relative()
                 .flex()
@@ -179,7 +179,11 @@ fn queue_text_col(title: &str, subtitle: &str, active: bool, tokens: &ThemeToken
         .child(
             div()
                 .text_size(px(13.0))
-                .font_weight(FontWeight::MEDIUM)
+                .font_weight(if active {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::MEDIUM
+                })
                 .text_color(if active {
                     tokens.accent
                 } else {
@@ -218,7 +222,7 @@ fn render_queue_row_controls(
         .gap(px(1.0))
         .when(q_idx > first_upcoming, |row| {
             row.child(
-                borderless_icon_button(("q-up", q_idx), Icon::ChevronUp, 12.0, 20.0, false, tokens)
+                borderless_icon_button(("q-up", q_idx), Icon::ChevronUp, 12.0, 28.0, false, tokens)
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         let _ = v_up.update(cx, |app, cx| {
@@ -233,7 +237,7 @@ fn render_queue_row_controls(
                     ("q-dn", q_idx),
                     Icon::ChevronDown,
                     12.0,
-                    20.0,
+                    28.0,
                     false,
                     tokens,
                 )
@@ -246,7 +250,7 @@ fn render_queue_row_controls(
             )
         })
         .child(
-            borderless_icon_button(("q-rm", q_idx), Icon::Close, 11.0, 20.0, false, tokens)
+            borderless_icon_button(("q-rm", q_idx), Icon::Close, 12.0, 28.0, false, tokens)
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     let _ = v_rm.update(cx, |app, cx| app.action_remove_queue_at(q_idx, cx));

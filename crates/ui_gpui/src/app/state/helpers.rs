@@ -151,7 +151,7 @@ impl AlbumFilter {
         match self {
             Self::All => "All",
             Self::Artwork => "Artwork",
-            Self::Coverless => "Coverless",
+            Self::Coverless => "No artwork",
         }
     }
 }

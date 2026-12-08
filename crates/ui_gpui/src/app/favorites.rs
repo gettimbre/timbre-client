@@ -6,11 +6,11 @@ use crate::app::actions_playback::TrackListSource;
 use crate::app::album_tracks::{SecondaryRowIds, render_secondary_track_row};
 use crate::app::albums_grid::{GalleryCardArgs, render_gallery_album_card};
 use crate::app::art_cache::ArtSize;
-use crate::app::layout::content_card_inner_width;
+use crate::app::layout::{CONTENT_MAX_W_PX, content_card_inner_width};
 use crate::app::state::{format_album_count, format_track_count, join_meta_parts};
 use crate::app::surface::card_page_header;
 use crate::app::widgets::{primary_icon_button, titled_section};
-use crate::icons::Icon;
+use crate::icons::{Icon, icon};
 use crate::smooth_scroll::smooth_scroll_div;
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, Window, div, prelude::*, px};
@@ -34,6 +34,34 @@ impl TimbreApp {
         let summary = favorites_summary(fav_albums, fav_tracks);
         let right_slot = render_favorites_action(!fav_tracks.is_empty(), tokens, cx);
         let page_header = card_page_header("Favorites", summary, right_slot, tokens);
+
+        if fav_tracks.is_empty() && fav_albums.is_empty() {
+            return div()
+                .size_full()
+                .min_w(px(0.0))
+                .min_h(px(0.0))
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .child(page_header)
+                .child(
+                    div()
+                        .flex_1()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(10.0))
+                        .child(icon(Icon::Heart, 22.0, tokens.ink_faint))
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .text_color(tokens.ink_faint)
+                                .child("Like albums or tracks to collect your favorites here"),
+                        ),
+                );
+        }
 
         let album_strip = self.render_favorite_albums(fav_albums, window, tokens, cx);
         let track_rows = render_favorite_tracks(self, fav_tracks, tokens, cx);
@@ -62,24 +90,15 @@ impl TimbreApp {
                     .child(
                         div()
                             .w_full()
-                            .max_w(px(1080.0))
+                            .max_w(px(CONTENT_MAX_W_PX))
                             .flex()
                             .flex_col()
                             .gap(px(24.0))
                             .when(!fav_albums.is_empty(), |col| {
                                 col.child(titled_section("Albums", album_strip, 14.0, tokens))
                             })
-                            .child(if fav_tracks.is_empty() && fav_albums.is_empty() {
-                                div()
-                                    .py(px(64.0))
-                                    .text_xs()
-                                    .text_color(tokens.ink_faint)
-                                    .child("Star albums or tracks to collect your favorites here")
-                                    .into_any_element()
-                            } else if fav_tracks.is_empty() {
-                                div().into_any_element()
-                            } else {
-                                titled_section("Tracks", track_rows, 8.0, tokens)
+                            .when(!fav_tracks.is_empty(), |col| {
+                                col.child(titled_section("Tracks", track_rows, 8.0, tokens))
                             }),
                     ),
             ))

@@ -143,6 +143,13 @@ fn art_fetch_tracker_separates_sizes_ignores_transient_errors_and_gates_epochs()
     tracker.clear_missing();
     assert_eq!(tracker.begin(&art, ArtSize::Mini, false), Some(ep0));
 
+    // Transient failure applies retry backoff immediately, cleared by `clear_missing`.
+    assert!(tracker.finish_transient(ep0, &art, ArtSize::Mini));
+    assert_eq!(tracker.begin(&art, ArtSize::Mini, false), None);
+    tracker.clear_missing();
+    assert_eq!(tracker.begin(&art, ArtSize::Mini, false), Some(ep0));
+    assert!(tracker.finish(ep0, &art, ArtSize::Mini, false));
+
     // `reset` advances epoch so stale completions are rejected cleanly.
     tracker.reset();
     assert_eq!(tracker.epoch(), ep0 + 1);
@@ -200,4 +207,15 @@ fn ambient_and_sphere_idle_gates_only_animate_active_states() {
     assert!(!should_animate_sphere(SphereMode::Offline));
     assert!(!should_animate_sphere(SphereMode::Locked));
     assert!(!should_animate_sphere(SphereMode::Drifting));
+}
+
+#[test]
+fn artist_album_grid_side_fills_rows_evenly_across_widths() {
+    use timbre_ui_gpui::app::layout::artist_album_grid_side;
+    for w in [580.0_f32, 735.0, 960.0, 1080.0] {
+        let side = artist_album_grid_side(w);
+        assert!((176.0..=212.0).contains(&side), "w={w} side={side}");
+        let cols = ((w + 24.0) / (side + 24.0)).floor();
+        assert!(cols >= 2.0, "w={w} cols={cols}");
+    }
 }

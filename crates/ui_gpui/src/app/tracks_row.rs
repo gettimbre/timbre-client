@@ -187,7 +187,11 @@ fn render_title_stack(track: &Track, is_active: bool, tokens: &ThemeTokens) -> A
                 .w_full()
                 .min_w(px(0.0))
                 .text_size(px(13.5))
-                .font_weight(FontWeight::MEDIUM)
+                .font_weight(if is_active {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::MEDIUM
+                })
                 .text_color(title_color)
                 .child_ellipsis(track.title.clone()),
         )

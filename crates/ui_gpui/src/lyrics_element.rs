@@ -6,7 +6,11 @@
 //! click-to-seek and wheel scrolling to `lyrics_input`.
 
 use crate::app::motion::{LYRICS_INTRO, ease_out_cubic};
-use crate::lyrics_input::{ManualScrollState, is_manual_scroll_active, register_lyrics_listeners};
+use crate::frame_clock::{RepaintSlot, schedule_repaint};
+use crate::lyrics_input::{
+    ManualScrollState, is_manual_scroll_active, manual_scroll_remaining_ms,
+    register_lyrics_listeners,
+};
 use crate::lyrics_paint::{
     ShapedLyricLine, lyrics_content_height, paint_visible_lines, shape_lyrics_once,
     target_scroll_for_line,
@@ -18,7 +22,7 @@ use gpui::{
 };
 use std::panic::Location;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use timbre_client_core::{LyricsEngine, SpringScroll};
 use timbre_client_kernel::{PlaybackClock, PlaybackState, ThemeMode};
 
@@ -31,6 +35,7 @@ struct LyricsPaintState {
     spring: SpringScroll,
     last_frame: Option<Instant>,
     manual: Arc<ManualScrollState>,
+    repaint_slot: RepaintSlot,
 }
 
 impl LyricsPaintState {
@@ -44,6 +49,7 @@ impl LyricsPaintState {
             spring: SpringScroll::new(0.0),
             last_frame: None,
             manual: Arc::new(ManualScrollState::new()),
+            repaint_slot: RepaintSlot::default(),
         }
     }
 }
@@ -215,7 +221,7 @@ impl SpringLyricsElement {
         state: &mut LyricsPaintState,
         bounds: Bounds<Pixels>,
         window: &mut Window,
-        _cx: &mut App,
+        cx: &mut App,
     ) -> Vec<(u64, f32, f32)> {
         let viewport_height = f32::from(bounds.size.height);
         let viewport_width = f32::from(bounds.size.width);
@@ -307,15 +313,50 @@ impl SpringLyricsElement {
             );
         });
 
+        self.schedule_next_frame(
+            state,
+            target_scroll,
+            intro_active,
+            synced,
+            snap.state,
+            now,
+            window,
+            cx,
+        );
+        targets
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "groups animation-continuation and paused manual-scroll recenter scheduling"
+    )]
+    fn schedule_next_frame(
+        &self,
+        state: &LyricsPaintState,
+        target_scroll: f32,
+        intro_active: bool,
+        synced: bool,
+        playback_state: PlaybackState,
+        now: Instant,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if self.hidden {
+            return;
+        }
         let spring_moving = !self.reduce_motion
             && (state.spring.velocity().abs() > 0.01
                 || (target_scroll - state.spring.position()).abs() > 0.05);
-        if !self.hidden
-            && (spring_moving || intro_active || (synced && snap.state == PlaybackState::Playing))
-        {
+        if spring_moving || intro_active || (synced && playback_state == PlaybackState::Playing) {
             window.request_animation_frame();
+        } else if let Some(rem_ms) = manual_scroll_remaining_ms(&state.manual, synced) {
+            schedule_repaint(
+                window,
+                cx,
+                &state.repaint_slot,
+                now + Duration::from_millis(rem_ms.saturating_add(16)),
+            );
         }
-        targets
     }
 }
 

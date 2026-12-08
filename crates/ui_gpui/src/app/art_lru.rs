@@ -82,3 +82,54 @@ impl<K: Eq + Hash + Clone, V> BoundedLru<K, V> {
         self.tick
     }
 }
+
+const INITIAL_RETRY_SECS: u64 = 15;
+const MAX_RETRY_SECS: u64 = 120;
+
+/// Per-`(key, size_slot)` exponential backoff tracker preventing frame-rate
+/// artwork refetch storms during offline mode or transient network errors.
+#[derive(Debug)]
+pub(crate) struct TransientBackoff<K: Eq + Hash> {
+    slots: HashMap<K, [Option<(std::time::Instant, u8)>; 3]>,
+}
+
+impl<K: Eq + Hash> Default for TransientBackoff<K> {
+    fn default() -> Self {
+        Self {
+            slots: HashMap::new(),
+        }
+    }
+}
+
+impl<K: Eq + Hash + Clone> TransientBackoff<K> {
+    pub(crate) fn is_cooling_down(&self, key: &K, slot: usize, now: std::time::Instant) -> bool {
+        self.slots
+            .get(key)
+            .and_then(|arr| arr.get(slot).copied().flatten())
+            .is_some_and(|(until, _)| now < until)
+    }
+
+    pub(crate) fn record_failure(&mut self, key: &K, slot: usize, now: std::time::Instant) {
+        let entry = self.slots.entry(key.clone()).or_insert([None, None, None]);
+        if let Some(cell) = entry.get_mut(slot) {
+            let failures = cell.map_or(0_u8, |(_, count)| count).saturating_add(1);
+            let shift = u32::from(failures.saturating_sub(1).min(4));
+            let wait_secs = INITIAL_RETRY_SECS
+                .saturating_mul(1_u64 << shift)
+                .min(MAX_RETRY_SECS);
+            *cell = Some((now + std::time::Duration::from_secs(wait_secs), failures));
+        }
+    }
+
+    pub(crate) fn clear_slot(&mut self, key: &K, slot: usize) {
+        if let Some(arr) = self.slots.get_mut(key)
+            && let Some(cell) = arr.get_mut(slot)
+        {
+            *cell = None;
+        }
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.slots.clear();
+    }
+}

@@ -188,6 +188,11 @@ impl TimbreApp {
         &self,
         cx: &Context<Self>,
     ) -> (ThemeMode, Option<SmokedPalette>) {
+        // Keep Pure Dark strictly monochrome inside Expand; Aura and Light use
+        // the immersive dark velvet song palette when cover art is available.
+        if self.state.theme == ThemeMode::Mono {
+            return (ThemeMode::Mono, None);
+        }
         if let Some(pal) = self.playing_track_palette(cx) {
             (ThemeMode::Song, Some(pal))
         } else {
@@ -227,6 +232,12 @@ impl TimbreApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.state.recovery.tls_prompt.is_some() {
+            if event.keystroke.key == "escape" {
+                self.handle_escape(window, cx);
+            }
+            return;
+        }
         if event.keystroke.modifiers.alt {
             return;
         }

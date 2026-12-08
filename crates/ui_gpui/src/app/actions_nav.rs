@@ -47,6 +47,7 @@ impl TimbreApp {
         let next_idx = next.section().sidebar_index();
         let is_search = next == Route::Search;
         let changed = self.state.apply_route(next);
+        self.smooth_scrolls.cancel_all();
         self.state.search_motion.clear();
         if self.state.expand_mounted {
             let reduce = self.state.reduce_motion;
@@ -277,8 +278,11 @@ impl TimbreApp {
                 self.state.needs_root_focus = true;
             }
             self.spawn_device_enum(true, cx);
-        } else if let Some(win) = window {
-            self.focus.focus(win);
+        } else {
+            self.smooth_scrolls.settings_devices.cancel();
+            if let Some(win) = window {
+                self.focus.focus(win);
+            }
         }
         cx.notify();
     }

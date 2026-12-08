@@ -75,7 +75,7 @@ pub fn tokens_for_with_palette(
             control_fill: hsla(0.0, 0.0, 0.0, 0.05),
             hover_fill: hsla(0.0, 0.0, 0.0, 0.05),
             active_fill: hsla(0.0, 0.0, 0.0, 0.06),
-            pane_popover: rgba_u8(250, 251, 253, 0.98),
+            pane_popover: rgba_u8(250, 251, 253, 1.0),
             scrubber_track: hsla(0.0, 0.0, 0.0, 0.12),
             ink_primary: rgba_u8(21, 23, 28, 1.0),
             ink_secondary: rgba_u8(91, 96, 107, 1.0),
@@ -157,7 +157,7 @@ mod tests {
         assert!(light.surface.a >= 0.90);
         assert!(pure.pane_popover.a >= 0.99);
         assert!(pure.pane_popover.l > pure.surface.l);
-        assert!(light.pane_popover.a >= 0.95);
+        assert!(light.pane_popover.a >= 0.99);
 
         let dim = lyric_word_color(ThemeMode::Mono, 0.0, 1.0, 1.0);
         let lit = lyric_word_color(ThemeMode::Mono, 1.0, 1.0, 1.0);

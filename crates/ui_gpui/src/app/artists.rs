@@ -8,7 +8,10 @@ use crate::app::albums_grid::{GalleryCardArgs, render_gallery_album_card};
 use crate::app::art_cache::ArtSize;
 use crate::app::artists_header::artist_display_name;
 use crate::app::ellipsis::EllipsisExt;
-use crate::app::layout::{SPLIT_LIST_WIDTH_PX, content_card_inner_width};
+use crate::app::layout::{
+    CARD_INNER_PAD_X_PX, CONTENT_MAX_W_PX, SPLIT_LIST_WIDTH_PX, artist_album_grid_side,
+    content_card_inner_width,
+};
 use crate::app::state::{LoadPhase, format_album_count, format_count};
 use crate::app::surface::card_page_header;
 use crate::app::widgets::{empty_stage, titled_section, with_tnum};
@@ -35,7 +38,13 @@ impl TimbreApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let total = self.state.catalog.artists.len();
-        let count_str = (total > 0).then(|| format_count(total));
+        let count_str = (total > 0).then(|| {
+            if total == 1 {
+                "1 artist".to_owned()
+            } else {
+                format!("{} artists", format_count(total))
+            }
+        });
         let page_header = card_page_header("Artists", count_str, None, tokens);
 
         let left_list = self.render_artists_list(tokens, cx);
@@ -81,7 +90,7 @@ impl TimbreApp {
                 .child(
                     div()
                         .w_full()
-                        .max_w(px(1080.0))
+                        .max_w(px(CONTENT_MAX_W_PX))
                         .flex()
                         .flex_col()
                         .gap(px(18.0))
@@ -188,7 +197,7 @@ impl TimbreApp {
                 .child(
                     div()
                         .w_full()
-                        .max_w(px(1080.0))
+                        .max_w(px(CONTENT_MAX_W_PX))
                         .min_w(px(0.0))
                         .flex()
                         .flex_col()
@@ -221,8 +230,8 @@ impl TimbreApp {
             self.state.right_drawer_open,
             self.measured_stage_width_px.get(),
         );
-        let detail_w = (inner_w - SPLIT_LIST_WIDTH_PX).max(176.0);
-        let cover_side = ((detail_w - 3.0 * 24.0) / 4.0).clamp(176.0, 212.0);
+        let detail_inner_w = (inner_w - SPLIT_LIST_WIDTH_PX - CARD_INNER_PAD_X_PX).max(176.0);
+        let cover_side = artist_album_grid_side(detail_inner_w);
         let view = cx.entity().downgrade();
 
         let mut albums_row = div().flex().flex_wrap().gap(px(24.0));

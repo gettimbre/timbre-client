@@ -193,7 +193,12 @@ impl TimbreApp {
             LoadPhase::Grace => div().flex_1().min_w(px(0.0)).h_full().into_any_element(),
             LoadPhase::Slow => empty_stage("Loading playlist...", tokens),
             LoadPhase::Empty | LoadPhase::Ready => {
-                empty_stage("Select or create a playlist", tokens)
+                let msg = if self.state.catalog.playlists.is_empty() {
+                    "No playlists yet - enter a name on the left to create one"
+                } else {
+                    "Select a playlist"
+                };
+                empty_stage(msg, tokens)
             }
         }
     }

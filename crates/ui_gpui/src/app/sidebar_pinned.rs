@@ -16,10 +16,10 @@ impl TimbreApp {
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let source: &[Album] = if self.state.catalog.favorite_albums.is_empty() {
-            &self.state.catalog.recent_albums
+        let (heading, source): (&str, &[Album]) = if self.state.catalog.favorite_albums.is_empty() {
+            ("Recent", &self.state.catalog.recent_albums)
         } else {
-            &self.state.catalog.favorite_albums
+            ("Pinned", &self.state.catalog.favorite_albums)
         };
 
         let mut section = div()
@@ -41,7 +41,7 @@ impl TimbreApp {
                 .text_size(px(12.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(tokens.ink_secondary)
-                .child("Pinned"),
+                .child(heading),
         );
         for (idx, album) in source.iter().take(4).enumerate() {
             section = section.child(self.render_pinned_album_row(idx, album, tokens, cx));

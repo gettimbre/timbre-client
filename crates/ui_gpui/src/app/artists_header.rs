@@ -8,7 +8,7 @@ use crate::app::art_cache::ArtSize;
 use crate::app::ellipsis::EllipsisExt;
 use crate::app::state::{format_album_count, format_track_count, join_meta_parts};
 use crate::app::widgets::{primary_icon_button, secondary_icon_button, with_tnum};
-use crate::icons::Icon;
+use crate::icons::{Icon, icon};
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, FontWeight, RenderImage, div, img, prelude::*, px};
 use std::sync::Arc;
@@ -41,9 +41,7 @@ impl TimbreApp {
             .flex()
             .items_center()
             .gap(px(20.0))
-            .when_some(avatar_art, |row, render_img| {
-                row.child(render_artist_avatar(render_img, tokens))
-            })
+            .child(render_artist_avatar(avatar_art, tokens))
             .child(
                 div()
                     .flex_1()
@@ -107,21 +105,32 @@ impl TimbreApp {
     }
 }
 
-fn render_artist_avatar(render_img: Arc<RenderImage>, tokens: &ThemeTokens) -> AnyElement {
-    div()
+fn render_artist_avatar(render_img: Option<Arc<RenderImage>>, tokens: &ThemeTokens) -> AnyElement {
+    let base = div()
         .w(px(72.0))
         .h(px(72.0))
         .flex_shrink_0()
         .rounded_full()
         .overflow_hidden()
         .relative()
-        .child(
-            img(render_img)
+        .bg(tokens.control_fill)
+        .flex()
+        .items_center()
+        .justify_center();
+
+    let filled = if let Some(img_ref) = render_img {
+        base.child(
+            img(img_ref)
                 .w(px(72.0))
                 .h(px(72.0))
                 .rounded_full()
                 .object_fit(gpui::ObjectFit::Cover),
         )
+    } else {
+        base.child(icon(Icon::Artists, 26.0, tokens.ink_faint))
+    };
+
+    filled
         .child(
             div()
                 .absolute()

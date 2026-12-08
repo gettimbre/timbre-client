@@ -56,8 +56,15 @@ impl TimbreApp {
     ) -> impl IntoElement {
         let (expand_theme, _) = self.expand_theme_and_palette(cx);
         let tokens = self.expand_tokens(cx);
-        let vp_h = f32::from(window.viewport_size().height);
-        let cover_side = (vp_h * 0.46).clamp(240.0, 520.0);
+        let vp = window.viewport_size();
+        let vp_w = f32::from(vp.width);
+        let vp_h = f32::from(vp.height);
+        let max_by_w = if self.state.playback.has_lyrics {
+            ((vp_w - 168.0) * 0.5).max(200.0)
+        } else {
+            (vp_w - 112.0).max(240.0)
+        };
+        let cover_side = (vp_h * 0.46).min(max_by_w).clamp(240.0, 520.0);
 
         let top_left = render_expand_close_btn(&tokens, cx);
         let stage = self.render_expand_stage(cover_side, expand_theme, &tokens, cx);
@@ -100,12 +107,16 @@ impl TimbreApp {
         let focal_cover =
             self.render_expand_cover_box(active_track, cover_side, expand_theme, tokens, cx);
         let title = active_track.map_or_else(|| "Nothing playing".to_owned(), |t| t.title.clone());
-        let artist = active_track.map_or_default(|t| {
-            if t.display_artist.trim().is_empty() {
-                t.album.clone()
-            } else {
-                t.display_artist.clone()
-            }
+        let artist = active_track.map_or_default(|t| t.display_artist.clone());
+        let album_link = active_track
+            .filter(|t| !t.album.trim().is_empty())
+            .map(|t| (t.album_id.clone(), t.album.clone()));
+        let artist_id = active_track.and_then(|t| {
+            t.credits
+                .iter()
+                .find(|c| c.role.eq_ignore_ascii_case("artist"))
+                .or_else(|| t.credits.first())
+                .map(|c| c.artist_id.clone())
         });
 
         if !self.state.playback.has_lyrics {
@@ -119,9 +130,12 @@ impl TimbreApp {
                 .child(render_centered_meta(
                     &title,
                     &artist,
+                    artist_id,
+                    album_link,
                     audio_tag.as_deref(),
                     cover_side.max(360.0),
                     tokens,
+                    cx,
                 ))
                 .into_any_element();
         }
@@ -137,7 +151,7 @@ impl TimbreApp {
             .gap(px(18.0))
             .child(focal_cover)
             .child(render_centered_meta(
-                &title, &artist, None, cover_side, tokens,
+                &title, &artist, artist_id, album_link, None, cover_side, tokens, cx,
             ));
 
         div()
@@ -204,13 +218,36 @@ fn render_expand_close_btn(tokens: &ThemeTokens, cx: &mut Context<TimbreApp>) ->
         .into_any_element()
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "centered Expand meta renders clickable artist and album links plus optional audio format tag"
+)]
 fn render_centered_meta(
     title: &str,
     artist: &str,
+    artist_id: Option<timbre_client_kernel::ArtistId>,
+    album_link: Option<(timbre_client_kernel::AlbumId, String)>,
     audio_tag: Option<&str>,
     max_width: f32,
     tokens: &ThemeTokens,
+    cx: &mut Context<TimbreApp>,
 ) -> AnyElement {
+    let mut artist_el = div()
+        .id("expand-artist-link")
+        .max_w_full()
+        .text_center()
+        .text_size(px(15.0))
+        .text_color(tokens.ink_secondary);
+    if let Some(ar_id) = artist_id {
+        artist_el = artist_el
+            .cursor_pointer()
+            .hover(gpui::Styled::underline)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.navigate(crate::app::state::Route::Artists, Some(window), cx);
+                this.action_select_artist(ar_id.clone(), cx);
+            }));
+    }
+
     div()
         .w_full()
         .max_w(px(max_width))
@@ -229,13 +266,22 @@ fn render_centered_meta(
                 .child_ellipsis(title.to_owned()),
         )
         .when(!artist.trim().is_empty(), |col| {
+            col.child(artist_el.child_ellipsis(artist.to_owned()))
+        })
+        .when_some(album_link, |col, (aid, album_name)| {
             col.child(
                 div()
-                    .w_full()
+                    .id("expand-album-link")
+                    .max_w_full()
                     .text_center()
-                    .text_size(px(15.0))
-                    .text_color(tokens.ink_secondary)
-                    .child_ellipsis(artist.to_owned()),
+                    .text_size(px(13.0))
+                    .text_color(tokens.ink_faint)
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(tokens.ink_secondary).underline())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_album(aid.clone(), Some(window), cx);
+                    }))
+                    .child_ellipsis(album_name),
             )
         })
         .when_some(audio_tag, |col, tag| {

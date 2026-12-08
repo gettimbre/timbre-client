@@ -205,7 +205,7 @@ impl TimbreApp {
             ("Albums".to_owned(), SearchFilter::Albums),
             ("Tracks".to_owned(), SearchFilter::Tracks),
         ];
-        for g in self.state.catalog.genres.iter() {
+        for g in self.state.catalog.genres.iter().take(8) {
             filters.push((g.clone(), SearchFilter::Genre(g.clone())));
         }
 
