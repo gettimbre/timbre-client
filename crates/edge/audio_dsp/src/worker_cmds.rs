@@ -177,6 +177,7 @@ impl DecoderWorker {
         if self.control.queue_generation.load(Ordering::Acquire) != queue_generation {
             return;
         }
+        self.preloaded = None;
         let cancel_flag = Arc::new(AtomicBool::new(false));
         self.control
             .install_preload_cancel(Arc::clone(&cancel_flag));
@@ -245,10 +246,9 @@ impl DecoderWorker {
         let out_rate = outgoing.decoder.sample_rate();
         let current_queue_gen = self.control.queue_generation.load(Ordering::Acquire);
 
-        let next = self
-            .preloaded
-            .take()
-            .filter(|p| p.queue_generation == current_queue_gen);
+        let next = self.preloaded.take().filter(|p| {
+            p.queue_generation == current_queue_gen && !p.cancel_flag.load(Ordering::Acquire)
+        });
 
         let Some(next) = next else {
             // Clear active cancel tracking before flushing tail so any track-scoped seek

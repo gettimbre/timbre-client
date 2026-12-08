@@ -35,7 +35,9 @@ mod worker_splice;
 pub use channels::{
     MAX_CHANNELS, MAX_SAMPLE_RATE, MIN_SAMPLE_RATE, map_to_stereo, sanitize_sample,
 };
-pub use engine::{AudioEngine, FallbackSplice, LoadTrack, PreloadTrack, SeekResult};
+pub use engine::{
+    AudioEngine, AudioSeekHandle, FallbackSplice, LoadTrack, PreloadTrack, SeekResult,
+};
 pub use events::{failures, log_events};
 pub use fade::volume_curve;
 pub use gain::{

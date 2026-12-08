@@ -76,8 +76,16 @@ impl HttpRangeMediaSource {
 
     fn insert_chunk(&self, chunk_idx: u64, data: Vec<u8>, etag: Option<String>) {
         let mut guard = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
-        if etag.is_some() {
-            guard.etag = etag;
+        if let Some(next_etag) = etag {
+            if guard
+                .etag
+                .as_deref()
+                .is_some_and(|prev| prev != next_etag.as_str())
+            {
+                guard.chunks.clear();
+                guard.order.clear();
+            }
+            guard.etag = Some(next_etag);
         }
         if guard.chunks.insert(chunk_idx, data).is_none() {
             guard.order.push_back(chunk_idx);
@@ -133,7 +141,7 @@ impl RandomAccessMedia for HttpRangeMediaSource {
             })?;
         abort.check()?;
 
-        // Handle 200 OK full payload gracefully when chunk_start > 0.
+        // Handle 200 OK full payload gracefully when chunk_start > 0; reject mismatched 206 starts.
         if fetched.content_range_start == 0 && chunk_start > 0 {
             let start_u = usize::try_from(chunk_start).unwrap_or(fetched.data.len());
             let end_u = usize::try_from(chunk_end.saturating_add(1))
@@ -141,6 +149,11 @@ impl RandomAccessMedia for HttpRangeMediaSource {
                 .min(fetched.data.len());
             let slice = fetched.data.get(start_u..end_u).unwrap_or(&[]).to_vec();
             self.insert_chunk(chunk_idx, slice, fetched.etag);
+        } else if fetched.content_range_start != chunk_start {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "mismatched HTTP 206 range start",
+            ));
         } else {
             self.insert_chunk(chunk_idx, fetched.data, fetched.etag);
         }

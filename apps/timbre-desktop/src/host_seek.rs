@@ -59,44 +59,68 @@ impl DesktopHost {
         apply_stopped_clock(&self.clock, duration_ms, position_ms);
     }
 
-    pub(crate) fn seek_ms_claimed_impl(&self, target_ms: u64, seek_seq: u64) -> Fallible {
-        let Some(ticket) = self.playback_gate.begin_seek(seek_seq) else {
-            return Ok(());
-        };
-
-        let reload_action = {
+    fn plan_seek_reload(
+        &self,
+        ticket: SeekTicket,
+        target_ms: u64,
+    ) -> Fallible<Option<SeekReloadAction>> {
+        let (backward_reload, seek_handle) = {
             let guard = self
                 .audio_engine
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             if !self.playback_gate.can_commit_seek(ticket) {
-                return Ok(());
+                return Ok(None);
             }
             if let Some(meta) = &guard.active_stream
                 && meta.track_key == ticket.track_key
                 && let Some(spec) = meta.needs_backward_reload(target_ms)
             {
-                Some(SeekReloadAction::BackwardTranscode(
-                    meta.clone(),
-                    spec.clone(),
-                ))
+                (
+                    Some(SeekReloadAction::BackwardTranscode(
+                        meta.clone(),
+                        spec.clone(),
+                    )),
+                    None,
+                )
             } else {
-                match guard
-                    .engine
-                    .seek_ms_for_track(ticket.track_key, target_ms)?
-                {
-                    SeekResult::Applied(_) => return Ok(()),
-                    SeekResult::TrackStitchedAhead => guard
-                        .active_stream
-                        .as_ref()
-                        .filter(|meta| meta.track_key == ticket.track_key)
-                        .cloned()
-                        .map(SeekReloadAction::StitchedAhead),
-                }
+                (None, Some(guard.engine.seek_handle()))
             }
         };
 
-        let Some(action) = reload_action else {
+        if let Some(action) = backward_reload {
+            return Ok(Some(action));
+        }
+        let Some(handle) = seek_handle else {
+            return Ok(None);
+        };
+        // Execute track-scoped seek outside `audio_engine` mutex so UI
+        // event polling, play/pause, volume, and stop never stall on HTTP seeks.
+        match handle.seek_ms_for_track(ticket.track_key, target_ms)? {
+            SeekResult::Applied(_) => Ok(None),
+            SeekResult::TrackStitchedAhead => {
+                let guard = self
+                    .audio_engine
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                if !self.playback_gate.can_commit_seek(ticket) {
+                    return Ok(None);
+                }
+                Ok(guard
+                    .active_stream
+                    .as_ref()
+                    .filter(|meta| meta.track_key == ticket.track_key)
+                    .cloned()
+                    .map(SeekReloadAction::StitchedAhead))
+            }
+        }
+    }
+
+    pub(crate) fn seek_ms_claimed_impl(&self, target_ms: u64, seek_seq: u64) -> Fallible {
+        let Some(ticket) = self.playback_gate.begin_seek(seek_seq) else {
+            return Ok(());
+        };
+        let Some(action) = self.plan_seek_reload(ticket, target_ms)? else {
             return Ok(());
         };
         match action {

@@ -57,7 +57,13 @@ impl TimbreApp {
         let Some(track) = self.playback.active_track().cloned() else {
             return;
         };
-        let target_ms = self.host.clock().position_ms().saturating_add(1_500);
+        let target_ms = if let Some((seek_ms, _, _)) = self.state.playback.pending_seek {
+            seek_ms
+        } else if self.state.playback.loading_track_key == Some(track_key) {
+            self.state.playback.pending_resume_ms.unwrap_or(0)
+        } else {
+            self.host.clock().position_ms().saturating_add(1_500)
+        };
         self.state.playback.fallback_in_flight_key = Some(track_key);
 
         self.spawn_scoped(

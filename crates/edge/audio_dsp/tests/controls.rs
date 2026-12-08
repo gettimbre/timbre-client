@@ -301,6 +301,57 @@ fn tight_fallback_splice_and_live_output_rate_switch_stay_aligned() {
     );
 }
 
+#[test]
+fn seek_handle_returns_without_deadlock_on_parked_sink_and_preload_checked_filters_stale() {
+    let rate = 48_000u32;
+    // 4 s track exceeds the 2 s PCM ring so track 700 stays active while sink is parked.
+    let flac_long = encode_flac_pcm16(rate, 2, &sine_wave(rate, 2, 440.0, 0.4, 0, 4 * 48_000));
+    let flac_short = encode_flac_pcm16(rate, 2, &sine_wave(rate, 2, 660.0, 0.4, 0, 12_000));
+    let clock = Arc::new(PlaybackClock::new());
+    let (engine, _parked_sink) =
+        AudioEngine::new(rate, Arc::clone(&clock), Arc::new(NoopLogger)).expect("engine start");
+    engine
+        .load(LoadTrack {
+            track_key: 700,
+            source: AudioSource::from_bytes(flac_long, Some("flac".to_owned())),
+            replay_gain: ReplayGain::default(),
+            duration_ms: 4_000,
+            start_offset_ms: 0,
+        })
+        .unwrap();
+    // Stale preload returns false; current generation returns true.
+    engine.set_queue_generation(5);
+    assert!(
+        !engine
+            .preload_next_checked(PreloadTrack {
+                track_key: 701,
+                source: AudioSource::from_bytes(flac_short.clone(), Some("flac".to_owned())),
+                replay_gain: ReplayGain::default(),
+                duration_ms: 250,
+                queue_generation: 4,
+            })
+            .unwrap()
+    );
+    assert!(
+        engine
+            .preload_next_checked(PreloadTrack {
+                track_key: 702,
+                source: AudioSource::from_bytes(flac_short, Some("flac".to_owned())),
+                replay_gain: ReplayGain::default(),
+                duration_ms: 250,
+                queue_generation: 5,
+            })
+            .unwrap()
+    );
+
+    // Repeated seeks via detached handle while sink never drains must not deadlock.
+    let seek_handle = engine.seek_handle();
+    for target in [500_u64, 1_500, 2_500] {
+        let res = seek_handle.seek_ms_for_track(700, target).unwrap();
+        assert!(matches!(res, timbre_edge_audio_dsp::SeekResult::Applied(_)));
+    }
+}
+
 fn peak_abs(samples: &[f32]) -> f32 {
     samples
         .iter()

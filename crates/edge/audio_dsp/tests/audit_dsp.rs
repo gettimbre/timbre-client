@@ -87,6 +87,10 @@ fn opus_long_seek_over_ten_seconds_bisects_pages_accurately() {
     let mut got_frames = 0usize;
     while got_frames < 4_800 {
         assert!(Instant::now() < deadline, "timed out seeking >10 s in Opus");
+        if sink.active_generation() == seek_gen && sink.buffered_frames() < 256 {
+            thread::sleep(Duration::from_millis(2));
+            continue;
+        }
         let _ = sink.render_pcm(&mut block);
         if sink.active_generation() == seek_gen && block.iter().any(|s| s.abs() > 0.05) {
             post.extend_from_slice(&block);

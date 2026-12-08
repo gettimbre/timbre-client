@@ -8,7 +8,9 @@ use std::thread::{self, JoinHandle};
 use rtrb::Consumer;
 use timbre_client_kernel::{Fallible, Logger, PlaybackClock, PlaybackState};
 
-pub use crate::engine_types::{FallbackSplice, LoadTrack, PreloadTrack, SeekResult};
+pub use crate::engine_types::{
+    AudioSeekHandle, FallbackSplice, LoadTrack, PreloadTrack, SeekResult,
+};
 use crate::events::failures;
 use crate::gain::{GainConfig, ReplayGainMode};
 use crate::ring::{AudioEvent, SharedControl, create_rings};
@@ -116,18 +118,25 @@ impl AudioEngine {
 
     /// Preload the next track for seamless gapless transition guarded by `queue_generation`.
     ///
-    /// Stale preloads whose `queue_generation` is older than the current queue generation
-    /// are ignored automatically without interrupting newer queue state.
-    ///
     /// # Errors
     /// Returns `audio_dsp.engine_closed` if the decoder worker has terminated.
     pub fn preload_next(&self, request: PreloadTrack) -> Fallible {
+        let _ = self.preload_next_checked(request)?;
+        Ok(())
+    }
+
+    /// Preload the next track and report whether it was accepted (`true`) or dropped
+    /// as stale because a newer `queue_generation` already superseded it (`false`).
+    ///
+    /// # Errors
+    /// Returns `audio_dsp.engine_closed` if the decoder worker has terminated.
+    pub fn preload_next_checked(&self, request: PreloadTrack) -> Fallible<bool> {
         let prev = self
             .control
             .queue_generation
             .fetch_max(request.queue_generation, Ordering::AcqRel);
         if request.queue_generation < prev {
-            return Ok(());
+            return Ok(false);
         }
         self.control.cancel_preload_source();
         self.cmd_tx
@@ -138,7 +147,8 @@ impl AudioEngine {
                 duration_ms: request.duration_ms,
                 queue_generation: request.queue_generation,
             })
-            .map_err(|_| failures::engine_closed())
+            .map_err(|_| failures::engine_closed())?;
+        Ok(true)
     }
 
     /// Advance the queue generation token, cancelling any queued or pre-stitched gapless track.
@@ -183,12 +193,17 @@ impl AudioEngine {
         Ok(generation_id)
     }
 
+    /// Return a cloneable seek handle that executes track-scoped seeks without
+    /// requiring callers to hold any host mutex across worker/HTTP latency.
+    pub fn seek_handle(&self) -> AudioSeekHandle {
+        AudioSeekHandle {
+            cmd_tx: self.cmd_tx.clone(),
+            control: Arc::clone(&self.control),
+        }
+    }
+
     /// Seek within `expected_track_key` to `target_ms`, refusing to seek a gaplessly
     /// stitched successor track when the decoder has already moved past `expected_track_key`.
-    ///
-    /// Returns [`SeekResult::TrackStitchedAhead`] without disturbing the stitched successor
-    /// or bumping playback generation when `expected_track_key` is no longer active in the
-    /// decoder worker so the caller can reload `expected_track_key` at `target_ms`.
     ///
     /// # Errors
     /// Returns `audio_dsp.engine_closed` if the decoder worker has terminated.
@@ -197,25 +212,8 @@ impl AudioEngine {
         expected_track_key: u64,
         target_ms: u64,
     ) -> Fallible<SeekResult> {
-        let load_gen = self.control.load_generation();
-        let Some(cancel_seq) = self
-            .control
-            .cancel_active_source_for_track(expected_track_key)
-        else {
-            return Ok(SeekResult::TrackStitchedAhead);
-        };
-        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        self.cmd_tx
-            .send(WorkerCmd::Seek {
-                target_ms,
-                expected_track_key: Some(expected_track_key),
-                generation_id: None,
-                load_gen,
-                cancel_seq,
-                reply: Some(reply_tx),
-            })
-            .map_err(|_| failures::engine_closed())?;
-        reply_rx.recv().map_err(|_| failures::engine_closed())
+        self.seek_handle()
+            .seek_ms_for_track(expected_track_key, target_ms)
     }
 
     /// Splice a stall-recovery fallback stream (`Opus 160`) aligned via `actual_start_ms`.

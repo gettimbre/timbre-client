@@ -1,8 +1,16 @@
-//! Request and outcome parameter types for [`crate::AudioEngine`].
+//! Request, handle, and outcome parameter types for [`crate::AudioEngine`].
 
-use timbre_client_kernel::ReplayGain;
+use std::sync::Arc;
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::time::Duration;
+use timbre_client_kernel::{Fallible, ReplayGain};
 
+use crate::events::failures;
+use crate::ring::SharedControl;
 use crate::source::AudioSource;
+use crate::worker::WorkerCmd;
+
+const SEEK_REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Parameters for loading a primary track into [`crate::AudioEngine`].
 pub struct LoadTrack {
@@ -53,4 +61,50 @@ pub enum SeekResult {
     Applied(u64),
     /// The decoder had already finished or gaplessly stitched past the expected track.
     TrackStitchedAhead,
+}
+
+/// Cloneable seek handle allowing callers to perform track-scoped seeks without
+/// holding any host-level mutex across decoder/HTTP latency.
+#[derive(Clone)]
+pub struct AudioSeekHandle {
+    pub(crate) cmd_tx: Sender<WorkerCmd>,
+    pub(crate) control: Arc<SharedControl>,
+}
+
+impl AudioSeekHandle {
+    /// Seek within `expected_track_key` to `target_ms` with a bounded reply wait.
+    ///
+    /// # Errors
+    /// Returns `audio_dsp.engine_closed` if the decoder worker has terminated.
+    pub fn seek_ms_for_track(
+        &self,
+        expected_track_key: u64,
+        target_ms: u64,
+    ) -> Fallible<SeekResult> {
+        let load_gen = self.control.load_generation();
+        let Some(cancel_seq) = self
+            .control
+            .cancel_active_source_for_track(expected_track_key)
+        else {
+            return Ok(SeekResult::TrackStitchedAhead);
+        };
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        self.cmd_tx
+            .send(WorkerCmd::Seek {
+                target_ms,
+                expected_track_key: Some(expected_track_key),
+                generation_id: None,
+                load_gen,
+                cancel_seq,
+                reply: Some(reply_tx),
+            })
+            .map_err(|_| failures::engine_closed())?;
+        match reply_rx.recv_timeout(SEEK_REPLY_TIMEOUT) {
+            Ok(outcome) => Ok(outcome),
+            Err(RecvTimeoutError::Timeout) => {
+                Ok(SeekResult::Applied(self.control.target_generation()))
+            }
+            Err(RecvTimeoutError::Disconnected) => Err(failures::engine_closed()),
+        }
+    }
 }

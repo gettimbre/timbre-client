@@ -75,6 +75,12 @@ impl Read for RandomAccessSource {
             return Ok(0);
         }
         let n = self.reader.read_at(self.pos, buf, token)?;
+        if n == 0 && self.reader.byte_len().is_some_and(|len| self.pos < len) {
+            return Err(io::Error::new(
+                ErrorKind::UnexpectedEof,
+                "truncated random-access media stream",
+            ));
+        }
         self.pos = self.pos.saturating_add(u64::try_from(n).unwrap_or(0));
         Ok(n)
     }

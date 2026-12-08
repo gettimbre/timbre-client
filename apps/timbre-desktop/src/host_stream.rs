@@ -171,6 +171,17 @@ impl DesktopHost {
         Ok(PlayTrackOutcome::Started { generation: gen_id })
     }
 
+    fn commit_preloaded_track(&self, request: PreloadTrack, meta: ActiveStreamMeta) -> Fallible {
+        let mut guard = self
+            .audio_engine
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if guard.engine.preload_next_checked(request)? {
+            guard.preloaded_stream = Some(meta);
+        }
+        Ok(())
+    }
+
     pub(crate) fn preload_next_impl(
         &self,
         track: &Track,
@@ -179,26 +190,23 @@ impl DesktopHost {
     ) -> Fallible {
         let (server_id, backend_opt) = self.active_backend()?;
         if let Some(bytes) = self.storage.read_offline_blob(&server_id, &track.id)? {
-            let mut guard = self
-                .audio_engine
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            guard.engine.preload_next(PreloadTrack {
-                track_key,
-                source: AudioSource::from_bytes(bytes, track.codec.clone()),
-                replay_gain: track.replay_gain,
-                duration_ms: track.duration_ms,
-                queue_generation,
-            })?;
-            guard.preloaded_stream = Some(ActiveStreamMeta {
-                server_id,
-                track: track.clone(),
-                track_key,
-                duration_ms: track.duration_ms,
-                origin_ms: 0,
-                transcode: None,
-            });
-            return Ok(());
+            return self.commit_preloaded_track(
+                PreloadTrack {
+                    track_key,
+                    source: AudioSource::from_bytes(bytes, track.codec.clone()),
+                    replay_gain: track.replay_gain,
+                    duration_ms: track.duration_ms,
+                    queue_generation,
+                },
+                ActiveStreamMeta {
+                    server_id,
+                    track: track.clone(),
+                    track_key,
+                    duration_ms: track.duration_ms,
+                    origin_ms: 0,
+                    transcode: None,
+                },
+            );
         }
 
         let Some(backend) = backend_opt else {
@@ -213,26 +221,23 @@ impl DesktopHost {
                     Arc::clone(&self.logger),
                 );
                 let duration_ms = track.duration_ms.max(source.duration_ms);
-                let mut guard = self
-                    .audio_engine
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner);
-                guard.engine.preload_next(PreloadTrack {
-                    track_key,
-                    source: AudioSource::from_random_access(media, Some(source.container)),
-                    replay_gain: track.replay_gain,
-                    duration_ms,
-                    queue_generation,
-                })?;
-                guard.preloaded_stream = Some(ActiveStreamMeta {
-                    server_id,
-                    track: track.clone(),
-                    track_key,
-                    duration_ms,
-                    origin_ms: 0,
-                    transcode: None,
-                });
-                Ok(())
+                self.commit_preloaded_track(
+                    PreloadTrack {
+                        track_key,
+                        source: AudioSource::from_random_access(media, Some(source.container)),
+                        replay_gain: track.replay_gain,
+                        duration_ms,
+                        queue_generation,
+                    },
+                    ActiveStreamMeta {
+                        server_id,
+                        track: track.clone(),
+                        track_key,
+                        duration_ms,
+                        origin_ms: 0,
+                        transcode: None,
+                    },
+                )
             }
             StreamDecision::Transcode { target, source, .. } => {
                 let spec = OffsetTranscodeSpec {
@@ -254,26 +259,23 @@ impl DesktopHost {
                     },
                 )?;
                 let duration_ms = track.duration_ms.max(source.duration_ms);
-                let mut guard = self
-                    .audio_engine
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner);
-                guard.engine.preload_next(PreloadTrack {
-                    track_key,
-                    source: AudioSource::from_bytes(chunk.data, Some(target.container)),
-                    replay_gain: track.replay_gain,
-                    duration_ms,
-                    queue_generation,
-                })?;
-                guard.preloaded_stream = Some(ActiveStreamMeta {
-                    server_id,
-                    track: track.clone(),
-                    track_key,
-                    duration_ms,
-                    origin_ms: chunk.actual_start_ms,
-                    transcode: Some(spec),
-                });
-                Ok(())
+                self.commit_preloaded_track(
+                    PreloadTrack {
+                        track_key,
+                        source: AudioSource::from_bytes(chunk.data, Some(target.container)),
+                        replay_gain: track.replay_gain,
+                        duration_ms,
+                        queue_generation,
+                    },
+                    ActiveStreamMeta {
+                        server_id,
+                        track: track.clone(),
+                        track_key,
+                        duration_ms,
+                        origin_ms: chunk.actual_start_ms,
+                        transcode: Some(spec),
+                    },
+                )
             }
         }
     }
