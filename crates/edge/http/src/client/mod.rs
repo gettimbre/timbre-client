@@ -182,9 +182,15 @@ impl HttpTransport {
         };
 
         let absolute_uri = !is_https && proxy.is_some();
-        let hyper_req = wire::build_hyper_request(&req, &host, port, is_https, absolute_uri)?;
+        let idempotent = matches!(req.method, Method::GET | Method::HEAD);
         self.pool
-            .dispatch_and_collect(key, proxy.as_ref(), hyper_req, max_bytes)
+            .dispatch_and_collect(
+                key,
+                proxy.as_ref(),
+                idempotent,
+                || wire::build_hyper_request(&req, &host, port, is_https, absolute_uri),
+                max_bytes,
+            )
             .await
     }
 }

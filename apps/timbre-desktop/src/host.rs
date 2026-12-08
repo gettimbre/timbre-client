@@ -271,12 +271,10 @@ impl DesktopHost {
             .write_sync_override(prefs::to_storage(ui_prefs));
     }
 
-    pub(crate) fn restore_outbox(&self, server_id: &ServerId) -> OutboxQueue {
+    pub(crate) fn restore_outbox(&self, server_id: &ServerId) -> Fallible<OutboxQueue> {
         let nonce = now_nanos_nonce();
-        match self.storage.load_outbox(server_id) {
-            Ok(snap) => OutboxQueue::from_snapshot("desktop", nonce, snap),
-            Err(_) => OutboxQueue::new("desktop", nonce),
-        }
+        let snap = self.storage.load_outbox(server_id)?;
+        Ok(OutboxQueue::from_snapshot("desktop", nonce, snap))
     }
 }
 

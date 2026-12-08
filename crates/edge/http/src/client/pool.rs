@@ -70,32 +70,38 @@ impl ConnectionPool {
         &self,
         key: PoolKey,
         proxy: Option<&Url>,
-        hyper_req: Request<Full<Bytes>>,
+        idempotent: bool,
+        build_req: impl Fn() -> Fallible<Request<Full<Bytes>>>,
         max_bytes: usize,
     ) -> Fallible<HttpResponse> {
         let epoch = self.epoch.load(Ordering::Acquire);
         if let Some(mut h2) = self.take_h2(&key)
             && h2.ready().await.is_ok()
         {
-            let res = h2
-                .send_request(hyper_req)
-                .await
-                .map_err(|err| map_hyper_err(&err))?;
-            return finish_response(res, max_bytes).await;
+            match h2.send_request(build_req()?).await {
+                Ok(res) => return finish_response(res, max_bytes).await,
+                Err(_) if idempotent => {
+                    self.evict(&key);
+                }
+                Err(err) => return Err(map_hyper_err(&err)),
+            }
         }
         if let Some(mut h1) = self.take_h1(&key)
             && h1.ready().await.is_ok()
         {
-            let res = h1
-                .send_request(hyper_req)
-                .await
-                .map_err(|err| map_hyper_err(&err))?;
-            let collected = finish_response(res, max_bytes).await?;
-            // Return HTTP/1.1 connection only after the entire response body is drained.
-            self.return_h1(key, epoch, h1);
-            return Ok(collected);
+            match h1.send_request(build_req()?).await {
+                Ok(res) => {
+                    let collected = finish_response(res, max_bytes).await?;
+                    // Return HTTP/1.1 connection only after the entire response body is drained.
+                    self.return_h1(key, epoch, h1);
+                    return Ok(collected);
+                }
+                Err(_) if idempotent => {}
+                Err(err) => return Err(map_hyper_err(&err)),
+            }
         }
 
+        let hyper_req = build_req()?;
         match self.dial(&key, proxy).await? {
             DialedConn::H2(mut h2) => {
                 self.store_h2(key, epoch, h2.clone());
@@ -117,6 +123,11 @@ impl ConnectionPool {
                 Ok(collected)
             }
         }
+    }
+
+    fn evict(&self, key: &PoolKey) {
+        let mut guard = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+        guard.remove(key);
     }
 
     fn take_h2(&self, key: &PoolKey) -> Option<http2::SendRequest<Full<Bytes>>> {

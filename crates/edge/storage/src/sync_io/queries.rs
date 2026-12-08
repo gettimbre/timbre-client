@@ -315,7 +315,10 @@ impl CacheStore for SqliteStorage {
                 .map_err(|err| db_err("querying outbox_pending", &err))?;
             for row in rows {
                 let raw = row.map_err(|err| db_err("reading outbox_pending row", &err))?;
-                pending.push(decode_outbox_op(&raw)?);
+                // Skip individual malformed rows rather than failing the whole queue load.
+                if let Ok(op) = decode_outbox_op(&raw) {
+                    pending.push(op);
+                }
             }
         }
 
@@ -329,7 +332,9 @@ impl CacheStore for SqliteStorage {
                 .map_err(|err| db_err("querying outbox_dead_letter", &err))?;
             for row in rows {
                 let raw = row.map_err(|err| db_err("reading outbox_dead_letter row", &err))?;
-                dead_letter.push(decode_dead_letter(&raw)?);
+                if let Ok(entry) = decode_dead_letter(&raw) {
+                    dead_letter.push(entry);
+                }
             }
         }
 

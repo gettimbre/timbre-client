@@ -134,11 +134,8 @@ fn convert_catalog_sync(wire: CatalogSyncWire) -> Fallible<CatalogSyncPage> {
             "artist" => CatalogEntityKind::Artist,
             "album" => CatalogEntityKind::Album,
             "track" => CatalogEntityKind::Track,
-            other => {
-                return Err(invalid_response(format!(
-                    "unknown catalog tombstone {other}"
-                )));
-            }
+            // Ignore forward-compatible entity kinds added by newer servers.
+            _ => continue,
         };
         tombstones.push(CatalogTombstone {
             seq: t.seq,
@@ -188,8 +185,9 @@ fn convert_activity_sync(wire: ActivitySyncWire) -> Fallible<ActivitySyncPage> {
         .ok_or_else(|| invalid_response(format!("invalid activity cursor {}", wire.next_cursor)))?;
     let mut stars = Vec::with_capacity(wire.stars.len());
     for s in wire.stars {
-        let kind = FavoriteKind::parse(&s.kind)
-            .ok_or_else(|| invalid_response(format!("unknown star kind {}", s.kind)))?;
+        let Some(kind) = FavoriteKind::parse(&s.kind) else {
+            continue;
+        };
         stars.push(SyncedFavorite {
             kind,
             id: s.id,
@@ -198,8 +196,9 @@ fn convert_activity_sync(wire: ActivitySyncWire) -> Fallible<ActivitySyncPage> {
     }
     let mut ratings = Vec::with_capacity(wire.ratings.len());
     for r in wire.ratings {
-        let kind = FavoriteKind::parse(&r.kind)
-            .ok_or_else(|| invalid_response(format!("unknown rating kind {}", r.kind)))?;
+        let Some(kind) = FavoriteKind::parse(&r.kind) else {
+            continue;
+        };
         ratings.push(SyncedRating {
             kind,
             id: r.id,
@@ -224,28 +223,21 @@ fn convert_activity_sync(wire: ActivitySyncWire) -> Fallible<ActivitySyncPage> {
     for t in wire.tombstones {
         let kind = match t.kind.as_str() {
             "star" => {
-                let ek = t
-                    .entity_kind
-                    .as_deref()
-                    .and_then(FavoriteKind::parse)
-                    .ok_or_else(|| invalid_response("star tombstone missing entity_kind"))?;
+                let Some(ek) = t.entity_kind.as_deref().and_then(FavoriteKind::parse) else {
+                    continue;
+                };
                 ActivityTombstoneKind::Star(ek)
             }
             "rating" => {
-                let ek = t
-                    .entity_kind
-                    .as_deref()
-                    .and_then(FavoriteKind::parse)
-                    .ok_or_else(|| invalid_response("rating tombstone missing entity_kind"))?;
+                let Some(ek) = t.entity_kind.as_deref().and_then(FavoriteKind::parse) else {
+                    continue;
+                };
                 ActivityTombstoneKind::Rating(ek)
             }
             "bookmark" => ActivityTombstoneKind::Bookmark,
             "play_queue" => ActivityTombstoneKind::PlayQueue,
-            other => {
-                return Err(invalid_response(format!(
-                    "unknown activity tombstone {other}"
-                )));
-            }
+            // Ignore forward-compatible tombstone kinds added by newer servers.
+            _ => continue,
         };
         tombstones.push(ActivityTombstone {
             seq: t.seq,

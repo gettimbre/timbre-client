@@ -62,10 +62,22 @@ pub(crate) struct LibraryRootWire {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum FolderEntryWire {
-    Folder { id: String, name: String },
-    Audio { name: String, track_id: String },
-    Image { name: String },
-    Lyrics { name: String },
+    Folder {
+        id: String,
+        name: String,
+    },
+    Audio {
+        name: String,
+        track_id: String,
+    },
+    Image {
+        name: String,
+    },
+    Lyrics {
+        name: String,
+    },
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Deserialize)]
@@ -136,6 +148,12 @@ pub(crate) fn convert_folder(wire: FolderWire) -> Fallible<Folder> {
         .parent_id
         .map(|id| FolderId::new(id).map_err(|_| invalid_response("invalid parent folder_id")))
         .transpose()?;
+    let mut items = Vec::with_capacity(wire.children.items.len());
+    for entry in wire.children.items {
+        if let Some(converted) = convert_folder_entry(entry)? {
+            items.push(converted);
+        }
+    }
     Ok(Folder {
         id: FolderId::new(wire.id).map_err(|_| invalid_response("invalid folder id"))?,
         root_id: wire.root_id,
@@ -143,22 +161,29 @@ pub(crate) fn convert_folder(wire: FolderWire) -> Fallible<Folder> {
         name: wire.name,
         relative_path: wire.relative_path,
         version: wire.version,
-        children: convert_page(wire.children, convert_folder_entry)?,
+        children: timbre_client_kernel::Page {
+            items,
+            offset: wire.children.offset,
+            limit: wire.children.limit,
+            has_more: wire.children.has_more,
+            next_cursor: wire.children.next_cursor,
+        },
     })
 }
 
-fn convert_folder_entry(wire: FolderEntryWire) -> Fallible<FolderEntry> {
+fn convert_folder_entry(wire: FolderEntryWire) -> Fallible<Option<FolderEntry>> {
     match wire {
-        FolderEntryWire::Folder { id, name } => Ok(FolderEntry::Folder {
+        FolderEntryWire::Folder { id, name } => Ok(Some(FolderEntry::Folder {
             id: FolderId::new(id).map_err(|_| invalid_response("invalid child folder id"))?,
             name,
-        }),
-        FolderEntryWire::Audio { name, track_id } => Ok(FolderEntry::Audio {
+        })),
+        FolderEntryWire::Audio { name, track_id } => Ok(Some(FolderEntry::Audio {
             name,
             track_id: TrackId::new(track_id)
                 .map_err(|_| invalid_response("invalid folder audio track_id"))?,
-        }),
-        FolderEntryWire::Image { name } => Ok(FolderEntry::Image { name }),
-        FolderEntryWire::Lyrics { name } => Ok(FolderEntry::Lyrics { name }),
+        })),
+        FolderEntryWire::Image { name } => Ok(Some(FolderEntry::Image { name })),
+        FolderEntryWire::Lyrics { name } => Ok(Some(FolderEntry::Lyrics { name })),
+        FolderEntryWire::Unknown => Ok(None),
     }
 }

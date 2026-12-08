@@ -111,6 +111,7 @@ pub(crate) struct TrackWire {
     pub(crate) groupings: Vec<String>,
     pub(crate) works: Vec<String>,
     pub(crate) show_movement: Option<bool>,
+    #[serde(default)]
     pub(crate) replay_gain: ReplayGainWire,
     pub(crate) cover_art_id: Option<String>,
     pub(crate) duration_ms: u64,

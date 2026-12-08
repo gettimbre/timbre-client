@@ -106,3 +106,82 @@ fn restore_preserves_next_seq_pending_and_dead_letters_across_restarts() {
     assert!(next_assigned > valid);
     assert!(is_valid_op_id(&next_op_id));
 }
+
+#[test]
+fn coalescing_updates_newest_entry_and_retry_cap_unblocks_head_of_line() {
+    let mut outbox = OutboxQueue::new("desktop", 77);
+    let seq1 = outbox.enqueue_favorite(OutboxTargetKind::Track, "tr-1", true);
+    assert!(outbox.mark_in_flight(seq1));
+    let seq2 = outbox.enqueue_favorite(OutboxTargetKind::Track, "tr-1", false);
+    assert_ne!(seq1, seq2);
+
+    // seq1 fails retryably, then user stars again -> must update seq2 (newest), not seq1.
+    assert!(
+        outbox
+            .record_outcome(
+                seq1,
+                DeliveryOutcome::Retryable {
+                    reason: "timeout".to_owned(),
+                },
+            )
+            .is_none()
+    );
+    let seq3 = outbox.enqueue_favorite(OutboxTargetKind::Track, "tr-1", true);
+    assert_eq!(seq3, seq2);
+    let ops = outbox.pending_ops();
+    assert_eq!(ops.len(), 2);
+    assert_eq!(
+        ops[1].kind,
+        OutboxOpKind::SetFavorite {
+            kind: OutboxTargetKind::Track,
+            id: "tr-1".to_owned(),
+            starred: true,
+        }
+    );
+
+    // Deferred does not burn attempts; Rejected dead-letters immediately; Retryable caps at 8.
+    assert!(
+        outbox
+            .record_outcome(
+                seq1,
+                DeliveryOutcome::Deferred {
+                    reason: "offline".to_owned(),
+                },
+            )
+            .is_none()
+    );
+    assert_eq!(outbox.peek().unwrap().attempts, 1);
+    for _ in 1..7 {
+        assert!(
+            outbox
+                .record_outcome(
+                    seq1,
+                    DeliveryOutcome::Retryable {
+                        reason: "500".to_owned(),
+                    },
+                )
+                .is_none()
+        );
+    }
+    let dead = outbox
+        .record_outcome(
+            seq1,
+            DeliveryOutcome::Retryable {
+                reason: "500".to_owned(),
+            },
+        )
+        .expect("8th retry dead-letters head op");
+    assert_eq!(dead.op.seq, seq1);
+    assert_eq!(outbox.peek().map(|op| op.seq), Some(seq2));
+    assert!(
+        outbox
+            .record_outcome(
+                seq2,
+                DeliveryOutcome::Rejected {
+                    reason: "400".to_owned(),
+                },
+            )
+            .is_some()
+    );
+    assert_eq!(outbox.pending_len(), 0);
+}

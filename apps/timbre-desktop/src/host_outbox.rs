@@ -175,9 +175,11 @@ impl DesktopHost {
                 break;
             };
             let outcome = deliver_outbox_op(backend, &op.kind);
+            let deferred = matches!(outcome, DeliveryOutcome::Deferred { .. });
             let retryable = matches!(outcome, DeliveryOutcome::Retryable { .. });
             let dead = outbox.record_outcome(op.seq, outcome);
             let _ = self.storage.save_outbox(server_id, &outbox.snapshot());
+            let still_retrying = retryable && dead.is_none();
             if let Some(entry) = dead {
                 self.logger.emit(
                     Level::Warn,
@@ -188,7 +190,7 @@ impl DesktopHost {
                     ],
                 );
             }
-            if retryable {
+            if deferred || still_retrying {
                 break;
             }
         }
@@ -235,6 +237,7 @@ pub(crate) fn flush_outbox_for_session(
         };
 
         let outcome = deliver_outbox_op(backend.as_ref(), &op.kind);
+        let deferred = matches!(outcome, DeliveryOutcome::Deferred { .. });
         let retryable = matches!(outcome, DeliveryOutcome::Retryable { .. });
         let dead = {
             let guard = session.read().unwrap_or_else(PoisonError::into_inner);
@@ -249,6 +252,7 @@ pub(crate) fn flush_outbox_for_session(
             let _ = storage.save_outbox(server_id, &outbox.snapshot());
             dead
         };
+        let still_retrying = retryable && dead.is_none();
         if let Some(entry) = dead {
             logger.emit(
                 Level::Warn,
@@ -259,7 +263,7 @@ pub(crate) fn flush_outbox_for_session(
                 ],
             );
         }
-        if retryable {
+        if deferred || still_retrying {
             break;
         }
     }
@@ -310,6 +314,25 @@ fn deliver_outbox_op(backend: &dyn Backend, kind: &OutboxOpKind) -> DeliveryOutc
         Err(err) if err.recovery == RecoveryKind::Conflict => DeliveryOutcome::Conflict {
             reason: err.public_message,
         },
+        Err(err)
+            if matches!(
+                err.recovery,
+                RecoveryKind::AuthRevoked | RecoveryKind::Offline
+            ) =>
+        {
+            DeliveryOutcome::Deferred {
+                reason: err.public_message,
+            }
+        }
+        Err(err)
+            if err
+                .http_status
+                .is_some_and(|s| (400..500).contains(&s) && !matches!(s, 401 | 408 | 429)) =>
+        {
+            DeliveryOutcome::Rejected {
+                reason: err.public_message,
+            }
+        }
         Err(err) => DeliveryOutcome::Retryable {
             reason: err.public_message,
         },

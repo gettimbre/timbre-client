@@ -10,7 +10,10 @@ use timbre_client_kernel::{PlaylistId, TrackId};
 
 /// Maximum length of a Timbre `/api/v1/activity/scrobble` `op_id`.
 pub const MAX_OP_ID_LEN: usize = 64;
+/// Maximum transient retry attempts before an outbox op is dead-lettered.
+pub const MAX_RETRY_ATTEMPTS: u32 = 8;
 const MAX_DEVICE_TAG_LEN: usize = 20;
+const MAX_DEAD_LETTERS: usize = 200;
 
 /// Result of attempting to deliver an operation to the server.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,7 +30,17 @@ pub enum DeliveryOutcome {
         /// Diagnostic detail.
         reason: String,
     },
-    /// Transient transport/server error (`5xx`/timeout): keep queued for retry.
+    /// Non-retryable client rejection (e.g. HTTP `400`/`403`/`422`): dead-letter immediately.
+    Rejected {
+        /// Diagnostic detail.
+        reason: String,
+    },
+    /// Delivery deferred due to auth revocation or offline state (does not consume retries).
+    Deferred {
+        /// Diagnostic detail.
+        reason: String,
+    },
+    /// Transient transport/server error (`5xx`/timeout): keep queued for retry up to cap.
     Retryable {
         /// Diagnostic detail.
         reason: String,
@@ -186,9 +199,9 @@ impl OutboxQueue {
 
     /// Enqueue or coalesce a favorite toggle for `(kind, id)`.
     ///
-    /// Never mutates an in-flight operation; only coalesces into a queued
-    /// non-in-flight operation so an older HTTP response cannot erase a newer
-    /// user toggle.
+    /// Inspects pending operations from newest to oldest so a retryable older
+    /// op never gets overwritten ahead of a newer opposite toggle, and never
+    /// mutates an in-flight operation.
     pub fn enqueue_favorite(
         &mut self,
         kind: OutboxTargetKind,
@@ -196,10 +209,7 @@ impl OutboxQueue {
         starred: bool,
     ) -> u64 {
         let id = id.into();
-        for op in &mut self.pending {
-            if Some(op.seq) == self.in_flight_seq {
-                continue;
-            }
+        for op in self.pending.iter_mut().rev() {
             if let OutboxOpKind::SetFavorite {
                 kind: existing_kind,
                 id: existing_id,
@@ -208,6 +218,9 @@ impl OutboxQueue {
                 && *existing_kind == kind
                 && *existing_id == id
             {
+                if Some(op.seq) == self.in_flight_seq {
+                    break;
+                }
                 *existing_starred = starred;
                 return op.seq;
             }
@@ -215,8 +228,8 @@ impl OutboxQueue {
         self.push_op(OutboxOpKind::SetFavorite { kind, id, starred })
     }
 
-    /// Enqueue or coalesce a rating update for `(kind, id)` without mutating an
-    /// in-flight operation.
+    /// Enqueue or coalesce a rating update for `(kind, id)` from newest to
+    /// oldest without mutating an in-flight operation.
     pub fn enqueue_rating(
         &mut self,
         kind: OutboxTargetKind,
@@ -225,10 +238,7 @@ impl OutboxQueue {
     ) -> u64 {
         let id = id.into();
         let clamped = rating.map(|v| v.clamp(1, 5));
-        for op in &mut self.pending {
-            if Some(op.seq) == self.in_flight_seq {
-                continue;
-            }
+        for op in self.pending.iter_mut().rev() {
             if let OutboxOpKind::SetRating {
                 kind: existing_kind,
                 id: existing_id,
@@ -237,6 +247,9 @@ impl OutboxQueue {
                 && *existing_kind == kind
                 && *existing_id == id
             {
+                if Some(op.seq) == self.in_flight_seq {
+                    break;
+                }
                 *existing_rating = clamped;
                 return op.seq;
             }
@@ -281,8 +294,32 @@ impl OutboxQueue {
         })
     }
 
+    /// Merge pending operations queued on an earlier session (for example while
+    /// a reconnect was in progress), skipping sequences already present or older
+    /// than `min_seq_exclusive`.
+    pub fn merge_pending(&mut self, extra: &[OutboxOp], min_seq_exclusive: u64) -> usize {
+        let mut added = 0usize;
+        for op in extra {
+            if op.seq <= min_seq_exclusive
+                || self.pending.iter().any(|existing| existing.seq == op.seq)
+            {
+                continue;
+            }
+            let seq = self.next_seq.max(op.seq);
+            self.next_seq = seq.saturating_add(1);
+            self.pending.push_back(OutboxOp {
+                seq,
+                kind: op.kind.clone(),
+                attempts: op.attempts,
+            });
+            added += 1;
+        }
+        added
+    }
+
     /// Apply the delivery outcome for operation `seq`, clearing `in_flight_seq`
-    /// when it matches and returning `Some(DeadLetterEntry)` on `404` or `409`.
+    /// when it matches and returning `Some(DeadLetterEntry)` on permanent failure
+    /// or retry exhaustion.
     pub fn record_outcome(
         &mut self,
         seq: u64,
@@ -297,19 +334,38 @@ impl OutboxQueue {
                 self.pending.remove(pos);
                 None
             }
-            DeliveryOutcome::NotFound { reason } | DeliveryOutcome::Conflict { reason } => {
+            DeliveryOutcome::NotFound { reason }
+            | DeliveryOutcome::Conflict { reason }
+            | DeliveryOutcome::Rejected { reason } => {
                 let op = self.pending.remove(pos)?;
-                let entry = DeadLetterEntry { op, reason };
-                self.dead_letter.push(entry.clone());
-                Some(entry)
+                Some(self.push_dead_letter(op, reason))
             }
-            DeliveryOutcome::Retryable { .. } => {
-                if let Some(op) = self.pending.get_mut(pos) {
+            DeliveryOutcome::Deferred { .. } => None,
+            DeliveryOutcome::Retryable { reason } => {
+                let exhausted = if let Some(op) = self.pending.get_mut(pos) {
                     op.attempts = op.attempts.saturating_add(1);
+                    op.attempts >= MAX_RETRY_ATTEMPTS
+                } else {
+                    false
+                };
+                if exhausted {
+                    let op = self.pending.remove(pos)?;
+                    Some(self.push_dead_letter(op, reason))
+                } else {
+                    None
                 }
-                None
             }
         }
+    }
+
+    fn push_dead_letter(&mut self, op: OutboxOp, reason: String) -> DeadLetterEntry {
+        let entry = DeadLetterEntry { op, reason };
+        self.dead_letter.push(entry.clone());
+        if self.dead_letter.len() > MAX_DEAD_LETTERS {
+            let excess = self.dead_letter.len() - MAX_DEAD_LETTERS;
+            self.dead_letter.drain(..excess);
+        }
+        entry
     }
 
     fn push_op(&mut self, kind: OutboxOpKind) -> u64 {
