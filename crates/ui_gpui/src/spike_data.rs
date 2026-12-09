@@ -23,7 +23,7 @@ pub struct PalettePreset {
     pub palette: SmokedPalette,
 }
 
-/// Built-in Round 5 `Song` theme presets.
+/// Built-in `Song` theme presets.
 pub const PALETTE_PRESETS: [PalettePreset; 3] = [
     PalettePreset {
         name: "Eternal Blue",
@@ -157,7 +157,7 @@ const SAMPLE_LINES: &[RawLine] = &[
 pub fn sample_enhanced_lyrics() -> LyricsTrack {
     LyricsTrack {
         language: Some("en".to_owned()),
-        description: Some("Round 5 GPUI Spike".to_owned()),
+        description: Some("Timbre GPUI Spike".to_owned()),
         synced: true,
         lines: SAMPLE_LINES
             .iter()

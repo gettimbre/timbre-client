@@ -1,4 +1,4 @@
-//! Tier-2 pure GPUI desktop shell and zero-rebuild Round 5 custom elements.
+//! Tier-2 pure GPUI desktop shell and custom animated elements.
 
 pub mod ambient_element;
 pub mod app;
@@ -58,7 +58,7 @@ use std::sync::Arc;
 use timbre_client_kernel::Logger;
 use timbre_client_kernel::{ClientFailure, Level, RecoveryKind, Value};
 
-/// Launch the full Round 5 Timbre desktop GPUI application wired to `host`.
+/// Launch the Timbre desktop GPUI application wired to `host`.
 pub fn run_app(host: Arc<dyn AppHost>) {
     let logger = host.logger();
     Application::new()
@@ -138,7 +138,7 @@ pub fn run_app(host: Arc<dyn AppHost>) {
         });
 }
 
-/// Launch the interactive Round 5 GPUI desktop rendering spike.
+/// Launch the interactive GPUI desktop rendering spike.
 #[cfg(feature = "spike")]
 pub fn run_spike() {
     let logger: Arc<dyn Logger> = Arc::new(StderrLogger);

@@ -76,7 +76,7 @@ pub enum SphereMode {
 }
 
 impl SphereMode {
-    /// All 12 modes in Round 5 order.
+    /// All 12 operational and ambient sphere modes in canonical order.
     pub const ALL: [Self; 12] = [
         Self::Playing,
         Self::Searching,

@@ -26,7 +26,7 @@ pub struct SphereQuad {
     pub depth: f32,
 }
 
-/// Stateless 3D spherical lattice projector matching Round 5 `sphere.js`.
+/// Stateless 3D spherical lattice projector for the Timbre Pulse sphere.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SphereProjector;
 

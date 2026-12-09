@@ -1,4 +1,4 @@
-//! Headless behavioral tests for the Round 5 GPUI desktop shell state,
+//! Headless behavioral tests for the GPUI desktop shell state,
 //! tri-pool GPU cover LRU, text input editing, precomputed catalog sort/filter
 //! indexes, route transitions, global shortcuts, and recovery routing.
 

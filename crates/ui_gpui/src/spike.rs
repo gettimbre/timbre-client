@@ -1,4 +1,4 @@
-//! Interactive Round 5 GPUI rendering spike window.
+//! Interactive GPUI rendering spike window.
 //!
 //! Isolates continuously animating elements inside dedicated leaf views
 //! (`AmbientView`, `SphereView`, `LyricsView`, `ScrubberView`) while caching

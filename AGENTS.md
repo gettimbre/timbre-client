@@ -14,11 +14,12 @@ one command: `just ci`.
 - **Tier 1 (`crates/edge/*`, `crates/backends/*`)**: external-facing adapters
   implementing kernel ports. Allowed to depend only on `kernel` and `edge/*`,
   plus direct external crates listed in `deps.allow`.
-- **Tier 2 (`crates/ui_gpui`, `crates/ffi_mobile`)**: presentation shells.
-  `ui_gpui` depends on `kernel`, `core`, `edge/*`, and `deps.allow` crates
-  (including `gpui`). Continuous animations run inside custom `Element::paint`
-  loops via `window.request_animation_frame()` with zero `Entity::notify()`
-  rebuilds per frame.
+- **Tier 2 (`crates/ui_gpui`, planned `crates/ffi_mobile`)**: presentation
+  shells. `ui_gpui` depends on `kernel`, `core`, `edge/*`, and `deps.allow`
+  crates (including `gpui`). Continuous animations run inside isolated cached
+  child views (`AmbientView`, `SphereView`, `LyricsView`, `ScrubberView`) via
+  custom `Element::paint` and `window.request_animation_frame()` while heavy
+  catalog panes stay behind `.cached()` boundaries.
 - **Apps (`apps/timbre-desktop`)**: thin binary composition roots wiring
   workspace crates with zero direct external dependencies.
 - **Tooling (`xtask`)**: repository quality checks (`cargo xtask check`,

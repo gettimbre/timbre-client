@@ -1,4 +1,4 @@
-//! Regression tests covering Step 2.4 security and UX audit fixes.
+//! Regression tests covering desktop security and UX audit fixes.
 
 use timbre_client_core::RecoveryAction;
 use timbre_client_kernel::{

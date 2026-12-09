@@ -1,5 +1,6 @@
 [package]
 name = "timbre-desktop"
+description = "Native GPUI desktop music player client for Timbre"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

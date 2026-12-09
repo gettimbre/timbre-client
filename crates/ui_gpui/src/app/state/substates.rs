@@ -18,7 +18,7 @@ pub struct PendingTlsPrompt {
     pub base_url: String,
     /// Raw mismatch details (`host_port`, `observed_sha256`, `previous_sha256`).
     pub mismatch: TlsMismatch,
-    /// Routed Round 5 dialog copy and actions.
+    /// Routed TLS dialog copy and actions.
     pub dialog: TlsDialogRecovery,
     /// `true` if approving should immediately retry connecting instead of probing.
     pub retry_connect: bool,

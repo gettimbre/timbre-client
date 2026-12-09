@@ -2,9 +2,9 @@
 
 use timbre_client_kernel::{LyricsLine, LyricsTrack};
 
-/// Default scroll spring stiffness matching Round 5 feel.
+/// Default scroll spring stiffness for synced lyrics tracking.
 pub const DEFAULT_SPRING_STIFFNESS: f32 = 36.0;
-/// Default scroll spring damping matching Round 5 feel.
+/// Default scroll spring damping for synced lyrics tracking.
 pub const DEFAULT_SPRING_DAMPING: f32 = 12.2;
 /// Maximum integration step to keep spring math stable across frame stalls.
 pub const MAX_SPRING_DT: f32 = 0.05;
@@ -213,7 +213,7 @@ impl Default for SpringScroll {
 }
 
 impl SpringScroll {
-    /// Construct a spring resting at `initial` with Round 5 parameters.
+    /// Construct a spring resting at `initial` with the default tuning parameters.
     pub const fn new(initial: f32) -> Self {
         Self {
             position: initial,

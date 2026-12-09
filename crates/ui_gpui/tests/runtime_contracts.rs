@@ -16,7 +16,7 @@ fn sample_server() -> Result<SavedServer, InvalidId> {
         name: "Local".to_owned(),
         base_url: "https://127.0.0.1:4533".to_owned(),
         auth_mode: AuthMode::ApiKey,
-        username: Some("anuar".to_owned()),
+        username: Some("listener".to_owned()),
     })
 }
 

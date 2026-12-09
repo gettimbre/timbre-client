@@ -26,10 +26,10 @@ struct LiveServer {
 }
 
 fn boot_live_server() -> LiveServer {
-    let bin = find_timbre_bin();
+    let bin = find_timbre_bin().unwrap_or_default();
     assert!(
-        bin.exists(),
-        "real timbre binary not found at {}; build it or set TIMBRE_BIN",
+        !bin.as_os_str().is_empty() && bin.exists(),
+        "set TIMBRE_BIN to a built timbre server binary to run this ignored E2E test (got '{}')",
         bin.display()
     );
 
@@ -69,12 +69,16 @@ fn boot_live_server() -> LiveServer {
     assert!(!api_key.is_empty(), "device issue printed no key: {issued}");
     let _ = run_timbre_cli(&bin, &cfg_path, &["scan"]);
 
+    let stderr_path = tmp.path().join("server_stderr.log");
+    let Ok(stderr_file) = std::fs::File::create(&stderr_path) else {
+        unreachable!();
+    };
     let Ok(child) = Command::new(&bin)
         .arg("--config")
         .arg(&cfg_path)
         .arg("serve")
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::from(stderr_file))
         .spawn()
     else {
         unreachable!();
@@ -98,11 +102,20 @@ fn boot_live_server() -> LiveServer {
     };
 
     let deadline = Instant::now() + Duration::from_secs(10);
+    let mut ready = false;
     while Instant::now() < deadline {
         if backend.capabilities().is_ok() {
+            ready = true;
             break;
         }
         std::thread::sleep(Duration::from_millis(50));
+    }
+    if !ready {
+        let stderr_log = std::fs::read_to_string(&stderr_path).unwrap_or_default();
+        assert!(
+            ready,
+            "timbre server failed to become ready on port {port}\nstderr:\n{stderr_log}"
+        );
     }
     let Ok(storage) = SqliteStorage::open(&client_dir) else {
         unreachable!();

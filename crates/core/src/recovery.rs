@@ -1,4 +1,4 @@
-//! Typed failure-to-recovery routing for all six Round 5 client surfaces.
+//! Typed failure-to-recovery routing for all client recovery surfaces.
 
 use timbre_client_kernel::{ClientFailure, RecoveryKind, SphereMode};
 
@@ -94,7 +94,7 @@ pub struct TlsDialogRecovery {
     pub actions: Vec<RecoveryAction>,
 }
 
-/// One of the four Round 5 recovery presentations.
+/// One of the four client recovery presentations.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RecoverySurface {
     /// Full-page recovery screen.
@@ -120,7 +120,7 @@ pub struct RecoveryContext {
     pub tls_cert_rotated: bool,
 }
 
-/// Pure router mapping typed failures and HTTP responses to Round 5 surfaces.
+/// Pure router mapping typed failures and HTTP responses to recovery surfaces.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RecoveryRouter;
 
@@ -173,7 +173,7 @@ impl RecoveryRouter {
         })
     }
 
-    /// Route a [`ClientFailure`] into its Round 5 recovery surface.
+    /// Route a [`ClientFailure`] into its recovery surface.
     pub fn route(failure: &ClientFailure, ctx: &RecoveryContext) -> RecoverySurface {
         match effective_recovery_kind(failure) {
             RecoveryKind::ServerUnreachable | RecoveryKind::Offline => {

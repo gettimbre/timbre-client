@@ -12,12 +12,12 @@ const RT_VERSION: u16 = 16;
 
 fn main() -> Result<(), String> {
     emit_cargo("cargo:rerun-if-changed=assets/timbre.ico");
-    emit_cargo("cargo:rerun-if-env-changed=CARGO_PKG_VERSION");
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return Ok(());
     }
     if env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
+        emit_cargo("cargo:warning=skipping Windows resource embedding on non-MSVC target");
         return Ok(());
     }
 
@@ -26,7 +26,7 @@ fn main() -> Result<(), String> {
     let ico_path = Path::new(&manifest_dir).join("assets").join("timbre.ico");
     let ico_bytes =
         fs::read(&ico_path).map_err(|e| format!("failed to read {}: {e}", ico_path.display()))?;
-    let version = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.1.0".to_owned());
+    let version = env::var("CARGO_PKG_VERSION").map_err(|e| e.to_string())?;
 
     let res_bytes = build_res(&ico_bytes, &version)?;
     let res_path: PathBuf = Path::new(&out_dir).join("timbre.res");
@@ -115,12 +115,18 @@ fn build_res(ico_bytes: &[u8], version: &str) -> Result<Vec<u8>, String> {
         let icon_id = u16::try_from(idx + 1).map_err(|_| "icon id overflow".to_owned())?;
         append_res_record(&mut out, RT_ICON, icon_id, frame.data)?;
         let len_u32 = u32::try_from(frame.data.len()).map_err(|_| "icon too large".to_owned())?;
+        let planes = if frame.planes == 0 { 1 } else { frame.planes };
+        let bit_count = if frame.bit_count == 0 {
+            32
+        } else {
+            frame.bit_count
+        };
         grp.push(frame.width);
         grp.push(frame.height);
         grp.push(frame.colors);
         grp.push(0);
-        grp.extend_from_slice(&frame.planes.to_le_bytes());
-        grp.extend_from_slice(&frame.bit_count.to_le_bytes());
+        grp.extend_from_slice(&planes.to_le_bytes());
+        grp.extend_from_slice(&bit_count.to_le_bytes());
         grp.extend_from_slice(&len_u32.to_le_bytes());
         grp.extend_from_slice(&icon_id.to_le_bytes());
     }

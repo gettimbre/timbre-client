@@ -229,7 +229,7 @@ impl AppViewState {
             || (!playlist_mounted && playlist_focused)
     }
 
-    /// Compute the active Round 5 [`SphereMode`] from operational and recovery state.
+    /// Compute the active [`SphereMode`] from operational and recovery state.
     pub fn active_sphere_mode(&self, fallback_active: bool) -> SphereMode {
         if self.recovery.tls_prompt.is_some() {
             return SphereMode::Locked;

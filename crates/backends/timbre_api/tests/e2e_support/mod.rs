@@ -44,29 +44,12 @@ impl Drop for ChildGuard {
     }
 }
 
-pub(crate) fn find_timbre_bin() -> PathBuf {
-    if let Ok(explicit) = std::env::var("TIMBRE_BIN")
-        && !explicit.trim().is_empty()
-    {
-        return PathBuf::from(explicit);
-    }
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let workspace_root = manifest_dir
-        .parent()
-        .and_then(Path::parent)
-        .and_then(Path::parent)
-        .unwrap_or(&manifest_dir);
-    workspace_root
-        .parent()
-        .unwrap_or(workspace_root)
-        .join("timbre")
-        .join("target")
-        .join("debug")
-        .join(if cfg!(windows) {
-            "timbre.exe"
-        } else {
-            "timbre"
-        })
+pub(crate) fn find_timbre_bin() -> Option<PathBuf> {
+    std::env::var("TIMBRE_BIN")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
 }
 
 pub(crate) fn reserve_local_port() -> u16 {

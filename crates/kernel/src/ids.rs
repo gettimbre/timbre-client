@@ -134,6 +134,71 @@ define_id!(
     ArtId
 );
 
+/// Derive a deterministic storage-safe [`ServerId`] (`^[a-z0-9_-]{1,64}$`)
+/// from a server base URL, appending a 12-char hex digest of the canonical
+/// normalized URL (`scheme://authority/path`) so scheme, path, and long-hostname
+/// variants never collide.
+pub fn derive_server_id(base_url: &str) -> ServerId {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    let (scheme, rest) = match trimmed.find("://") {
+        Some(idx) => (
+            trimmed.get(..idx).unwrap_or("https"),
+            trimmed.get(idx + 3..).unwrap_or(""),
+        ),
+        None => ("https", trimmed),
+    };
+    let (authority, path) = match rest.find('/') {
+        Some(idx) => (
+            rest.get(..idx).unwrap_or("server"),
+            rest.get(idx..).unwrap_or("").trim_end_matches('/'),
+        ),
+        None => (rest, ""),
+    };
+    let canonical = format!(
+        "{}://{}{}",
+        scheme.to_ascii_lowercase(),
+        authority.to_ascii_lowercase(),
+        path
+    );
+    let digest = fnv1a_avalanche_64(canonical.as_bytes());
+    let suffix = format!("{:012x}", digest & 0xFFFF_FFFF_FFFF);
+
+    let mut slug = String::from("srv-");
+    for ch in authority.chars() {
+        if slug.len() >= 44 {
+            break;
+        }
+        let lower = ch.to_ascii_lowercase();
+        if lower.is_ascii_alphanumeric() {
+            slug.push(lower);
+        } else if !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    while slug.ends_with('-') && slug.len() > 4 {
+        slug.pop();
+    }
+    if slug.len() <= 4 {
+        slug.push_str("local");
+    }
+    slug.push('-');
+    slug.push_str(&suffix);
+    ServerId::new(slug).unwrap_or_else(|_| ServerId("srv-local".to_owned()))
+}
+
+fn fnv1a_avalanche_64(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h ^= h >> 30;
+    h = h.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    h ^= h >> 27;
+    h = h.wrapping_mul(0x94d0_49bb_1331_11eb);
+    h ^ (h >> 31)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

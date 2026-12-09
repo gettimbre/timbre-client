@@ -1,4 +1,4 @@
-//! Embedded Round 5 SVG icon asset source wired into GPUI's native
+//! Embedded SVG icon asset source wired into GPUI's native
 //! `SvgRenderer`.
 //!
 //! Every icon uses explicit `#ffffff` geometry on a `20x20` viewBox so GPUI's
@@ -12,7 +12,7 @@ const SVG_OPEN: &str =
     r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20">"#;
 const SVG_CLOSE: &str = "</svg>";
 
-/// Crisp monochrome Round 5 vector icons rendered via `gpui::svg()`.
+/// Crisp monochrome vector icons rendered via `gpui::svg()`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Icon {
     Search,
@@ -310,7 +310,7 @@ impl Icon {
     ];
 }
 
-/// Embedded GPUI [`AssetSource`] serving Timbre's Round 5 monochrome vector icons.
+/// Embedded GPUI [`AssetSource`] serving Timbre's monochrome vector icons.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct EmbeddedIcons;
 

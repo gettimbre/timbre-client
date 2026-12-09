@@ -23,7 +23,8 @@ pub mod visual;
 pub use clock::{ClockAdvance, ClockSnapshot, PlaybackClock, PlaybackState};
 pub use failure::{ClientFailure, FailureCode, Fallible, RecoveryKind, TlsMismatch};
 pub use ids::{
-    AlbumId, ArtId, ArtistId, FolderId, InvalidId, PlaylistId, ServerId, TrackId, is_valid_id,
+    AlbumId, ArtId, ArtistId, FolderId, InvalidId, PlaylistId, ServerId, TrackId, derive_server_id,
+    is_valid_id,
 };
 pub use log::{Level, LogEvent, LogValue, Logger, NoopLogger, Value};
 pub use model::{

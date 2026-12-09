@@ -1,0 +1,3 @@
+#!/bin/sh
+# Validate commit messages against committed.toml and repository rules.
+cargo xtask commits --message-file "$1"

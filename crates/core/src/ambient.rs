@@ -23,7 +23,7 @@ struct Blob {
     alpha: f32,
 }
 
-/// Reusable renderer for Round 5's glacial drifting background field.
+/// Reusable renderer for the glacial drifting atmospheric background field.
 #[derive(Clone, Debug)]
 pub struct AmbientField {
     current_stops: [[f32; 3]; 3],
