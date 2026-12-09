@@ -10,7 +10,11 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/pure-albums.png" alt="Timbre Pure Dark album library" width="100%" />
+  <img src="docs/screenshots/timbre-demo.webp" alt="Timbre desktop live demo" width="100%" />
+</p>
+
+<p align="center">
+  <sub>Pure Dark · smooth scroll · spring navigation · instant Album Detail · live Aura palette · Expand · Queue &amp; Lyrics · Light</sub>
 </p>
 
 ---
@@ -19,18 +23,13 @@
 
 Three visual surfaces share one layout: obsidian monochrome **Pure**, artwork-derived **Aura** (deterministic 3-stop smoked palette extracted from the active cover), and porcelain **Light**.
 
-| Aura — Album Detail | Expand — Now Playing |
+| Pure — Album Library | Aura — Album Detail |
 | :---: | :---: |
-| ![Aura album detail](docs/screenshots/aura-album-detail.png) | ![Expand now playing](docs/screenshots/aura-expand.png) |
-| **Queue Drawer** | **Light Mode** |
-| ![Queue drawer](docs/screenshots/aura-queue.png) | ![Light theme album library](docs/screenshots/light-albums.png) |
-
-<details>
-<summary>Lyrics Drawer (synced word-level LRC & static lyrics)</summary>
-
-![Lyrics drawer](docs/screenshots/aura-lyrics.png)
-
-</details>
+| ![Pure album library](docs/screenshots/pure-albums.png) | ![Aura album detail](docs/screenshots/aura-album-detail.png) |
+| **Expand — Now Playing** | **Queue Drawer** |
+| ![Expand now playing](docs/screenshots/aura-expand.png) | ![Queue drawer](docs/screenshots/aura-queue.png) |
+| **Lyrics Drawer** | **Light Mode** |
+| ![Lyrics drawer](docs/screenshots/aura-lyrics.png) | ![Light theme album library](docs/screenshots/light-albums.png) |
 
 ---
 
