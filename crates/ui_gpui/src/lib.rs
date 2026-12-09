@@ -82,6 +82,7 @@ pub fn run_app(host: Arc<dyn AppHost>) {
                         appears_transparent: true,
                         ..TitlebarOptions::default()
                     }),
+                    app_id: Some("app.timbre.desktop".to_owned()),
                     ..WindowOptions::default()
                 },
                 |window, cx| {
