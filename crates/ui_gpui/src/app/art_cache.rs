@@ -5,7 +5,7 @@
 pub use crate::app::art_decode::{decode_square_cover_image, decode_to_render_image};
 pub use crate::app::art_lru::BoundedLru;
 
-use crate::app::art_lru::TransientBackoff;
+use crate::app::art_lru::{TransientBackoff, clear_bit, prune_expired_slots};
 
 use gpui::{App, Context, EventEmitter, RenderImage, Window};
 use std::collections::{HashMap, VecDeque};
@@ -170,12 +170,14 @@ impl ArtFetchTracker {
         }
         self.backoff.clear_slot(art_id, size.slot());
         if not_found {
+            let now = Instant::now();
+            prune_expired_slots(&mut self.missing, now, MISSING_ART_TTL);
             let entry = self
                 .missing
                 .entry(art_id.clone())
                 .or_insert([None, None, None]);
             if let Some(slot) = entry.get_mut(size.slot()) {
-                *slot = Some(Instant::now());
+                *slot = Some(now);
             }
         } else if let Some(slots) = self.missing.get_mut(art_id)
             && let Some(slot) = slots.get_mut(size.slot())
@@ -216,19 +218,9 @@ impl ArtFetchTracker {
     }
 }
 
-fn clear_bit(map: &mut HashMap<ArtId, u8>, art_id: &ArtId, bit: u8) -> bool {
-    let Some(mask) = map.get_mut(art_id) else {
-        return false;
-    };
-    let had = (*mask & bit) != 0;
-    *mask &= !bit;
-    if *mask == 0 {
-        map.remove(art_id);
-    }
-    had
-}
-
 const ART_DELAYED_DROP_KEEP: usize = 4;
+
+const PALETTE_LRU_CAPACITY: usize = MINI_LRU_CAPACITY + THUMB_LRU_CAPACITY + HERO_LRU_CAPACITY;
 
 /// Tri-pool GPU artwork texture cache keeping mini, thumbnail, and hero
 /// textures in dedicated LRU pools so scrolling a large catalog never evicts
@@ -239,7 +231,7 @@ pub struct ArtGpuCache {
     thumbs: BoundedLru<ArtId, Arc<RenderImage>>,
     heroes: BoundedLru<ArtId, Arc<RenderImage>>,
     pending_drop: VecDeque<Arc<RenderImage>>,
-    palettes: HashMap<ArtId, SmokedPalette>,
+    palettes: BoundedLru<ArtId, SmokedPalette>,
 }
 
 impl EventEmitter<ArtLoaded> for ArtGpuCache {}
@@ -253,7 +245,7 @@ impl ArtGpuCache {
             thumbs: BoundedLru::new(THUMB_LRU_CAPACITY),
             heroes: BoundedLru::new(HERO_LRU_CAPACITY),
             pending_drop: VecDeque::with_capacity(ART_DELAYED_DROP_KEEP + 1),
-            palettes: HashMap::new(),
+            palettes: BoundedLru::new(PALETTE_LRU_CAPACITY),
         }
     }
 
@@ -292,7 +284,7 @@ impl ArtGpuCache {
 
     /// Look up a cached extracted [`SmokedPalette`] for `art_id`.
     pub fn palette(&self, art_id: &ArtId) -> Option<SmokedPalette> {
-        self.palettes.get(art_id).copied()
+        self.palettes.peek(art_id).copied()
     }
 
     /// Returns `Some(epoch)` if `(art_id, size)` should be fetched now.
@@ -342,7 +334,7 @@ impl ArtGpuCache {
         };
         let changed = palette.is_some() || image.is_some();
         if let Some(pal) = palette {
-            self.palettes.insert(art_id.clone(), pal);
+            let _ = self.palettes.insert(art_id.clone(), pal);
         }
         if let Some(img) = image {
             let evicted = match size {
@@ -379,7 +371,7 @@ impl ArtGpuCache {
         for img in all {
             cx.drop_image(img, window.as_deref_mut());
         }
-        self.palettes.clear();
+        let _ = self.palettes.drain_all();
     }
 
     /// Clear transient fetch tracking and drop all GPU textures across live windows.

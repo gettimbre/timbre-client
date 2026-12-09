@@ -1,6 +1,18 @@
 //! Shared catalog alphabetical sort-key normalization across kernel, SQLite
 //! mirror browse queries, and desktop library view sorts.
 
+use crate::model::Album;
+
+/// Compute a deterministic album title sort key honoring `order_name` when present.
+pub fn album_sort_key(album: &Album) -> (u8, String) {
+    let source = if album.order_name.is_empty() {
+        album.name.as_str()
+    } else {
+        album.order_name.as_str()
+    };
+    catalog_sort_key(source)
+}
+
 /// Compute a deterministic `(bucket, normalized)` browse sort key for artist,
 /// album, and track names:
 ///

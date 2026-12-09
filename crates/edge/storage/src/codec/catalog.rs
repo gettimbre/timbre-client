@@ -8,7 +8,8 @@ use timbre_client_kernel::{
     Fallible, ItemDate,
 };
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 pub(super) struct CreditDoc {
     artist_id: String,
     artist_name: String,
@@ -17,21 +18,24 @@ pub(super) struct CreditDoc {
     join_phrase: String,
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(default)]
 struct ItemDateDoc {
     year: u32,
     month: Option<u8>,
     day: Option<u8>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 struct DiscTitleDoc {
     disc: u32,
     title: String,
     cover_art_id: Option<String>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 struct ArtistDoc {
     id: String,
     name: String,
@@ -43,7 +47,8 @@ struct ArtistDoc {
     cover_art_id: Option<String>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 struct AlbumDoc {
     id: String,
     name: String,

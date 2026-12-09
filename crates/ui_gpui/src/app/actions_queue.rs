@@ -154,14 +154,19 @@ impl TimbreApp {
         cx.notify();
     }
 
+    pub(crate) fn commit_queue_order_change(&mut self, cx: &mut Context<Self>) {
+        self.playback.clear_pending_preload();
+        self.host
+            .set_queue_generation(self.playback.queue().generation_id());
+        self.state.catalog.cached_queue_rows = None;
+        self.sync_play_queue_remote(cx);
+        self.persist_ui_prefs();
+        cx.notify();
+    }
+
     pub(crate) fn action_move_queue(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
         if self.playback.queue_mut().move_item(from, to) {
-            self.playback.clear_pending_preload();
-            self.host
-                .set_queue_generation(self.playback.queue().generation_id());
-            self.sync_play_queue_remote(cx);
-            self.persist_ui_prefs();
-            cx.notify();
+            self.commit_queue_order_change(cx);
         }
     }
 

@@ -8,14 +8,16 @@ use crate::events::corrupt_err;
 use serde::{Deserialize, Serialize};
 use timbre_client_kernel::{AlbumId, Fallible, Movement, ReplayGain, Track, TrackId};
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 struct MovementDoc {
     name: Option<String>,
     number: Option<u32>,
     total: Option<u32>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 struct ReplayGainDoc {
     track_gain: Option<f64>,
     track_peak: Option<f64>,
@@ -23,7 +25,8 @@ struct ReplayGainDoc {
     album_peak: Option<f64>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 struct TrackDoc {
     id: String,
     title: String,

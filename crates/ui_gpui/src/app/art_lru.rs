@@ -85,6 +85,35 @@ impl<K: Eq + Hash + Clone, V> BoundedLru<K, V> {
 
 const INITIAL_RETRY_SECS: u64 = 15;
 const MAX_RETRY_SECS: u64 = 120;
+const PRUNE_THRESHOLD: usize = 256;
+
+pub(crate) fn clear_bit<K: Eq + Hash>(map: &mut HashMap<K, u8>, key: &K, bit: u8) -> bool {
+    let Some(mask) = map.get_mut(key) else {
+        return false;
+    };
+    let had = (*mask & bit) != 0;
+    *mask &= !bit;
+    if *mask == 0 {
+        map.remove(key);
+    }
+    had
+}
+
+/// Prune expired entries from a session-long 3-slot timestamp map when it grows large.
+pub(crate) fn prune_expired_slots<K: Eq + Hash>(
+    map: &mut HashMap<K, [Option<std::time::Instant>; 3]>,
+    now: std::time::Instant,
+    ttl: std::time::Duration,
+) {
+    if map.len() <= PRUNE_THRESHOLD {
+        return;
+    }
+    map.retain(|_, slots| {
+        slots
+            .iter()
+            .any(|slot| slot.is_some_and(|at| now.saturating_duration_since(at) < ttl))
+    });
+}
 
 /// Per-`(key, size_slot)` exponential backoff tracker preventing frame-rate
 /// artwork refetch storms during offline mode or transient network errors.
@@ -110,6 +139,10 @@ impl<K: Eq + Hash + Clone> TransientBackoff<K> {
     }
 
     pub(crate) fn record_failure(&mut self, key: &K, slot: usize, now: std::time::Instant) {
+        if self.slots.len() > PRUNE_THRESHOLD {
+            self.slots
+                .retain(|_, arr| arr.iter().any(|c| c.is_some_and(|(until, _)| now < until)));
+        }
         let entry = self.slots.entry(key.clone()).or_insert([None, None, None]);
         if let Some(cell) = entry.get_mut(slot) {
             let failures = cell.map_or(0_u8, |(_, count)| count).saturating_add(1);
@@ -122,10 +155,13 @@ impl<K: Eq + Hash + Clone> TransientBackoff<K> {
     }
 
     pub(crate) fn clear_slot(&mut self, key: &K, slot: usize) {
-        if let Some(arr) = self.slots.get_mut(key)
-            && let Some(cell) = arr.get_mut(slot)
-        {
-            *cell = None;
+        if let Some(arr) = self.slots.get_mut(key) {
+            if let Some(cell) = arr.get_mut(slot) {
+                *cell = None;
+            }
+            if arr.iter().all(Option::is_none) {
+                self.slots.remove(key);
+            }
         }
     }
 

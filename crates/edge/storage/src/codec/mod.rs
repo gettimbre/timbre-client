@@ -37,7 +37,8 @@ pub(crate) fn from_json<T: serde::de::DeserializeOwned>(raw: &str) -> Fallible<T
     serde_json::from_str(raw).map_err(|err| corrupt_err(err.to_string()))
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 struct PlaylistSummaryDoc {
     id: String,
     name: String,
@@ -79,7 +80,8 @@ pub(crate) fn decode_playlist_summary(raw: &str) -> Fallible<PlaylistSummary> {
     })
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 struct PlayQueueDoc {
     track_ids: Vec<String>,
     current_index: Option<usize>,
@@ -117,20 +119,23 @@ pub(crate) fn decode_play_queue(raw: &str) -> Fallible<PlayQueue> {
     })
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 struct WordCueDoc {
     start_ms: u64,
     text: String,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 struct LyricsLineDoc {
     start_ms: Option<u64>,
     text: String,
     words: Vec<WordCueDoc>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 struct LyricsTrackDoc {
     language: Option<String>,
     description: Option<String>,

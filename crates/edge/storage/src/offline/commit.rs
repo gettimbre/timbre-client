@@ -31,8 +31,13 @@ impl SqliteStorage {
         committed_at_ms: u64,
     ) -> Fallible<OfflineBundleMeta> {
         let profile = self.profile(server)?;
-        let mut conn = profile.lock_conn();
-        let job = query_job_by_id(&conn, job_id)?.ok_or_else(|| {
+        // Read job metadata under a short lock, then perform SHA-256 hashing and
+        // blob staging outside the per-server SQLite lock so browse/search never stall.
+        let job = {
+            let conn = profile.lock_conn();
+            query_job_by_id(&conn, job_id)?
+        }
+        .ok_or_else(|| {
             Box::new(ClientFailure::new(
                 failures::DOWNLOAD_NOT_FOUND,
                 RecoveryKind::NotFound,
@@ -60,32 +65,51 @@ impl SqliteStorage {
         let created_final = stage_final_blob(&part_path, &final_path, &profile.blobs_dir, &sha256)?;
         let lyrics_json = encode_lyrics(lyrics)?;
 
-        let commit_res = commit_offline_tx(
-            &mut conn,
-            &job,
-            &sha256,
-            bytes,
-            artwork_id.as_ref(),
-            &lyrics_json,
-            committed_at_ms,
-        );
-        let (previous_sha, effective_validator) = match commit_res {
-            Ok(val) => val,
-            Err(err) => {
+        let (previous_sha, effective_validator, job) = {
+            let mut conn = profile.lock_conn();
+            let Some(current_job) = query_job_by_id(&conn, job_id)? else {
                 if created_final {
                     let _ = cleanup_unreferenced_blobs(&conn, &profile.blobs_dir, &[sha256]);
                 }
-                return Err(err);
+                return Err(Box::new(ClientFailure::new(
+                    failures::DOWNLOAD_NOT_FOUND,
+                    RecoveryKind::NotFound,
+                    "Offline download job was cancelled before commit.",
+                )));
+            };
+            let commit_res = commit_offline_tx(
+                &mut conn,
+                &current_job,
+                &sha256,
+                bytes,
+                artwork_id.as_ref(),
+                &lyrics_json,
+                committed_at_ms,
+            );
+            let (prev_sha, eff_val) = match commit_res {
+                Ok(val) => val,
+                Err(err) => {
+                    if created_final {
+                        let _ = cleanup_unreferenced_blobs(&conn, &profile.blobs_dir, &[sha256]);
+                    }
+                    return Err(err);
+                }
+            };
+            if let Some(old_sha) = prev_sha.as_ref()
+                && old_sha != &sha256
+            {
+                cleanup_unreferenced_blobs(
+                    &conn,
+                    &profile.blobs_dir,
+                    std::slice::from_ref(old_sha),
+                )?;
             }
+            (prev_sha, eff_val, current_job)
         };
+        let _ = previous_sha;
 
         // Remove the .part file only after the SQLite transaction has durably committed.
         let _ = std::fs::remove_file(&part_path);
-        if let Some(old_sha) = previous_sha
-            && old_sha != sha256
-        {
-            cleanup_unreferenced_blobs(&conn, &profile.blobs_dir, &[old_sha])?;
-        }
         if self
             .logger()
             .enabled(Level::Info, log_events::OFFLINE_COMMITTED)

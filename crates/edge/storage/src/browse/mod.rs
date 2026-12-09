@@ -10,7 +10,7 @@ use crate::store::SqliteStorage;
 use rusqlite::params;
 use timbre_client_kernel::{
     Album, AlbumId, AlbumSort, Artist, ArtistId, Fallible, PlaylistId, PlaylistSummary, ServerId,
-    Track, catalog_sort_key,
+    Track, album_sort_key, catalog_sort_key,
 };
 
 impl SqliteStorage {
@@ -230,12 +230,7 @@ impl SqliteStorage {
 }
 
 fn album_name_sort_key(album: &Album) -> (u8, String) {
-    let source = if album.order_name.is_empty() {
-        album.name.as_str()
-    } else {
-        album.order_name.as_str()
-    };
-    catalog_sort_key(source)
+    album_sort_key(album)
 }
 
 fn artist_name_sort_key(artist: &Artist) -> (u8, String) {

@@ -55,9 +55,13 @@ enum OutboxOpKindDoc {
     },
     UpdatePlaylist {
         playlist_id: String,
+        #[serde(default)]
         expected_updated_at_ms: Option<u64>,
+        #[serde(default)]
         replace_track_ids: Option<Vec<String>>,
+        #[serde(default)]
         add_track_ids: Option<Vec<String>>,
+        #[serde(default)]
         remove_indices: Option<Vec<usize>>,
     },
 }
@@ -65,6 +69,7 @@ enum OutboxOpKindDoc {
 #[derive(Serialize, Deserialize)]
 struct OutboxOpDoc {
     seq: u64,
+    #[serde(default)]
     attempts: u32,
     op: OutboxOpKindDoc,
 }
@@ -72,6 +77,7 @@ struct OutboxOpDoc {
 #[derive(Serialize, Deserialize)]
 struct DeadLetterDoc {
     op: OutboxOpDoc,
+    #[serde(default)]
     reason: String,
 }
 

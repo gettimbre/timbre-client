@@ -8,7 +8,7 @@ use std::sync::Arc;
 use timbre_client_core::{SearchIndex, fold_text, suggest_tracks};
 use timbre_client_kernel::{
     Album, AlbumId, AlbumSort, ArtId, Artist, FavoriteKind, LibraryRoot, PlaylistSummary,
-    SearchEntry, Track, TrackId, catalog_sort_key,
+    SearchEntry, Track, TrackId, album_sort_key, catalog_sort_key,
 };
 
 /// Pre-folded `(album_name, display_artist)` pairs aligned with catalog albums.
@@ -319,7 +319,7 @@ pub fn build_track_sort_orders(tracks: &[Track], albums: &[Album]) -> [Arc<[u32]
 
     let mut newest_albums: Vec<(&AlbumId, u64, (u8, String))> = albums
         .iter()
-        .map(|a| (&a.id, a.created_at_ms, catalog_sort_key(&a.name)))
+        .map(|a| (&a.id, a.created_at_ms, album_sort_key(a)))
         .collect();
     newest_albums.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.2.cmp(&b.2)));
     let album_rank: HashMap<&AlbumId, usize> = newest_albums

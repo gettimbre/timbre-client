@@ -1,6 +1,9 @@
 //! Content-addressed disk artwork cache with conditional `ETag` support and
 //! bounded TTL negative caching strictly for HTTP `404` responses.
 
+use crate::art_evict::{
+    DEFAULT_MAX_ART_CACHE_BYTES, evict_lru_to_cap, existing_art_file, unlink_if_unreferenced,
+};
 use crate::codec::sha256_hex;
 use crate::events::{db_err, io_err};
 use crate::offline::{TempFileGuard, validate_single_filename};
@@ -81,7 +84,8 @@ impl SqliteStorage {
             }
         }
 
-        let conn = profile.lock_conn();
+        let mut conn = profile.lock_conn();
+        let prev_file = existing_art_file(&conn, art_id.as_str(), size_px)?;
         let bytes = i64::try_from(data.len()).unwrap_or(i64::MAX);
         conn.execute(
             "INSERT INTO art_cache (art_id, size_px, etag, content_type, file_name, bytes, fetched_at_ms, not_found)
@@ -104,6 +108,12 @@ impl SqliteStorage {
             ],
         )
         .map_err(|err| db_err("upserting art_cache hit", &err))?;
+        if let Some(old) = prev_file
+            && old != file_name
+        {
+            unlink_if_unreferenced(&conn, &profile.art_dir, &old)?;
+        }
+        evict_lru_to_cap(&mut conn, &profile.art_dir, DEFAULT_MAX_ART_CACHE_BYTES)?;
         Ok(())
     }
 
@@ -122,6 +132,7 @@ impl SqliteStorage {
     ) -> Fallible {
         let profile = self.profile(server)?;
         let conn = profile.lock_conn();
+        let prev_file = existing_art_file(&conn, art_id.as_str(), size_px)?;
         conn.execute(
             "INSERT INTO art_cache (art_id, size_px, etag, content_type, file_name, bytes, fetched_at_ms, not_found)
              VALUES (?1, ?2, NULL, NULL, NULL, 0, ?3, 1)
@@ -135,6 +146,9 @@ impl SqliteStorage {
             params![art_id.as_str(), i64::from(size_px), to_i64(now_ms)],
         )
         .map_err(|err| db_err("upserting art_cache 404 negative entry", &err))?;
+        if let Some(old) = prev_file {
+            unlink_if_unreferenced(&conn, &profile.art_dir, &old)?;
+        }
         Ok(())
     }
 

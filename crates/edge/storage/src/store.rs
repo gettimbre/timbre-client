@@ -1,7 +1,7 @@
 //! Per-server directory layout, strict `ServerId` validation, SQLite WAL
 //! initialization, and persisted LAN TOFU pin store.
 
-use crate::events::{db_err, failures, io_err, log_events};
+use crate::events::{corrupt_err, db_err, failures, io_err, log_events};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -12,6 +12,8 @@ use timbre_client_kernel::{
 };
 
 const SCHEMA_SQL: &str = include_str!("schema.sql");
+/// Current SQLite mirror schema version stored in `PRAGMA user_version`.
+pub const CURRENT_SCHEMA_VERSION: i32 = 1;
 /// Maximum allowed byte length for a filesystem-safe server profile id.
 pub const MAX_SERVER_ID_LEN: usize = 64;
 
@@ -244,7 +246,7 @@ impl SqliteStorage {
 }
 
 fn open_and_migrate(path: &Path) -> Fallible<Connection> {
-    let conn = Connection::open(path).map_err(|err| db_err("opening catalog.db", &err))?;
+    let mut conn = Connection::open(path).map_err(|err| db_err("opening catalog.db", &err))?;
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
@@ -252,8 +254,27 @@ fn open_and_migrate(path: &Path) -> Fallible<Connection> {
          PRAGMA busy_timeout = 5000;",
     )
     .map_err(|err| db_err("configuring SQLite pragmas", &err))?;
-    conn.execute_batch(SCHEMA_SQL)
-        .map_err(|err| db_err("applying SQLite schema", &err))?;
+    let mut version: i32 = conn
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(|err| db_err("reading SQLite user_version", &err))?;
+    if version > CURRENT_SCHEMA_VERSION {
+        return Err(corrupt_err(format!(
+            "unsupported catalog.db schema version {version} (max supported {CURRENT_SCHEMA_VERSION})"
+        )));
+    }
+    if version < 1 {
+        let tx = conn
+            .transaction()
+            .map_err(|err| db_err("starting schema v1 migration", &err))?;
+        tx.execute_batch(SCHEMA_SQL)
+            .map_err(|err| db_err("applying SQLite schema v1", &err))?;
+        tx.pragma_update(None, "user_version", 1_i32)
+            .map_err(|err| db_err("updating SQLite user_version to 1", &err))?;
+        tx.commit()
+            .map_err(|err| db_err("committing schema v1 migration", &err))?;
+        version = 1;
+    }
+    debug_assert_eq!(version, CURRENT_SCHEMA_VERSION);
     Ok(conn)
 }
 

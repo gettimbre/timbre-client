@@ -187,11 +187,7 @@ impl TimbreApp {
         self.playback
             .queue_mut()
             .set_shuffle(next, unix_now_ms().max(1));
-        self.playback.clear_pending_preload();
-        self.host
-            .set_queue_generation(self.playback.queue().generation_id());
-        self.persist_ui_prefs();
-        cx.notify();
+        self.commit_queue_order_change(cx);
     }
 
     pub(crate) fn action_cycle_repeat(&mut self, cx: &mut Context<Self>) {
