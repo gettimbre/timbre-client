@@ -2,7 +2,8 @@
 //! bounded TTL negative caching strictly for HTTP `404` responses.
 
 use crate::art_evict::{
-    DEFAULT_MAX_ART_CACHE_BYTES, evict_lru_to_cap, existing_art_file, unlink_if_unreferenced,
+    DEFAULT_MAX_ART_CACHE_BYTES, evict_lru_to_cap, existing_art_file, touch_art_timestamp,
+    unlink_if_unreferenced,
 };
 use crate::codec::sha256_hex;
 use crate::events::{db_err, io_err};
@@ -220,11 +221,17 @@ impl SqliteStorage {
         let safe_name = validate_single_filename(&name)?;
         let path = profile.art_dir.join(safe_name);
         match std::fs::read(&path) {
-            Ok(data) => Ok(ArtCacheLookup::Hit {
-                data,
-                content_type: content_type.unwrap_or_else(|| "application/octet-stream".to_owned()),
-                etag,
-            }),
+            Ok(data) => {
+                if now_ms > fetched_ms {
+                    touch_art_timestamp(&conn, art_id.as_str(), size_px, now_ms);
+                }
+                Ok(ArtCacheLookup::Hit {
+                    data,
+                    content_type: content_type
+                        .unwrap_or_else(|| "application/octet-stream".to_owned()),
+                    etag,
+                })
+            }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 Ok(ArtCacheLookup::Miss { etag: None })
             }

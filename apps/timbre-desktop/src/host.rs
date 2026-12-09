@@ -4,6 +4,7 @@
 use crate::coalescing::CoalescingSlot;
 use crate::events::{failures, log_events};
 use crate::host_outbox::flush_outbox_for_session;
+use crate::host_trait::reopen_default_output_blocking;
 use crate::playback_gate::{AudioEngineState, PlaybackGate};
 use crate::prefs;
 use std::path::Path;
@@ -47,6 +48,7 @@ pub(crate) struct DesktopHost {
     pub(crate) prefs_writer: Arc<CoalescingSlot<ClientPrefsRecord>>,
     pub(crate) play_queue_writer: Arc<CoalescingSlot<RemotePlayQueueJob>>,
     pub(crate) outbox_flusher: Arc<CoalescingSlot<ServerId>>,
+    pub(crate) prefs_unreadable: AtomicBool,
     pub(crate) shutdown_done: AtomicBool,
     pub(crate) logger: Arc<dyn Logger>,
 }
@@ -87,15 +89,15 @@ impl DesktopHost {
         let storage = Arc::new(SqliteStorage::new(data_dir, Arc::clone(&logger))?);
         let keychain = Arc::new(OsKeychainStore::new(Arc::clone(&logger)));
         let clock = Arc::new(PlaybackClock::new());
-        let saved_prefs = match storage.load_client_prefs() {
-            Ok(rec) => prefs::from_storage(rec),
+        let (saved_prefs, prefs_unreadable) = match storage.load_client_prefs() {
+            Ok(rec) => (prefs::from_storage(rec), false),
             Err(err) => {
                 logger.emit(
                     Level::Warn,
                     log_events::PREFS_LOAD_FAILED,
                     &[("code", err.code.as_str().log_value())],
                 );
-                UiPrefs::default()
+                (UiPrefs::default(), true)
             }
         };
 
@@ -166,6 +168,7 @@ impl DesktopHost {
             prefs_writer,
             play_queue_writer,
             outbox_flusher,
+            prefs_unreadable: AtomicBool::new(prefs_unreadable),
             shutdown_done: AtomicBool::new(false),
             logger,
         })
@@ -255,16 +258,21 @@ impl DesktopHost {
     }
 
     pub(crate) fn try_load_ui_prefs(&self) -> Fallible<UiPrefs> {
-        self.storage
-            .load_client_prefs()
-            .map(prefs::from_storage)
-            .inspect_err(|err| {
+        match self.storage.load_client_prefs() {
+            Ok(rec) => {
+                self.prefs_unreadable.store(false, Ordering::Release);
+                Ok(prefs::from_storage(rec))
+            }
+            Err(err) => {
+                self.prefs_unreadable.store(true, Ordering::Release);
                 self.logger.emit(
                     Level::Warn,
                     log_events::PREFS_LOAD_FAILED,
                     &[("code", err.code.as_str().log_value())],
                 );
-            })
+                Err(err)
+            }
+        }
     }
 
     pub(crate) fn upsert_saved_server(&self, server: &SavedServer) {
@@ -285,7 +293,27 @@ impl DesktopHost {
         self.save_ui_prefs_sync(&ui_prefs);
     }
 
+    pub(crate) fn save_ui_prefs_async(&self, ui_prefs: &UiPrefs) {
+        if self.prefs_unreadable.load(Ordering::Acquire) {
+            self.logger.emit(
+                Level::Warn,
+                log_events::PREFS_WRITE_FAILED,
+                &[("code", "skipped_unreadable".log_value())],
+            );
+            return;
+        }
+        self.prefs_writer.enqueue(prefs::to_storage(ui_prefs));
+    }
+
     pub(crate) fn save_ui_prefs_sync(&self, ui_prefs: &UiPrefs) {
+        if self.prefs_unreadable.load(Ordering::Acquire) {
+            self.logger.emit(
+                Level::Warn,
+                log_events::PREFS_WRITE_FAILED,
+                &[("code", "skipped_unreadable".log_value())],
+            );
+            return;
+        }
         self.prefs_writer
             .write_sync_override(prefs::to_storage(ui_prefs));
     }
@@ -348,36 +376,6 @@ fn spawn_background_writers(
             );
         })?;
     Ok((prefs_writer, play_queue_writer, outbox_flusher))
-}
-
-fn reopen_default_output_blocking(
-    audio_output: &Mutex<Option<DesktopAudioOutput>>,
-    audio_engine: &Mutex<AudioEngineState>,
-    logger: &dyn Logger,
-) {
-    let mut out_guard = audio_output.lock().unwrap_or_else(PoisonError::into_inner);
-    let Some(output) = out_guard.as_mut() else {
-        return;
-    };
-    if output.has_active_device() {
-        return;
-    }
-    match output.switch_device(None) {
-        Ok(info) => {
-            audio_engine
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .engine
-                .set_output_sample_rate(info.default_sample_rate);
-        }
-        Err(err) => {
-            logger.emit(
-                Level::Warn,
-                log_events::AUDIO_INIT_FAILED,
-                &[("error", err.public_message.as_str().log_value())],
-            );
-        }
-    }
 }
 
 pub(crate) fn now_ms() -> u64 {

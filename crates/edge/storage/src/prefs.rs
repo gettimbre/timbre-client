@@ -118,9 +118,16 @@ impl SqliteStorage {
         let path = self.root.join("client_prefs.json");
         match std::fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(|err| {
-                // Preserve unreadable prefs before a subsequent save overwrites them.
-                let backup = self.root.join("client_prefs.json.corrupt");
-                let _ = std::fs::copy(&path, &backup);
+                // Quarantine corrupt prefs under a unique timestamped filename so
+                // repeated failures never clobber the previous backup.
+                let stamp = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+                let seq = PREFS_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+                let backup = self
+                    .root
+                    .join(format!("client_prefs.json.corrupt-{stamp}-{seq}"));
+                let _ = std::fs::rename(&path, &backup);
                 corrupt_err(format!("decoding client_prefs.json: {err}"))
             }),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
@@ -178,7 +185,18 @@ mod tests {
         let storage = SqliteStorage::new(&dir, Arc::new(NoopLog)).expect("storage");
         std::fs::write(dir.join("client_prefs.json"), b"{not-json").expect("write");
         assert!(storage.load_client_prefs().is_err());
-        let backup = std::fs::read_to_string(dir.join("client_prefs.json.corrupt")).expect("bak");
+        assert!(!dir.join("client_prefs.json").exists());
+        let backups: Vec<_> = std::fs::read_dir(&dir)
+            .expect("read dir")
+            .filter_map(Result::ok)
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("client_prefs.json.corrupt-")
+            })
+            .collect();
+        assert_eq!(backups.len(), 1);
+        let backup = std::fs::read_to_string(backups[0].path()).expect("bak");
         assert_eq!(backup, "{not-json");
         let _ = std::fs::remove_dir_all(&dir);
     }

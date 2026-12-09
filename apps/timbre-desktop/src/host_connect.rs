@@ -292,8 +292,8 @@ mod tests {
     use timbre_client_kernel::NoopLogger;
 
     #[test]
-    fn corrupt_prefs_file_is_not_overwritten_by_upsert_saved_server() {
-        let dir = std::env::temp_dir().join(format!("timbre_r1_prefs_{}", std::process::id()));
+    fn failed_prefs_load_quarantines_corrupt_file_and_blocks_ui_overwrite() {
+        let dir = std::env::temp_dir().join(format!("timbre_r2_prefs_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("create temp dir");
         let prefs_path = dir.join("client_prefs.json");
@@ -301,19 +301,27 @@ mod tests {
         fs::write(&prefs_path, corrupt_payload).expect("seed corrupt prefs");
 
         let host = DesktopHost::new(&dir, Arc::new(NoopLogger)).expect("init host");
-        host.upsert_saved_server(&SavedServer {
-            server_id: ServerId::new("srv-test").expect("server id"),
-            name: "Test".to_owned(),
-            base_url: "https://127.0.0.1:4533".to_owned(),
-            auth_mode: AuthMode::ApiKey,
-            username: Some("listener".to_owned()),
-        });
-        host.shutdown();
+        // Corrupt file was quarantined under a timestamped backup and session saves are blocked.
+        let backups: Vec<_> = fs::read_dir(&dir)
+            .expect("read dir")
+            .filter_map(Result::ok)
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("client_prefs.json.corrupt-")
+            })
+            .collect();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(fs::read(backups[0].path()).expect("bak"), corrupt_payload);
 
-        assert_eq!(
-            fs::read(&prefs_path).expect("read prefs"),
-            corrupt_payload,
-            "upsert_saved_server must never overwrite an unreadable client_prefs.json"
+        // UI prefs saves (volume/theme/quit) after failed startup load must NOT write empty servers.
+        let ui_prefs = AppHost::load_ui_prefs(&host);
+        AppHost::save_ui_prefs(&host, &ui_prefs);
+        AppHost::save_ui_prefs_sync(&host, &ui_prefs);
+        host.shutdown();
+        assert!(
+            !prefs_path.exists(),
+            "UI save calls must be skipped while prefs_unreadable is set"
         );
         let _ = fs::remove_dir_all(&dir);
     }

@@ -2,6 +2,7 @@
 
 use crate::events::db_err;
 use crate::offline::validate_single_filename;
+use crate::sync_io::to_i64;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashSet;
 use std::path::Path;
@@ -9,6 +10,13 @@ use timbre_client_kernel::Fallible;
 
 /// Default maximum disk budget for cached cover artwork per server profile (`256 MiB`).
 pub const DEFAULT_MAX_ART_CACHE_BYTES: u64 = 256 * 1024 * 1024;
+
+pub(crate) fn touch_art_timestamp(conn: &Connection, art_id: &str, size_px: u32, now_ms: u64) {
+    let _ = conn.execute(
+        "UPDATE art_cache SET fetched_at_ms = ?1 WHERE art_id = ?2 AND size_px = ?3 AND not_found = 0",
+        params![to_i64(now_ms), art_id, i64::from(size_px)],
+    );
+}
 
 pub(crate) fn existing_art_file(
     conn: &Connection,
@@ -62,6 +70,9 @@ pub(crate) fn evict_lru_to_cap(conn: &mut Connection, art_dir: &Path, max_bytes:
             "SELECT art_id, size_px, file_name, bytes
              FROM art_cache
              WHERE not_found = 0
+               AND art_id NOT IN (
+                   SELECT artwork_id FROM offline_tracks WHERE artwork_id IS NOT NULL
+               )
              ORDER BY fetched_at_ms ASC, art_id ASC, size_px ASC",
         )
         .map_err(|err| db_err("preparing art_cache LRU scan", &err))?;

@@ -177,7 +177,8 @@ impl SqliteStorage {
                 "SELECT payload_json FROM tracks
                  ORDER BY (artist_name = '') ASC, artist_name COLLATE NOCASE ASC,
                           album_title COLLATE NOCASE ASC,
-                          COALESCE(disc_number, 1) ASC, COALESCE(track_number, 0) ASC
+                          COALESCE(disc_number, 1) ASC, COALESCE(track_number, 0) ASC,
+                          id ASC
                  LIMIT ?1 OFFSET ?2",
             )
             .map_err(|err| db_err("preparing list_tracks query", &err))?;

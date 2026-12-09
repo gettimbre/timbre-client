@@ -255,6 +255,8 @@ impl ArtGpuCache {
         art_id: &ArtId,
         size: ArtSize,
     ) -> (Option<Arc<RenderImage>>, bool) {
+        // Keep actively rendered artwork palettes warm in the bounded LRU.
+        let _ = self.palettes.get(art_id);
         match size {
             ArtSize::Mini => {
                 if let Some(img) = self.minis.get(art_id) {

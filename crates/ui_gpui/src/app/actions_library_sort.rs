@@ -81,7 +81,7 @@ pub(crate) fn load_refresh_snapshot(host: &dyn AppHost, req: RefreshRequest) -> 
     let artists_slice: &[Artist] = artists_vec.as_deref().unwrap_or(&[]);
     let artists = artists_vec.as_ref().map(|v| Arc::from(v.as_slice()));
 
-    let tracks = load_all_tracks(host).map(|list| {
+    let tracks = host.list_tracks(usize::MAX, 0).ok().map(|list| {
         let track_orders = build_track_sort_orders(&list, albums_slice);
         let track_index = build_track_index(&list);
         TracksSection {
@@ -188,21 +188,4 @@ pub(crate) fn pick_initial_artist_id(
         .find(|a| with_art.contains(&a.id) || a.cover_art_id.is_some())
         .or_else(|| artists.first())
         .map(|a| a.id.clone())
-}
-
-fn load_all_tracks(host: &dyn AppHost) -> Option<Vec<Track>> {
-    const PAGE_SIZE: usize = 25_000;
-    const MAX_PAGES: usize = 40;
-    let mut all = Vec::new();
-    let mut offset = 0_usize;
-    for _ in 0..MAX_PAGES {
-        let page = host.list_tracks(PAGE_SIZE, offset).ok()?;
-        let count = page.len();
-        all.extend(page);
-        if count < PAGE_SIZE {
-            break;
-        }
-        offset = offset.saturating_add(count);
-    }
-    Some(all)
 }

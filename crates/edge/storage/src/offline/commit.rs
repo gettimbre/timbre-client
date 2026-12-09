@@ -44,25 +44,8 @@ impl SqliteStorage {
                 "Offline download job was not found.",
             ))
         })?;
-        let safe_temp = validate_single_filename(&job.temp_file)?;
-        let part_path = profile.blobs_dir.join(safe_temp);
-        let (sha256, bytes) = hash_file_sha256(&part_path)?;
-        validate_sha256_hex(&sha256)?;
-        if let Some(expected_total) = job.total_bytes
-            && bytes != expected_total
-        {
-            return Err(Box::new(
-                ClientFailure::new(
-                    failures::DOWNLOAD_INCOMPLETE,
-                    RecoveryKind::Internal,
-                    "Downloaded file length did not match expected total bytes.",
-                )
-                .with_detail(format!("actual={bytes} expected={expected_total}")),
-            ));
-        }
-
-        let final_path = profile.blobs_dir.join(format!("{sha256}.blob"));
-        let created_final = stage_final_blob(&part_path, &final_path, &profile.blobs_dir, &sha256)?;
+        let (part_path, final_path, sha256, bytes, created_final) =
+            hash_and_stage_part(&profile.blobs_dir, &job)?;
         let lyrics_json = encode_lyrics(lyrics)?;
 
         let (previous_sha, effective_validator, job) = {
@@ -77,6 +60,22 @@ impl SqliteStorage {
                     "Offline download job was cancelled before commit.",
                 )));
             };
+            if current_job.temp_file != job.temp_file || current_job.total_bytes != job.total_bytes
+            {
+                if created_final {
+                    let _ = cleanup_unreferenced_blobs(&conn, &profile.blobs_dir, &[sha256]);
+                }
+                return Err(Box::new(ClientFailure::new(
+                    failures::DOWNLOAD_INCOMPLETE,
+                    RecoveryKind::Internal,
+                    "Offline download job changed before commit completed.",
+                )));
+            }
+            let mut staged_for_commit = created_final;
+            if !final_path.is_file() {
+                staged_for_commit |=
+                    stage_final_blob(&part_path, &final_path, &profile.blobs_dir, &sha256)?;
+            }
             let commit_res = commit_offline_tx(
                 &mut conn,
                 &current_job,
@@ -89,7 +88,7 @@ impl SqliteStorage {
             let (prev_sha, eff_val) = match commit_res {
                 Ok(val) => val,
                 Err(err) => {
-                    if created_final {
+                    if staged_for_commit {
                         let _ = cleanup_unreferenced_blobs(&conn, &profile.blobs_dir, &[sha256]);
                     }
                     return Err(err);
@@ -136,6 +135,31 @@ impl SqliteStorage {
             committed_at_ms,
         })
     }
+}
+
+fn hash_and_stage_part(
+    blobs_dir: &std::path::Path,
+    job: &DownloadJob,
+) -> Fallible<(std::path::PathBuf, std::path::PathBuf, String, u64, bool)> {
+    let safe_temp = validate_single_filename(&job.temp_file)?;
+    let part_path = blobs_dir.join(safe_temp);
+    let (sha256, bytes) = hash_file_sha256(&part_path)?;
+    validate_sha256_hex(&sha256)?;
+    if let Some(expected_total) = job.total_bytes
+        && bytes != expected_total
+    {
+        return Err(Box::new(
+            ClientFailure::new(
+                failures::DOWNLOAD_INCOMPLETE,
+                RecoveryKind::Internal,
+                "Downloaded file length did not match expected total bytes.",
+            )
+            .with_detail(format!("actual={bytes} expected={expected_total}")),
+        ));
+    }
+    let final_path = blobs_dir.join(format!("{sha256}.blob"));
+    let created_final = stage_final_blob(&part_path, &final_path, blobs_dir, &sha256)?;
+    Ok((part_path, final_path, sha256, bytes, created_final))
 }
 
 fn commit_offline_tx(

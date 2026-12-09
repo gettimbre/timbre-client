@@ -2,7 +2,7 @@
 
 use crate::events::failures;
 use crate::host::DesktopHost;
-use crate::prefs;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 use timbre_client_kernel::{
     Album, AlbumDetail, AlbumId, AlbumSort, ArtId, Artist, ArtistDetail, ArtistId, Backend,
@@ -312,16 +312,18 @@ impl AppHost for DesktopHost {
     }
 
     fn load_ui_prefs(&self) -> UiPrefs {
+        if self.prefs_unreadable.load(Ordering::Acquire) {
+            return UiPrefs::default();
+        }
         self.try_load_ui_prefs().unwrap_or_default()
     }
 
     fn save_ui_prefs(&self, ui_prefs: &UiPrefs) {
-        self.prefs_writer.enqueue(prefs::to_storage(ui_prefs));
+        self.save_ui_prefs_async(ui_prefs);
     }
 
     fn save_ui_prefs_sync(&self, ui_prefs: &UiPrefs) {
-        self.prefs_writer
-            .write_sync_override(prefs::to_storage(ui_prefs));
+        DesktopHost::save_ui_prefs_sync(self, ui_prefs);
     }
 
     fn shutdown(&self) {
@@ -330,5 +332,38 @@ impl AppHost for DesktopHost {
 
     fn logger(&self) -> Arc<dyn Logger> {
         Arc::clone(&self.logger)
+    }
+}
+
+pub(crate) fn reopen_default_output_blocking(
+    audio_output: &std::sync::Mutex<Option<timbre_edge_audio_desktop::DesktopAudioOutput>>,
+    audio_engine: &std::sync::Mutex<crate::playback_gate::AudioEngineState>,
+    logger: &dyn Logger,
+) {
+    let mut out_guard = audio_output.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(output) = out_guard.as_mut() else {
+        return;
+    };
+    if output.has_active_device() {
+        return;
+    }
+    match output.switch_device(None) {
+        Ok(info) => {
+            audio_engine
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .engine
+                .set_output_sample_rate(info.default_sample_rate);
+        }
+        Err(err) => {
+            logger.emit(
+                timbre_client_kernel::Level::Warn,
+                crate::events::log_events::AUDIO_INIT_FAILED,
+                &[(
+                    "error",
+                    timbre_client_kernel::LogValue::log_value(err.public_message.as_str()),
+                )],
+            );
+        }
     }
 }
