@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::thread;
 use timbre_client_kernel::clock::MAX_VOLUME_MILLI;
-use timbre_client_kernel::{PlaybackClock, PlaybackState};
+use timbre_client_kernel::{ClockAdvance, PlaybackClock, PlaybackState};
 
 #[test]
 fn advances_samples_clamps_to_duration_and_bumps_generation() {
@@ -105,4 +105,20 @@ fn atomic_set_track_at_and_wait_free_try_methods_never_expose_zero_offset() {
     let gen3 = clock.try_seek_ms(750).expect("uncontended try_seek_ms");
     assert_eq!(gen3, gen2 + 1);
     assert_eq!(clock.snapshot().position_ms, 750);
+}
+
+#[test]
+fn try_advance_samples_distinguishes_applied_and_stale() {
+    let clock = PlaybackClock::new();
+    let gen1 = clock.set_track(10_000, 48_000);
+    assert_eq!(
+        clock.try_advance_samples_for_generation(gen1, 24_000),
+        ClockAdvance::Applied
+    );
+    assert_eq!(clock.position_ms(), 500);
+    assert_eq!(
+        clock.try_advance_samples_for_generation(gen1 + 1, 24_000),
+        ClockAdvance::Stale
+    );
+    assert_eq!(clock.position_ms(), 500);
 }

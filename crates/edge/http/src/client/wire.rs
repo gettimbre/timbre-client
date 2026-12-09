@@ -54,7 +54,7 @@ pub(super) fn build_hyper_request(
                 .with_detail(err.to_string()),
             )
         })?;
-        let header_val = HeaderValue::from_str(value).map_err(|err| {
+        let mut header_val = HeaderValue::from_str(value).map_err(|err| {
             Box::new(
                 ClientFailure::new(
                     failures::PROTOCOL_ERROR,
@@ -64,6 +64,9 @@ pub(super) fn build_hyper_request(
                 .with_detail(err.to_string()),
             )
         })?;
+        if is_sensitive_header(name) {
+            header_val.set_sensitive(true);
+        }
         builder = builder.header(header_name, header_val);
     }
 

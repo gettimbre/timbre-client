@@ -3,9 +3,12 @@
 use timbre_client_kernel::LogEvent;
 
 /// The GPUI rendering spike window finished initializing.
+#[cfg(feature = "spike")]
 pub const SPIKE_WINDOW_OPENED: LogEvent = LogEvent::new("ui.spike_window_opened");
 /// The main Timbre desktop application window finished initializing.
 pub const APP_WINDOW_OPENED: LogEvent = LogEvent::new("ui.app_window_opened");
+/// Opening the main Timbre desktop application window failed.
+pub const WINDOW_OPEN_FAILED: LogEvent = LogEvent::new("ui.window_open_failed");
 /// User switched active client theme mode.
 pub const THEME_CHANGED: LogEvent = LogEvent::new("ui.theme_changed");
 /// User triggered a recovery surface action.

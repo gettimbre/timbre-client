@@ -20,7 +20,7 @@ pub mod sort;
 pub mod sync;
 pub mod visual;
 
-pub use clock::{ClockSnapshot, PlaybackClock, PlaybackState};
+pub use clock::{ClockAdvance, ClockSnapshot, PlaybackClock, PlaybackState};
 pub use failure::{ClientFailure, FailureCode, Fallible, RecoveryKind, TlsMismatch};
 pub use ids::{
     AlbumId, ArtId, ArtistId, FolderId, InvalidId, PlaylistId, ServerId, TrackId, is_valid_id,

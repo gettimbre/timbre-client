@@ -18,8 +18,10 @@ use url::Url;
 pub const DEFAULT_CLIENT_LABEL: &str = "timbre-client";
 /// Generous body byte ceiling for direct audio range / transcode transfers (`256 MiB`).
 pub const MAX_MEDIA_TRANSFER_BYTES: usize = 256 * 1024 * 1024;
-/// Extended timeout for audio range / transcode transfers.
+/// Extended timeout for full audio / transcode transfers.
 pub const MEDIA_TRANSFER_TIMEOUT: Duration = Duration::from_secs(120);
+/// Bounded per-chunk timeout for single HTTP `Range` fetches during playback/seeking.
+pub const RANGE_CHUNK_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Configuration for [`TimbreApiBackend`].
 #[derive(Clone)]
@@ -56,10 +58,11 @@ pub struct TimbreApiBackend {
 }
 
 /// Per-request transfer overrides for [`TimbreApiBackend::send_raw`].
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 pub(crate) struct TransferOpts {
     pub(crate) timeout: Option<Duration>,
     pub(crate) max_body_bytes: Option<usize>,
+    pub(crate) cancel: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
 }
 
 impl TimbreApiBackend {
@@ -186,14 +189,19 @@ impl TimbreApiBackend {
         }
         headers.extend(extra_headers);
 
-        self.http.send_blocking(HttpRequest {
+        let request = HttpRequest {
             method,
             url,
             headers,
             body: body.into(),
             timeout: transfer.timeout,
             max_body_bytes: transfer.max_body_bytes,
-        })
+        };
+        if let Some(cancel) = transfer.cancel {
+            self.http.send_blocking_cancelable(request, cancel)
+        } else {
+            self.http.send_blocking(request)
+        }
     }
 
     pub(crate) fn send_json<T: DeserializeOwned>(

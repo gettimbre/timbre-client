@@ -42,9 +42,9 @@ pub use theme::{ThemeTokens, lyric_word_color, tokens_for, tokens_for_with_palet
 pub use views::{AmbientView, ClockLabelView, LyricsView, ScrubberView, SphereView};
 
 use crate::failures::WINDOW_OPEN_FAILED;
-use crate::log_events::APP_WINDOW_OPENED;
 #[cfg(feature = "spike")]
 use crate::log_events::SPIKE_WINDOW_OPENED;
+use crate::log_events::{APP_WINDOW_OPENED, WINDOW_OPEN_FAILED as LOG_WINDOW_OPEN_FAILED};
 #[cfg(feature = "spike")]
 use crate::spike::SpikeView;
 #[cfg(feature = "spike")]
@@ -72,6 +72,7 @@ pub fn run_app(host: Arc<dyn AppHost>) {
             .detach();
             let bounds = Bounds::centered(None, size(px(1360.0), px(840.0)), cx);
             let window_host = Arc::clone(&host);
+            let quit_host = Arc::clone(&host);
             let opened = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -93,6 +94,15 @@ pub fn run_app(host: Arc<dyn AppHost>) {
                         let _ = weak_close.update(cx, |app, _| app.persist_ui_prefs_sync());
                         true
                     });
+                    let weak_quit = app_entity.downgrade();
+                    cx.on_app_quit(move |cx| {
+                        let _ = weak_quit.update(cx, |app, _| app.persist_ui_prefs_sync());
+                        let host = Arc::clone(&quit_host);
+                        async move {
+                            host.shutdown();
+                        }
+                    })
+                    .detach();
                     app_entity
                 },
             );
@@ -114,7 +124,7 @@ pub fn run_app(host: Arc<dyn AppHost>) {
                     .with_detail(err.to_string());
                     logger.emit(
                         Level::Error,
-                        APP_WINDOW_OPENED,
+                        LOG_WINDOW_OPEN_FAILED,
                         &[
                             ("code", Value::Str(failure.code.as_str())),
                             (

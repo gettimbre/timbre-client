@@ -1,12 +1,13 @@
 //! Artwork, playback decision, direct byte-range stream, and transcode endpoints.
 
 use crate::client::{
-    MAX_MEDIA_TRANSFER_BYTES, MEDIA_TRANSFER_TIMEOUT, TimbreApiBackend, TransferOpts,
-    encode_json_body,
+    MAX_MEDIA_TRANSFER_BYTES, MEDIA_TRANSFER_TIMEOUT, RANGE_CHUNK_TIMEOUT, TimbreApiBackend,
+    TransferOpts, encode_json_body,
 };
 use crate::events::invalid_response;
 use crate::wire::{StreamDecisionRequestWire, StreamDecisionWire};
 use http::Method;
+use std::sync::Arc;
 use timbre_client_kernel::{
     ArtId, ArtworkFetch, ClientMediaCaps, Fallible, StreamDecision, StreamHead, StreamRangeChunk,
     TrackId, TranscodeRequest, TranscodeStreamChunk,
@@ -101,12 +102,39 @@ impl TimbreApiBackend {
         })
     }
 
+    /// Fetch one byte range from `/api/v1/stream/{track_id}` with a bounded
+    /// per-chunk timeout and cooperative cancellation check.
+    ///
+    /// # Errors
+    /// Returns `http.cancelled` if `is_cancelled` fires, or a classified backend/network error.
+    pub fn stream_range_cancelable(
+        &self,
+        track_id: &TrackId,
+        start: u64,
+        end_inclusive: u64,
+        if_range: Option<&str>,
+        is_cancelled: Arc<dyn Fn() -> bool + Send + Sync>,
+    ) -> Fallible<StreamRangeChunk> {
+        self.fetch_stream_range_inner(track_id, start, end_inclusive, if_range, Some(is_cancelled))
+    }
+
     pub(crate) fn fetch_stream_range(
         &self,
         track_id: &TrackId,
         start: u64,
         end_inclusive: u64,
         if_range: Option<&str>,
+    ) -> Fallible<StreamRangeChunk> {
+        self.fetch_stream_range_inner(track_id, start, end_inclusive, if_range, None)
+    }
+
+    fn fetch_stream_range_inner(
+        &self,
+        track_id: &TrackId,
+        start: u64,
+        end_inclusive: u64,
+        if_range: Option<&str>,
+        cancel: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     ) -> Fallible<StreamRangeChunk> {
         let url = self.url(&["stream", track_id.as_str()])?;
         let path = url.path().to_owned();
@@ -121,8 +149,9 @@ impl TimbreApiBackend {
             Vec::new(),
             true,
             TransferOpts {
-                timeout: Some(MEDIA_TRANSFER_TIMEOUT),
+                timeout: Some(RANGE_CHUNK_TIMEOUT),
                 max_body_bytes: Some(MAX_MEDIA_TRANSFER_BYTES),
+                cancel,
             },
         )?;
 
@@ -204,6 +233,7 @@ impl TimbreApiBackend {
             TransferOpts {
                 timeout: Some(MEDIA_TRANSFER_TIMEOUT),
                 max_body_bytes: Some(MAX_MEDIA_TRANSFER_BYTES),
+                cancel: None,
             },
         )?;
         if !(200..300).contains(&resp.status) {

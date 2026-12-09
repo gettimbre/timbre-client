@@ -21,7 +21,7 @@ use timbre_edge_audio_dsp::AudioEngine;
 use timbre_edge_http::{ArtFetchLimiter, DEFAULT_MAX_CONCURRENT_ART, HttpClient, HttpClientConfig};
 use timbre_edge_keychain::OsKeychainStore;
 use timbre_edge_storage::{ClientPrefsRecord, SqliteStorage};
-use timbre_ui_gpui::host::{AppHost, SavedServer, UiPrefs};
+use timbre_ui_gpui::host::{SavedServer, UiPrefs};
 
 pub(crate) struct ActiveServer {
     pub(crate) server: SavedServer,
@@ -47,6 +47,7 @@ pub(crate) struct DesktopHost {
     pub(crate) prefs_writer: Arc<CoalescingSlot<ClientPrefsRecord>>,
     pub(crate) play_queue_writer: Arc<CoalescingSlot<RemotePlayQueueJob>>,
     pub(crate) outbox_flusher: Arc<CoalescingSlot<ServerId>>,
+    pub(crate) shutdown_done: AtomicBool,
     pub(crate) logger: Arc<dyn Logger>,
 }
 
@@ -57,12 +58,28 @@ impl Drop for DesktopHost {
 }
 
 impl DesktopHost {
-    /// Flush pending local preference writes and signal remote writers to exit
-    /// without blocking shutdown on potentially slow HTTP transfers.
+    /// Idempotently flush local preference writes, signal remote writers to exit,
+    /// and stop desktop audio output and decoder workers cleanly.
     pub(crate) fn shutdown(&self) {
+        if self.shutdown_done.swap(true, Ordering::AcqRel) {
+            return;
+        }
         self.prefs_writer.shutdown();
         self.play_queue_writer.signal_shutdown();
         self.outbox_flusher.signal_shutdown();
+        if let Some(mut output) = self
+            .audio_output
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
+            output.stop();
+        }
+        self.audio_engine
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .engine
+            .shutdown();
     }
     /// Initialize storage, OS keychain, coalescing background writers, and the
     /// dedicated-thread desktop audio pipeline (parking cleanly if no DAC exists).
@@ -70,9 +87,17 @@ impl DesktopHost {
         let storage = Arc::new(SqliteStorage::new(data_dir, Arc::clone(&logger))?);
         let keychain = Arc::new(OsKeychainStore::new(Arc::clone(&logger)));
         let clock = Arc::new(PlaybackClock::new());
-        let saved_prefs = storage
-            .load_client_prefs()
-            .map_or_default(prefs::from_storage);
+        let saved_prefs = match storage.load_client_prefs() {
+            Ok(rec) => prefs::from_storage(rec),
+            Err(err) => {
+                logger.emit(
+                    Level::Warn,
+                    log_events::PREFS_LOAD_FAILED,
+                    &[("code", err.code.as_str().log_value())],
+                );
+                UiPrefs::default()
+            }
+        };
 
         let (mut audio_engine, sink) =
             AudioEngine::new(48_000, Arc::clone(&clock), Arc::clone(&logger))?;
@@ -114,35 +139,8 @@ impl DesktopHost {
             DEFAULT_MAX_CONCURRENT_ART,
             Arc::clone(&logger),
         ));
-        let prefs_storage = Arc::clone(&storage);
-        let prefs_logger = Arc::clone(&logger);
-        let prefs_writer = CoalescingSlot::spawn("timbre-prefs-writer", move |rec| {
-            if let Err(err) = prefs_storage.save_client_prefs(&rec) {
-                prefs_logger.emit(
-                    Level::Warn,
-                    log_events::PREFS_WRITE_FAILED,
-                    &[("code", err.code.as_str().log_value())],
-                );
-            }
-        });
-        let play_queue_writer = CoalescingSlot::spawn(
-            "timbre-queue-sync",
-            move |(backend, queue): RemotePlayQueueJob| {
-                let _ = backend.save_play_queue(&queue);
-            },
-        );
-        let outbox_session = Arc::clone(&session);
-        let outbox_storage = Arc::clone(&storage);
-        let outbox_logger = Arc::clone(&logger);
-        let outbox_flusher =
-            CoalescingSlot::spawn("timbre-outbox-flush", move |server_id: ServerId| {
-                flush_outbox_for_session(
-                    &outbox_session,
-                    &outbox_storage,
-                    outbox_logger.as_ref(),
-                    &server_id,
-                );
-            });
+        let (prefs_writer, play_queue_writer, outbox_flusher) =
+            spawn_background_writers(&storage, &session, &logger)?;
 
         logger.emit(
             Level::Info,
@@ -168,6 +166,7 @@ impl DesktopHost {
             prefs_writer,
             play_queue_writer,
             outbox_flusher,
+            shutdown_done: AtomicBool::new(false),
             logger,
         })
     }
@@ -181,7 +180,11 @@ impl DesktopHost {
         {
             return;
         }
-        reopen_default_output_blocking(&self.audio_output, &self.audio_engine);
+        reopen_default_output_blocking(
+            &self.audio_output,
+            &self.audio_engine,
+            self.logger.as_ref(),
+        );
     }
 
     pub(crate) fn spawn_reopen_default_output(&self) {
@@ -194,6 +197,7 @@ impl DesktopHost {
         }
         let audio_output = Arc::clone(&self.audio_output);
         let audio_engine = Arc::clone(&self.audio_engine);
+        let logger = Arc::clone(&self.logger);
         let flag = Arc::clone(&self.reopening_output);
         if std::thread::Builder::new()
             .name("timbre-audio-reopen".to_owned())
@@ -205,7 +209,7 @@ impl DesktopHost {
                     }
                 }
                 let _reset = ResetFlag(flag);
-                reopen_default_output_blocking(&audio_output, &audio_engine);
+                reopen_default_output_blocking(&audio_output, &audio_engine, logger.as_ref());
             })
             .is_err()
         {
@@ -250,8 +254,23 @@ impl DesktopHost {
         Ok(Arc::new(TimbreApiBackend::new(http, config)?))
     }
 
+    pub(crate) fn try_load_ui_prefs(&self) -> Fallible<UiPrefs> {
+        self.storage
+            .load_client_prefs()
+            .map(prefs::from_storage)
+            .inspect_err(|err| {
+                self.logger.emit(
+                    Level::Warn,
+                    log_events::PREFS_LOAD_FAILED,
+                    &[("code", err.code.as_str().log_value())],
+                );
+            })
+    }
+
     pub(crate) fn upsert_saved_server(&self, server: &SavedServer) {
-        let mut ui_prefs = self.load_ui_prefs();
+        let Ok(mut ui_prefs) = self.try_load_ui_prefs() else {
+            return;
+        };
         if let Some(existing) = ui_prefs
             .servers
             .iter_mut()
@@ -278,9 +297,63 @@ impl DesktopHost {
     }
 }
 
+type BackgroundWriters = (
+    Arc<CoalescingSlot<ClientPrefsRecord>>,
+    Arc<CoalescingSlot<RemotePlayQueueJob>>,
+    Arc<CoalescingSlot<ServerId>>,
+);
+
+fn spawn_background_writers(
+    storage: &Arc<SqliteStorage>,
+    session: &Arc<RwLock<Option<ActiveServer>>>,
+    logger: &Arc<dyn Logger>,
+) -> Fallible<BackgroundWriters> {
+    let prefs_storage = Arc::clone(storage);
+    let prefs_logger = Arc::clone(logger);
+    let prefs_writer = CoalescingSlot::spawn("timbre-prefs-writer", move |rec| {
+        if let Err(err) = prefs_storage.save_client_prefs(&rec) {
+            prefs_logger.emit(
+                Level::Warn,
+                log_events::PREFS_WRITE_FAILED,
+                &[("code", err.code.as_str().log_value())],
+            );
+        }
+    })?;
+    let pq_logger = Arc::clone(logger);
+    let play_queue_writer = CoalescingSlot::spawn(
+        "timbre-queue-sync",
+        move |(backend, queue): RemotePlayQueueJob| {
+            if let Err(err) = backend.save_play_queue(&queue) {
+                pq_logger.emit(
+                    Level::Warn,
+                    log_events::REMOTE_OP_FAILED,
+                    &[
+                        ("op", "save_play_queue".log_value()),
+                        ("code", err.code.as_str().log_value()),
+                    ],
+                );
+            }
+        },
+    )?;
+    let outbox_session = Arc::clone(session);
+    let outbox_storage = Arc::clone(storage);
+    let outbox_logger = Arc::clone(logger);
+    let outbox_flusher =
+        CoalescingSlot::spawn("timbre-outbox-flush", move |server_id: ServerId| {
+            flush_outbox_for_session(
+                &outbox_session,
+                &outbox_storage,
+                outbox_logger.as_ref(),
+                &server_id,
+            );
+        })?;
+    Ok((prefs_writer, play_queue_writer, outbox_flusher))
+}
+
 fn reopen_default_output_blocking(
     audio_output: &Mutex<Option<DesktopAudioOutput>>,
     audio_engine: &Mutex<AudioEngineState>,
+    logger: &dyn Logger,
 ) {
     let mut out_guard = audio_output.lock().unwrap_or_else(PoisonError::into_inner);
     let Some(output) = out_guard.as_mut() else {
@@ -289,12 +362,21 @@ fn reopen_default_output_blocking(
     if output.has_active_device() {
         return;
     }
-    if let Ok(info) = output.switch_device(None) {
-        audio_engine
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .engine
-            .set_output_sample_rate(info.default_sample_rate);
+    match output.switch_device(None) {
+        Ok(info) => {
+            audio_engine
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .engine
+                .set_output_sample_rate(info.default_sample_rate);
+        }
+        Err(err) => {
+            logger.emit(
+                Level::Warn,
+                log_events::AUDIO_INIT_FAILED,
+                &[("error", err.public_message.as_str().log_value())],
+            );
+        }
     }
 }
 

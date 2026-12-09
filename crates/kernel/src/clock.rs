@@ -37,6 +37,17 @@ impl PlaybackState {
     }
 }
 
+/// Outcome of a wait-free generation-scoped playhead advance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ClockAdvance {
+    /// Sample delta was applied to the active track generation.
+    Applied,
+    /// Active track generation had already moved past `expected_generation`.
+    Stale,
+    /// Another writer currently holds the seqlock; caller should carry frames forward.
+    Contended,
+}
+
 /// Consistent point-in-time view read from [`PlaybackClock`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClockSnapshot {
@@ -123,13 +134,6 @@ impl PlaybackClock {
         self.write_track_fields(odd, duration_ms, sample_rate, position_samples)
     }
 
-    /// Wait-free variant of [`Self::set_track`] for real-time audio callbacks.
-    ///
-    /// Returns `None` without spinning if another writer currently holds the seqlock.
-    pub fn try_set_track(&self, duration_ms: u64, sample_rate: u32) -> Option<u64> {
-        self.try_set_track_at(duration_ms, sample_rate, 0)
-    }
-
     /// Wait-free variant of [`Self::set_track_at`] for real-time audio callbacks.
     ///
     /// Returns `None` without spinning if another writer currently holds the seqlock.
@@ -189,13 +193,17 @@ impl PlaybackClock {
         next
     }
 
-    /// Advance the playhead only when `expected_generation` still matches the
-    /// active track generation.
-    pub fn advance_samples_for_generation(&self, expected_generation: u64, samples: u64) -> bool {
+    /// Wait-free generation-scoped advance distinguishing lock contention from
+    /// stale generations so real-time audio callbacks never drop frames on contention.
+    pub fn try_advance_samples_for_generation(
+        &self,
+        expected_generation: u64,
+        samples: u64,
+    ) -> ClockAdvance {
         let Some(odd) = self.try_lock_write() else {
-            return false;
+            return ClockAdvance::Contended;
         };
-        let applied = if self.generation_id.load(Ordering::Relaxed) == expected_generation {
+        let outcome = if self.generation_id.load(Ordering::Relaxed) == expected_generation {
             let rate = self.sample_rate.load(Ordering::Relaxed).max(1);
             let duration_ms = self.duration_ms.load(Ordering::Relaxed);
             let current = self.position_samples.load(Ordering::Relaxed);
@@ -206,12 +214,21 @@ impl PlaybackClock {
                 current.saturating_add(samples)
             };
             self.position_samples.store(next, Ordering::Relaxed);
-            true
+            ClockAdvance::Applied
         } else {
-            false
+            ClockAdvance::Stale
         };
         self.unlock_write(odd);
-        applied
+        outcome
+    }
+
+    /// Advance the playhead only when `expected_generation` still matches the
+    /// active track generation.
+    pub fn advance_samples_for_generation(&self, expected_generation: u64, samples: u64) -> bool {
+        matches!(
+            self.try_advance_samples_for_generation(expected_generation, samples),
+            ClockAdvance::Applied
+        )
     }
 
     /// Seek to `position_ms`, clamping within `duration_ms` when set, and bump

@@ -97,7 +97,7 @@ fn main() {
         Err(err) => {
             logger.emit(
                 Level::Error,
-                events::log_events::HOST_STARTED,
+                events::log_events::HOST_START_FAILED,
                 &[
                     ("code", err.code.as_str().log_value()),
                     ("message", err.public_message.as_str().log_value()),

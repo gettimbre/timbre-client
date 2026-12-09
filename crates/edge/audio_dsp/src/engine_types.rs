@@ -101,9 +101,7 @@ impl AudioSeekHandle {
             .map_err(|_| failures::engine_closed())?;
         match reply_rx.recv_timeout(SEEK_REPLY_TIMEOUT) {
             Ok(outcome) => Ok(outcome),
-            Err(RecvTimeoutError::Timeout) => {
-                Ok(SeekResult::Applied(self.control.target_generation()))
-            }
+            Err(RecvTimeoutError::Timeout) => Err(failures::seek_failed("seek reply timed out")),
             Err(RecvTimeoutError::Disconnected) => Err(failures::engine_closed()),
         }
     }

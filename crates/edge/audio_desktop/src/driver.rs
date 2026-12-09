@@ -1,9 +1,10 @@
 //! Dedicated non-UI OS thread owning `cpal::Host`, `cpal::Device`, and
 //! `cpal::Stream` lifetimes with click-free device switching and auto-pause on disconnect.
 
-use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, PoisonError, RwLock};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use cpal::ErrorKind;
 use timbre_client_kernel::{Fallible, Level, LogValue, Logger};
@@ -13,8 +14,10 @@ use crate::adapter::{DisconnectReason, error_kind_label};
 use crate::devices::AudioDeviceInfo;
 use crate::driver_state::DriverState;
 use crate::events::{emit, failures, log_events};
+use crate::stream::PendingDisconnect;
 
 const DRIVER_CMD_CAPACITY: usize = 64;
+const DISCONNECT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 pub(crate) enum DriverCmd {
     SwitchDevice {
@@ -192,12 +195,14 @@ fn run_driver_thread(
     park_on_init_failure: bool,
 ) {
     let control = sink.control();
+    let pending_disconnect = Arc::new(PendingDisconnect::new());
     let mut state = DriverState {
         control,
         on_disconnect,
         logger,
         active_info,
         internal_tx,
+        pending_disconnect: Arc::clone(&pending_disconnect),
         next_stream_id: 1,
         active: None,
         parked_sink: Some(sink),
@@ -233,7 +238,15 @@ fn run_driver_thread(
         }
     }
 
-    while let Ok(cmd) = cmd_rx.recv() {
+    loop {
+        if let Some((stream_id, reason)) = pending_disconnect.take() {
+            state.drop_dead_stream(stream_id, reason);
+        }
+        let cmd = match cmd_rx.recv_timeout(DISCONNECT_POLL_INTERVAL) {
+            Ok(cmd) => cmd,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
         match cmd {
             DriverCmd::SwitchDevice { device_id, reply } => {
                 let outcome = state.open_stream(device_id.as_deref(), false);

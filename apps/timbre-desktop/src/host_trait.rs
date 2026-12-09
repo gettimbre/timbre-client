@@ -312,9 +312,7 @@ impl AppHost for DesktopHost {
     }
 
     fn load_ui_prefs(&self) -> UiPrefs {
-        self.storage
-            .load_client_prefs()
-            .map_or_default(prefs::from_storage)
+        self.try_load_ui_prefs().unwrap_or_default()
     }
 
     fn save_ui_prefs(&self, ui_prefs: &UiPrefs) {
@@ -324,6 +322,10 @@ impl AppHost for DesktopHost {
     fn save_ui_prefs_sync(&self, ui_prefs: &UiPrefs) {
         self.prefs_writer
             .write_sync_override(prefs::to_storage(ui_prefs));
+    }
+
+    fn shutdown(&self) {
+        DesktopHost::shutdown(self);
     }
 
     fn logger(&self) -> Arc<dyn Logger> {

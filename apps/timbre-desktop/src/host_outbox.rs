@@ -12,11 +12,10 @@ use timbre_client_kernel::{
 use timbre_edge_storage::SqliteStorage;
 
 impl DesktopHost {
-    pub(crate) fn toggle_favorite_impl(
+    fn enqueue_outbox_mutation(
         &self,
-        kind: FavoriteKind,
-        entity_id: &str,
-        starred: bool,
+        apply_local: impl FnOnce(&ServerId) -> Fallible,
+        enqueue: impl FnOnce(&mut OutboxQueue),
     ) -> Fallible {
         let online_server = {
             let guard = self.session.read().unwrap_or_else(PoisonError::into_inner);
@@ -25,9 +24,8 @@ impl DesktopHost {
                 .ok_or_else(crate::events::failures::not_connected)?;
             let server_id = &active.server.server_id;
             let mut outbox = active.outbox.lock().unwrap_or_else(PoisonError::into_inner);
-            self.storage
-                .set_local_favorite(server_id, kind, entity_id, starred, now_ms())?;
-            let _ = outbox.enqueue_favorite(to_outbox_target(kind), entity_id, starred);
+            apply_local(server_id)?;
+            enqueue(&mut outbox);
             self.storage.save_outbox(server_id, &outbox.snapshot())?;
             active.backend.as_ref().map(|_| server_id.clone())
         };
@@ -37,29 +35,38 @@ impl DesktopHost {
         Ok(())
     }
 
+    pub(crate) fn toggle_favorite_impl(
+        &self,
+        kind: FavoriteKind,
+        entity_id: &str,
+        starred: bool,
+    ) -> Fallible {
+        self.enqueue_outbox_mutation(
+            |sid| {
+                self.storage
+                    .set_local_favorite(sid, kind, entity_id, starred, now_ms())
+            },
+            |outbox| {
+                let _ = outbox.enqueue_favorite(to_outbox_target(kind), entity_id, starred);
+            },
+        )
+    }
+
     pub(crate) fn set_rating_impl(
         &self,
         kind: FavoriteKind,
         entity_id: &str,
         rating: Option<u8>,
     ) -> Fallible {
-        let online_server = {
-            let guard = self.session.read().unwrap_or_else(PoisonError::into_inner);
-            let active = guard
-                .as_ref()
-                .ok_or_else(crate::events::failures::not_connected)?;
-            let server_id = &active.server.server_id;
-            let mut outbox = active.outbox.lock().unwrap_or_else(PoisonError::into_inner);
-            self.storage
-                .set_local_rating(server_id, kind, entity_id, rating, now_ms())?;
-            let _ = outbox.enqueue_rating(to_outbox_target(kind), entity_id, rating);
-            self.storage.save_outbox(server_id, &outbox.snapshot())?;
-            active.backend.as_ref().map(|_| server_id.clone())
-        };
-        if let Some(server_id) = online_server {
-            self.outbox_flusher.enqueue(server_id);
-        }
-        Ok(())
+        self.enqueue_outbox_mutation(
+            |sid| {
+                self.storage
+                    .set_local_rating(sid, kind, entity_id, rating, now_ms())
+            },
+            |outbox| {
+                let _ = outbox.enqueue_rating(to_outbox_target(kind), entity_id, rating);
+            },
+        )
     }
 
     pub(crate) fn create_playlist_impl(
@@ -139,21 +146,12 @@ impl DesktopHost {
     }
 
     pub(crate) fn submit_scrobble_impl(&self, track_id: &TrackId, played_at_ms: u64) -> Fallible {
-        let online_server = {
-            let guard = self.session.read().unwrap_or_else(PoisonError::into_inner);
-            let active = guard
-                .as_ref()
-                .ok_or_else(crate::events::failures::not_connected)?;
-            let server_id = &active.server.server_id;
-            let mut outbox = active.outbox.lock().unwrap_or_else(PoisonError::into_inner);
-            let _ = outbox.enqueue_scrobble(track_id.clone(), played_at_ms);
-            self.storage.save_outbox(server_id, &outbox.snapshot())?;
-            active.backend.as_ref().map(|_| server_id.clone())
-        };
-        if let Some(server_id) = online_server {
-            self.outbox_flusher.enqueue(server_id);
-        }
-        Ok(())
+        self.enqueue_outbox_mutation(
+            |_| Ok(()),
+            |outbox| {
+                let _ = outbox.enqueue_scrobble(track_id.clone(), played_at_ms);
+            },
+        )
     }
 
     pub(crate) fn flush_outbox_best_effort(&self) {
@@ -178,23 +176,61 @@ impl DesktopHost {
             let deferred = matches!(outcome, DeliveryOutcome::Deferred { .. });
             let retryable = matches!(outcome, DeliveryOutcome::Retryable { .. });
             let dead = outbox.record_outcome(op.seq, outcome);
-            let _ = self.storage.save_outbox(server_id, &outbox.snapshot());
+            let snap = outbox.snapshot();
+            save_outbox_and_log(
+                self.storage.as_ref(),
+                self.logger.as_ref(),
+                server_id,
+                &snap,
+                dead.as_ref(),
+            );
             let still_retrying = retryable && dead.is_none();
-            if let Some(entry) = dead {
-                self.logger.emit(
-                    Level::Warn,
-                    log_events::OUTBOX_DEAD_LETTER,
-                    &[
-                        ("seq", entry.op.seq.log_value()),
-                        ("reason", entry.reason.as_str().log_value()),
-                    ],
-                );
-            }
             if deferred || still_retrying {
                 break;
             }
         }
     }
+}
+
+fn save_outbox_and_log(
+    storage: &SqliteStorage,
+    logger: &dyn Logger,
+    server_id: &ServerId,
+    snapshot: &timbre_client_kernel::OutboxSnapshot,
+    dead: Option<&timbre_client_kernel::DeadLetterEntry>,
+) {
+    if let Err(err) = storage.save_outbox(server_id, snapshot) {
+        logger.emit(
+            Level::Warn,
+            log_events::OUTBOX_SAVE_FAILED,
+            &[
+                ("server", server_id.as_str().log_value()),
+                ("code", err.code.as_str().log_value()),
+            ],
+        );
+    }
+    if let Some(entry) = dead {
+        logger.emit(
+            Level::Warn,
+            log_events::OUTBOX_DEAD_LETTER,
+            &[
+                ("seq", entry.op.seq.log_value()),
+                ("reason", entry.reason.as_str().log_value()),
+            ],
+        );
+    }
+}
+
+fn with_active_server<R>(
+    session: &RwLock<Option<ActiveServer>>,
+    server_id: &ServerId,
+    f: impl FnOnce(&ActiveServer) -> R,
+) -> Option<R> {
+    let guard = session.read().unwrap_or_else(PoisonError::into_inner);
+    let active = guard
+        .as_ref()
+        .filter(|a| a.server.server_id == *server_id)?;
+    Some(f(active))
 }
 
 pub(crate) fn flush_outbox_for_session(
@@ -203,66 +239,38 @@ pub(crate) fn flush_outbox_for_session(
     logger: &dyn Logger,
     server_id: &ServerId,
 ) {
-    let backend = {
-        let guard = session.read().unwrap_or_else(PoisonError::into_inner);
-        let Some(active) = guard.as_ref() else {
-            return;
-        };
-        if active.server.server_id != *server_id {
-            return;
-        }
-        let Some(backend) = active.backend.clone() else {
-            return;
-        };
-        backend
+    let Some(Some(backend)) = with_active_server(session, server_id, |a| a.backend.clone()) else {
+        return;
     };
 
     for _ in 0..10_000 {
-        let next_op = {
-            let guard = session.read().unwrap_or_else(PoisonError::into_inner);
-            let Some(active) = guard.as_ref() else {
-                return;
-            };
-            if active.server.server_id != *server_id {
-                return;
-            }
-            active
-                .outbox
+        let Some(Some(op)) = with_active_server(session, server_id, |a| {
+            a.outbox
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .take_next_for_delivery()
-        };
-        let Some(op) = next_op else {
+        }) else {
             break;
         };
 
         let outcome = deliver_outbox_op(backend.as_ref(), &op.kind);
         let deferred = matches!(outcome, DeliveryOutcome::Deferred { .. });
         let retryable = matches!(outcome, DeliveryOutcome::Retryable { .. });
-        let dead = {
-            let guard = session.read().unwrap_or_else(PoisonError::into_inner);
-            let Some(active) = guard.as_ref() else {
-                return;
-            };
-            if active.server.server_id != *server_id {
-                return;
-            }
-            let mut outbox = active.outbox.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(dead) = with_active_server(session, server_id, |a| {
+            let mut outbox = a.outbox.lock().unwrap_or_else(PoisonError::into_inner);
             let dead = outbox.record_outcome(op.seq, outcome);
-            let _ = storage.save_outbox(server_id, &outbox.snapshot());
+            save_outbox_and_log(
+                storage,
+                logger,
+                server_id,
+                &outbox.snapshot(),
+                dead.as_ref(),
+            );
             dead
+        }) else {
+            return;
         };
         let still_retrying = retryable && dead.is_none();
-        if let Some(entry) = dead {
-            logger.emit(
-                Level::Warn,
-                log_events::OUTBOX_DEAD_LETTER,
-                &[
-                    ("seq", entry.op.seq.log_value()),
-                    ("reason", entry.reason.as_str().log_value()),
-                ],
-            );
-        }
         if deferred || still_retrying {
             break;
         }
@@ -309,7 +317,7 @@ fn deliver_outbox_op(backend: &dyn Backend, kind: &OutboxOpKind) -> DeliveryOutc
     classify_delivery_result(result)
 }
 
-fn classify_delivery_result(result: Result<(), Box<ClientFailure>>) -> DeliveryOutcome {
+pub(crate) fn classify_delivery_result(result: Result<(), Box<ClientFailure>>) -> DeliveryOutcome {
     match result {
         Ok(()) => DeliveryOutcome::Delivered,
         Err(err) if err.recovery == RecoveryKind::NotFound => DeliveryOutcome::NotFound {
@@ -359,41 +367,5 @@ const fn from_outbox_target(kind: OutboxTargetKind) -> FavoriteKind {
         OutboxTargetKind::Track => FavoriteKind::Track,
         OutboxTargetKind::Album => FavoriteKind::Album,
         OutboxTargetKind::Artist => FavoriteKind::Artist,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::events::failures::NOT_CONNECTED;
-
-    fn classify(rec: RecoveryKind, status: Option<u16>) -> DeliveryOutcome {
-        let mut e = ClientFailure::new(NOT_CONNECTED, rec, "err");
-        if let Some(s) = status {
-            e = e.with_http_status(s);
-        }
-        classify_delivery_result(Err(Box::new(e)))
-    }
-
-    #[test]
-    fn outage_unreachable_failures_defer_without_burning_attempts() {
-        let mut outbox = OutboxQueue::new("desktop", 99);
-        let seq = outbox.enqueue_favorite(OutboxTargetKind::Track, "tr-1", true);
-        for i in 0..20 {
-            let status = (i % 2 == 1).then_some(503);
-            let outcome = classify(RecoveryKind::ServerUnreachable, status);
-            assert!(outbox.record_outcome(seq, outcome).is_none());
-        }
-        assert_eq!(outbox.pending_len(), 1);
-        assert_eq!(outbox.dead_letters().len(), 0);
-        assert_eq!(outbox.peek().unwrap().attempts, 0);
-        assert!(matches!(
-            classify(RecoveryKind::ServerUnreachable, Some(500)),
-            DeliveryOutcome::Retryable { .. }
-        ));
-        assert!(matches!(
-            classify(RecoveryKind::Internal, Some(400)),
-            DeliveryOutcome::Rejected { .. }
-        ));
     }
 }

@@ -25,6 +25,10 @@ pub(crate) enum PendingClockUpdate {
         position_ms: u64,
         extra_samples: u64,
     },
+    Advance {
+        expected_gen: u64,
+        samples: u64,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

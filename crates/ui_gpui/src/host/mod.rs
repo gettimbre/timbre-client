@@ -361,6 +361,9 @@ pub trait AppHost: Send + Sync {
         self.save_ui_prefs(prefs);
     }
 
+    /// Idempotently flush local writers and stop background audio workers on quit.
+    fn shutdown(&self) {}
+
     /// Borrow the structured application logger.
     fn logger(&self) -> Arc<dyn Logger>;
 }

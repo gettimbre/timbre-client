@@ -1,7 +1,9 @@
 //! Serialized latest-wins background writer with synchronous override barrier.
 
+use crate::events::failures;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
+use timbre_client_kernel::Fallible;
 
 type Handler<T> = Arc<dyn Fn(T) + Send + Sync + 'static>;
 
@@ -19,7 +21,13 @@ pub(crate) struct CoalescingSlot<T> {
 impl<T: Send + 'static> CoalescingSlot<T> {
     /// Spawn a dedicated background worker thread executing `handler` on the
     /// latest queued item.
-    pub(crate) fn spawn(name: &str, handler: impl Fn(T) + Send + Sync + 'static) -> Arc<Self> {
+    ///
+    /// # Errors
+    /// Returns `desktop.worker_spawn_failed` if the OS refuses to spawn the thread.
+    pub(crate) fn spawn(
+        name: &str,
+        handler: impl Fn(T) + Send + Sync + 'static,
+    ) -> Fallible<Arc<Self>> {
         let slot = Arc::new(Self {
             state: Mutex::new((None, false)),
             write_lock: Mutex::new(()),
@@ -28,43 +36,45 @@ impl<T: Send + 'static> CoalescingSlot<T> {
             worker: Mutex::new(None),
         });
         let worker_slot = Arc::clone(&slot);
-        if let Ok(handle) = thread::Builder::new().name(name.to_owned()).spawn(move || {
-            loop {
-                {
-                    let mut guard = worker_slot
-                        .state
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner);
-                    while guard.0.is_none() && !guard.1 {
-                        guard = worker_slot
-                            .wake
-                            .wait(guard)
+        let handle = thread::Builder::new()
+            .name(name.to_owned())
+            .spawn(move || {
+                loop {
+                    {
+                        let mut guard = worker_slot
+                            .state
+                            .lock()
                             .unwrap_or_else(PoisonError::into_inner);
+                        while guard.0.is_none() && !guard.1 {
+                            guard = worker_slot
+                                .wake
+                                .wait(guard)
+                                .unwrap_or_else(PoisonError::into_inner);
+                        }
+                        if guard.0.is_none() && guard.1 {
+                            break;
+                        }
                     }
-                    if guard.0.is_none() && guard.1 {
-                        break;
-                    }
-                }
-                // Lock order is strictly `write_lock -> state` everywhere to prevent deadlocks.
-                let _write_guard = worker_slot
-                    .write_lock
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner);
-                let item = {
-                    let mut guard = worker_slot
-                        .state
+                    // Lock order is strictly `write_lock -> state` everywhere to prevent deadlocks.
+                    let _write_guard = worker_slot
+                        .write_lock
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner);
-                    guard.0.take()
-                };
-                if let Some(val) = item {
-                    (worker_slot.handler)(val);
+                    let item = {
+                        let mut guard = worker_slot
+                            .state
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner);
+                        guard.0.take()
+                    };
+                    if let Some(val) = item {
+                        (worker_slot.handler)(val);
+                    }
                 }
-            }
-        }) {
-            *slot.worker.lock().unwrap_or_else(PoisonError::into_inner) = Some(handle);
-        }
-        slot
+            })
+            .map_err(|err| failures::worker_spawn_failed(name, err.to_string()))?;
+        *slot.worker.lock().unwrap_or_else(PoisonError::into_inner) = Some(handle);
+        Ok(slot)
     }
 
     /// Queue `value` as the latest pending asynchronous write, superseding any
@@ -140,7 +150,8 @@ mod tests {
                 }
             }
             w.lock().unwrap_or_else(PoisonError::into_inner).push(val);
-        });
+        })
+        .expect("spawn coalescing slot");
 
         // Start write `1` in the worker and wait until it is mid-write.
         slot.enqueue(1);
@@ -203,7 +214,8 @@ mod tests {
             sink.lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .push(val);
-        });
+        })
+        .expect("spawn coalescing slot");
 
         slot.enqueue(42);
         slot.shutdown();

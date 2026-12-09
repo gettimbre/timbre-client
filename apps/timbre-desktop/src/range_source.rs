@@ -5,8 +5,9 @@ use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::sync::{Arc, Mutex, PoisonError};
 use timbre_backend_api::TimbreApiBackend;
-use timbre_client_kernel::{Backend, Level, LogValue, Logger, TrackId};
+use timbre_client_kernel::{Level, LogValue, Logger, TrackId};
 use timbre_edge_audio_dsp::{AbortToken, RandomAccessMedia};
+use timbre_edge_http::failures as http_failures;
 
 const RANGE_CHUNK_BYTES: u64 = 256 * 1024;
 const RANGE_CACHE_MAX_CHUNKS: usize = 16;
@@ -124,10 +125,23 @@ impl RandomAccessMedia for HttpRangeMediaSource {
             .saturating_sub(1)
             .min(self.total_size.saturating_sub(1));
 
+        let cancel_token = abort.clone();
         let fetched = self
             .backend
-            .stream_range(&self.track_id, chunk_start, chunk_end, etag.as_deref())
+            .stream_range_cancelable(
+                &self.track_id,
+                chunk_start,
+                chunk_end,
+                etag.as_deref(),
+                Arc::new(move || cancel_token.is_aborted()),
+            )
             .map_err(|err| {
+                if err.code == http_failures::CANCELLED || abort.is_aborted() {
+                    return io::Error::new(
+                        io::ErrorKind::ConnectionAborted,
+                        "range read cancelled",
+                    );
+                }
                 self.logger.emit(
                     Level::Debug,
                     log_events::STREAM_FINISHED,
@@ -160,5 +174,78 @@ impl RandomAccessMedia for HttpRangeMediaSource {
         Ok(self
             .copy_from_cached(chunk_idx, offset_in_chunk, buf)
             .unwrap_or(0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::HttpRangeMediaSource;
+    use std::io::ErrorKind;
+    use std::net::TcpListener;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::time::{Duration, Instant};
+    use timbre_backend_api::{TimbreApiBackend, TimbreApiConfig};
+    use timbre_client_kernel::{AuthCredential, NoopLogger, TrackId};
+    use timbre_edge_audio_dsp::{AbortToken, RandomAccessMedia};
+    use timbre_edge_http::{HttpClient, HttpClientConfig};
+
+    #[test]
+    fn stalled_range_read_aborts_promptly_on_cancel_token() {
+        // Bind a local TCP listener that accepts and holds the socket open without replying.
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock listener");
+        let addr = listener.local_addr().expect("local addr");
+        let stop_server = Arc::new(AtomicBool::new(false));
+        let stop_flag = Arc::clone(&stop_server);
+        let server_thread = std::thread::spawn(move || {
+            let _ = listener.set_nonblocking(true);
+            let mut held = Vec::new();
+            while !stop_flag.load(Ordering::Acquire) {
+                if let Ok((stream, _)) = listener.accept() {
+                    held.push(stream);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+
+        let http = Arc::new(HttpClient::new(HttpClientConfig::default()).expect("http client"));
+        let backend = Arc::new(
+            TimbreApiBackend::new(
+                http,
+                TimbreApiConfig::new(format!("http://{addr}"), AuthCredential::None),
+            )
+            .expect("backend"),
+        );
+        let src = HttpRangeMediaSource::new(
+            backend,
+            TrackId::new("tr-stalled").expect("track id"),
+            1_048_576,
+            Arc::new(NoopLogger),
+        );
+
+        let generation = Arc::new(AtomicU64::new(1));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let token = AbortToken::with_cancel(Arc::clone(&generation), 1, Arc::clone(&cancel));
+        let cancel_bg = Arc::clone(&cancel);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(80));
+            cancel_bg.store(true, Ordering::Release);
+        });
+
+        let started = Instant::now();
+        let mut buf = [0_u8; 64];
+        let err = src
+            .read_at(0, &mut buf, &token)
+            .expect_err("stalled read must abort");
+        let elapsed = started.elapsed();
+
+        stop_server.store(true, Ordering::Release);
+        let _ = server_thread.join();
+
+        assert_eq!(err.kind(), ErrorKind::ConnectionAborted);
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "cancel must abort stalled range read in < 1s (took {elapsed:?})"
+        );
     }
 }

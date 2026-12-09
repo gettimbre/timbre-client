@@ -163,7 +163,18 @@ impl<T: Clone + Send + Sync + 'static> ArtFetchLimiter<T> {
                 RuntimeFlavor::MultiThread => {
                     tokio::task::block_in_place(|| rt_handle.block_on(fut))
                 }
-                _ => rt_handle.block_on(fut),
+                _ => std::thread::scope(|scope| {
+                    scope
+                        .spawn(|| rt_handle.block_on(fut))
+                        .join()
+                        .unwrap_or_else(|_| {
+                            Err(Box::new(ClientFailure::new(
+                                failures::RUNTIME_FAILED,
+                                RecoveryKind::Internal,
+                                "Artwork fetch bridge thread panicked.",
+                            )))
+                        })
+                }),
             }
         } else {
             rt_handle.block_on(fut)

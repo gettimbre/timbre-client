@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering;
 use crate::fade::{FadeState, cosine_fade_out};
 use crate::ring::STEREO_CHANNELS;
 use crate::sink::{AudioSink, PendingClockUpdate};
+use timbre_client_kernel::ClockAdvance;
 
 impl AudioSink {
     pub(crate) fn flush_pending_clock_update(&mut self) {
@@ -34,12 +35,33 @@ impl AudioSink {
                 if let Some(clk_gen) = self.control.clock.try_seek_ms(position_ms) {
                     self.active_clock_gen = clk_gen;
                     self.pending_clock_update = None;
-                    if extra_samples > 0 {
-                        let _ = self
+                    if extra_samples > 0
+                        && self
                             .control
                             .clock
-                            .advance_samples_for_generation(clk_gen, extra_samples);
+                            .try_advance_samples_for_generation(clk_gen, extra_samples)
+                            == ClockAdvance::Contended
+                    {
+                        self.pending_clock_update = Some(PendingClockUpdate::Advance {
+                            expected_gen: clk_gen,
+                            samples: extra_samples,
+                        });
                     }
+                }
+            }
+            PendingClockUpdate::Advance {
+                expected_gen,
+                samples,
+            } => {
+                match self
+                    .control
+                    .clock
+                    .try_advance_samples_for_generation(expected_gen, samples)
+                {
+                    ClockAdvance::Applied | ClockAdvance::Stale => {
+                        self.pending_clock_update = None;
+                    }
+                    ClockAdvance::Contended => {}
                 }
             }
         }
@@ -56,11 +78,27 @@ impl AudioSink {
             Some(PendingClockUpdate::SeekMs { extra_samples, .. }) => {
                 *extra_samples = extra_samples.saturating_add(frames);
             }
+            Some(PendingClockUpdate::Advance {
+                expected_gen,
+                samples,
+            }) if *expected_gen == self.active_clock_gen => {
+                *samples = samples.saturating_add(frames);
+            }
+            Some(PendingClockUpdate::Advance { .. }) => {
+                self.pending_clock_update = None;
+            }
             None => {
-                let _ = self
+                if self
                     .control
                     .clock
-                    .advance_samples_for_generation(self.active_clock_gen, frames);
+                    .try_advance_samples_for_generation(self.active_clock_gen, frames)
+                    == ClockAdvance::Contended
+                {
+                    self.pending_clock_update = Some(PendingClockUpdate::Advance {
+                        expected_gen: self.active_clock_gen,
+                        samples: frames,
+                    });
+                }
             }
         }
     }

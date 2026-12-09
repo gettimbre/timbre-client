@@ -15,7 +15,7 @@ use crate::adapter::{DisconnectDispatcher, DisconnectReason};
 use crate::devices::{AudioDeviceInfo, select_output_device};
 use crate::driver::DriverCmd;
 use crate::events::{emit, failures, log_events};
-use crate::stream::{CallbackSink, build_typed_stream};
+use crate::stream::{CallbackSink, PendingDisconnect, build_typed_stream};
 
 const SWAP_FADE_TIMEOUT: Duration = Duration::from_millis(25);
 const SWAP_FADE_POLL: Duration = Duration::from_millis(2);
@@ -36,6 +36,7 @@ pub(crate) struct DriverState {
     pub(crate) logger: Arc<dyn Logger>,
     pub(crate) active_info: Arc<RwLock<Option<AudioDeviceInfo>>>,
     pub(crate) internal_tx: SyncSender<DriverCmd>,
+    pub(crate) pending_disconnect: Arc<PendingDisconnect>,
     pub(crate) next_stream_id: u64,
     pub(crate) active: Option<ActiveStream>,
     pub(crate) parked_sink: Option<AudioSink>,
@@ -59,8 +60,18 @@ impl DriverState {
                 if let Some(prev_id) = prev_device_id
                     && self.active.is_none()
                     && self.parked_sink.is_some()
+                    && let Err(restore_err) =
+                        self.open_stream_once(Some(prev_id.as_str()), false, prev_rate)
                 {
-                    let _ = self.open_stream_once(Some(prev_id.as_str()), false, prev_rate);
+                    emit(
+                        self.logger.as_ref(),
+                        Level::Warn,
+                        log_events::DEVICE_FALLBACK,
+                        &[
+                            ("requested_id", prev_id.as_str().log_value()),
+                            ("code", restore_err.code.as_str().log_value()),
+                        ],
+                    );
                 }
                 Err(err)
             }
@@ -102,6 +113,7 @@ impl DriverState {
             Arc::clone(&self.control),
             stream_id,
             self.internal_tx.clone(),
+            Arc::clone(&self.pending_disconnect),
         ) {
             Ok(s) => s,
             Err(err) => {
@@ -280,6 +292,7 @@ mod tests {
             logger,
             active_info: Arc::new(RwLock::new(None)),
             internal_tx,
+            pending_disconnect: Arc::new(crate::stream::PendingDisconnect::new()),
             next_stream_id: 1,
             active: None,
             parked_sink: None,

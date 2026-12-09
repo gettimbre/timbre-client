@@ -24,6 +24,9 @@ pub(crate) mod failures {
         FailureCode::new("desktop.missing_credential");
     /// Referenced server profile was not found in saved preferences.
     pub(crate) const SERVER_NOT_FOUND: FailureCode = FailureCode::new("desktop.server_not_found");
+    /// Spawning a background desktop host worker thread failed.
+    pub(crate) const WORKER_SPAWN_FAILED: FailureCode =
+        FailureCode::new("desktop.worker_spawn_failed");
 
     pub(crate) fn not_connected() -> Box<ClientFailure> {
         Box::new(ClientFailure::new(
@@ -56,6 +59,17 @@ pub(crate) mod failures {
             "Saved server profile was not found.",
         ))
     }
+
+    pub(crate) fn worker_spawn_failed(name: &str, detail: impl Into<String>) -> Box<ClientFailure> {
+        Box::new(
+            ClientFailure::new(
+                WORKER_SPAWN_FAILED,
+                RecoveryKind::Internal,
+                format!("Failed to start desktop background worker '{name}'."),
+            )
+            .with_detail(detail),
+        )
+    }
 }
 
 /// Structured log events owned by `timbre-desktop`.
@@ -64,6 +78,8 @@ pub(crate) mod log_events {
 
     /// Desktop host initialized data directory and audio subsystem.
     pub(crate) const HOST_STARTED: LogEvent = LogEvent::new("desktop.host_started");
+    /// Desktop host failed to initialize at startup.
+    pub(crate) const HOST_START_FAILED: LogEvent = LogEvent::new("desktop.host_start_failed");
     /// Audio output subsystem could not open a hardware output device.
     pub(crate) const AUDIO_INIT_FAILED: LogEvent = LogEvent::new("desktop.audio_init_failed");
     /// Active output device disconnected and playback auto-paused.
@@ -78,10 +94,16 @@ pub(crate) mod log_events {
     pub(crate) const STREAM_FINISHED: LogEvent = LogEvent::new("desktop.stream_finished");
     /// Outbox mutation moved to dead-letter queue after 404 or 409.
     pub(crate) const OUTBOX_DEAD_LETTER: LogEvent = LogEvent::new("desktop.outbox_dead_letter");
+    /// Persisting local outbox state after delivery or merge failed.
+    pub(crate) const OUTBOX_SAVE_FAILED: LogEvent = LogEvent::new("desktop.outbox_save_failed");
     /// Uncaught panic captured by the desktop panic hook.
     pub(crate) const PANIC_RECORDED: LogEvent = LogEvent::new("desktop.panic_recorded");
+    /// Loading local UI preferences failed.
+    pub(crate) const PREFS_LOAD_FAILED: LogEvent = LogEvent::new("desktop.prefs_load_failed");
     /// Persisting local UI preferences failed.
     pub(crate) const PREFS_WRITE_FAILED: LogEvent = LogEvent::new("desktop.prefs_write_failed");
+    /// Best-effort remote host operation (queue sync or logout revoke) failed.
+    pub(crate) const REMOTE_OP_FAILED: LogEvent = LogEvent::new("desktop.remote_op_failed");
 }
 
 struct LogFileState {

@@ -6,7 +6,7 @@
 //! real-time audio thread.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::SyncSender;
 
 use cpal::traits::DeviceTrait;
@@ -15,10 +15,72 @@ use timbre_client_kernel::Fallible;
 use timbre_edge_audio_dsp::{AudioSink, SharedControl};
 
 use crate::adapter::{
-    classify_stream_error, render_interleaved_f32, render_interleaved_i16, render_interleaved_u16,
+    DisconnectReason, classify_stream_error, render_interleaved_f32, render_interleaved_i16,
+    render_interleaved_u16,
 };
 use crate::driver::DriverCmd;
 use crate::events::failures;
+
+/// Single-atomic lock-free fallback slot carrying a pending stream disconnect
+/// when the bounded driver command channel is momentarily saturated by warnings.
+pub(crate) struct PendingDisconnect {
+    packed: AtomicU64,
+}
+
+impl PendingDisconnect {
+    pub(crate) const fn new() -> Self {
+        Self {
+            packed: AtomicU64::new(0),
+        }
+    }
+
+    pub(crate) fn record(&self, stream_id: u64, reason: DisconnectReason) {
+        let code = match reason {
+            DisconnectReason::OutputRemoved => 1_u64,
+            DisconnectReason::DefaultRouteChanged => 2_u64,
+            DisconnectReason::StreamInvalidated => 3_u64,
+            DisconnectReason::BackendFailure => 4_u64,
+        };
+        let packed = (stream_id << 3) | code;
+        self.packed.store(packed, Ordering::Release);
+    }
+
+    pub(crate) fn take(&self) -> Option<(u64, DisconnectReason)> {
+        let packed = self.packed.swap(0, Ordering::AcqRel);
+        if packed == 0 {
+            return None;
+        }
+        let reason = match packed & 0b111 {
+            1 => DisconnectReason::OutputRemoved,
+            2 => DisconnectReason::DefaultRouteChanged,
+            3 => DisconnectReason::StreamInvalidated,
+            _ => DisconnectReason::BackendFailure,
+        };
+        Some((packed >> 3, reason))
+    }
+}
+
+pub(crate) fn notify_stream_disconnect(
+    stream_id: u64,
+    reason: DisconnectReason,
+    disconnect_notified: &AtomicBool,
+    pending_disconnect: &PendingDisconnect,
+    internal_tx: &SyncSender<DriverCmd>,
+) {
+    if disconnect_notified.load(Ordering::Acquire) {
+        return;
+    }
+    if internal_tx
+        .try_send(DriverCmd::StreamDisconnected { stream_id, reason })
+        .is_ok()
+    {
+        disconnect_notified.store(true, Ordering::Release);
+    } else {
+        // Channel saturated (for example by burst warnings): stash in the atomic
+        // fallback slot so the driver loop still drops the dead stream without loss.
+        pending_disconnect.record(stream_id, reason);
+    }
+}
 
 /// Returns the owned [`AudioSink`] back to the audio control thread when a
 /// `cpal::Stream` (and its data callback closure) is dropped, eliminating any
@@ -43,6 +105,7 @@ pub(crate) fn build_typed_stream(
     control: Arc<SharedControl>,
     stream_id: u64,
     internal_tx: SyncSender<DriverCmd>,
+    pending_disconnect: Arc<PendingDisconnect>,
 ) -> Fallible<Stream> {
     let channels = usize::from(supported.channels());
     let format = supported.sample_format();
@@ -55,9 +118,13 @@ pub(crate) fn build_typed_stream(
         let kind = err.kind();
         if let Some(reason) = classify_stream_error(kind) {
             control.pause_for_disconnect();
-            if !disconnect_notified.swap(true, Ordering::AcqRel) {
-                let _ = internal_tx.try_send(DriverCmd::StreamDisconnected { stream_id, reason });
-            }
+            notify_stream_disconnect(
+                stream_id,
+                reason,
+                &disconnect_notified,
+                &pending_disconnect,
+                &internal_tx,
+            );
         } else {
             let _ = internal_tx.try_send(DriverCmd::StreamWarning { stream_id, kind });
         }
@@ -102,4 +169,46 @@ pub(crate) fn build_typed_stream(
     };
 
     result.map_err(|e| failures::stream_build_failed(format!("cpal build_output_stream: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PendingDisconnect, notify_stream_disconnect};
+    use crate::adapter::DisconnectReason;
+    use crate::driver::DriverCmd;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::mpsc;
+
+    #[test]
+    fn saturated_channel_preserves_disconnect_via_fallback_and_allows_retry() {
+        let (tx, rx) = mpsc::sync_channel(1);
+        tx.try_send(DriverCmd::StreamWarning {
+            stream_id: 7,
+            kind: cpal::ErrorKind::Xrun,
+        })
+        .expect("fill bounded channel");
+        let notified = AtomicBool::new(false);
+        let pending = PendingDisconnect::new();
+
+        // First disconnect while channel is full must NOT mark notified and must stash fallback.
+        notify_stream_disconnect(7, DisconnectReason::OutputRemoved, &notified, &pending, &tx);
+        assert_eq!(pending.take(), Some((7, DisconnectReason::OutputRemoved)));
+
+        // Once space opens up, a follow-up error callback delivers on the channel too.
+        let _ = rx.try_recv().expect("drain warning");
+        notify_stream_disconnect(
+            7,
+            DisconnectReason::StreamInvalidated,
+            &notified,
+            &pending,
+            &tx,
+        );
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(DriverCmd::StreamDisconnected {
+                stream_id: 7,
+                reason: DisconnectReason::StreamInvalidated,
+            })
+        ));
+    }
 }

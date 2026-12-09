@@ -103,6 +103,40 @@ struct HttpTransport {
 }
 
 impl HttpTransport {
+    async fn send_async_cancelable(
+        &self,
+        request: HttpRequest,
+        is_cancelled: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+    ) -> Fallible<HttpResponse> {
+        let Some(check) = is_cancelled else {
+            return self.send_async(request).await;
+        };
+        if check() {
+            return Err(Box::new(ClientFailure::new(
+                failures::CANCELLED,
+                RecoveryKind::Internal,
+                "HTTP request cancelled.",
+            )));
+        }
+        let cancel_fut = async move {
+            loop {
+                if check() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(15)).await;
+            }
+        };
+        tokio::select! {
+            biased;
+            () = cancel_fut => Err(Box::new(ClientFailure::new(
+                failures::CANCELLED,
+                RecoveryKind::Internal,
+                "HTTP request cancelled.",
+            ))),
+            res = self.send_async(request) => res,
+        }
+    }
+
     async fn send_async(&self, request: HttpRequest) -> Fallible<HttpResponse> {
         let timeout = request.timeout.unwrap_or(self.config.request_timeout);
         let max_bytes = request.max_body_bytes.unwrap_or(self.config.max_body_bytes);
@@ -290,11 +324,32 @@ impl HttpClient {
     /// # Errors
     /// Returns a classified failure on network, timeout, TLS/TOFU, proxy, or body-cap errors.
     pub fn send_blocking(&self, request: HttpRequest) -> Fallible<HttpResponse> {
+        self.send_blocking_inner(request, None)
+    }
+
+    /// Execute an HTTP request synchronously while polling `is_cancelled` so callers
+    /// (such as audio seek/stop transitions) can abort stalled transfers promptly.
+    ///
+    /// # Errors
+    /// Returns `http.cancelled` if `is_cancelled` fires, or a classified network/timeout error.
+    pub fn send_blocking_cancelable(
+        &self,
+        request: HttpRequest,
+        is_cancelled: Arc<dyn Fn() -> bool + Send + Sync>,
+    ) -> Fallible<HttpResponse> {
+        self.send_blocking_inner(request, Some(is_cancelled))
+    }
+
+    fn send_blocking_inner(
+        &self,
+        request: HttpRequest,
+        is_cancelled: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+    ) -> Fallible<HttpResponse> {
         if let Ok(current) = Handle::try_current() {
             let (tx, rx) = std::sync::mpsc::sync_channel(1);
             let transport = Arc::clone(&self.transport);
             self.runtime_handle.spawn(async move {
-                let _ = tx.send(transport.send_async(request).await);
+                let _ = tx.send(transport.send_async_cancelable(request, is_cancelled).await);
             });
             let recv_res = match current.runtime_flavor() {
                 RuntimeFlavor::MultiThread => tokio::task::block_in_place(|| rx.recv()),
@@ -309,7 +364,7 @@ impl HttpClient {
             })?
         } else {
             self.runtime_handle
-                .block_on(self.transport.send_async(request))
+                .block_on(self.transport.send_async_cancelable(request, is_cancelled))
         }
     }
 

@@ -95,8 +95,17 @@ impl DesktopHost {
                     .unwrap_or_else(PoisonError::into_inner)
                     .pending_ops();
                 merged = outbox.merge_pending(&prev_pending, initial_high_seq);
-                if merged > 0 {
-                    let _ = self.storage.save_outbox(&server_id, &outbox.snapshot());
+                if merged > 0
+                    && let Err(err) = self.storage.save_outbox(&server_id, &outbox.snapshot())
+                {
+                    self.logger.emit(
+                        Level::Warn,
+                        log_events::OUTBOX_SAVE_FAILED,
+                        &[
+                            ("server", server_id.as_str().log_value()),
+                            ("code", err.code.as_str().log_value()),
+                        ],
+                    );
                 }
             }
             *guard = Some(ActiveServer {
@@ -222,24 +231,35 @@ impl DesktopHost {
         };
         // Complete all local prefs and keychain cleanup synchronously BEFORE spawning
         // the remote HTTP revoke so an immediate re-login can never be clobbered.
-        let mut ui_prefs = self.load_ui_prefs();
-        if ui_prefs.last_server_id.as_ref() == Some(server_id) {
-            ui_prefs.last_server_id = None;
+        if let Ok(mut ui_prefs) = self.try_load_ui_prefs() {
+            if ui_prefs.last_server_id.as_ref() == Some(server_id) {
+                ui_prefs.last_server_id = None;
+            }
+            if ui_prefs.session.server_id.as_ref() == Some(server_id) {
+                ui_prefs.session.server_id = None;
+                ui_prefs.session.queue.clear();
+                ui_prefs.session.current_index = None;
+                ui_prefs.session.position_ms = 0;
+            }
+            self.save_ui_prefs_sync(&ui_prefs);
         }
-        if ui_prefs.session.server_id.as_ref() == Some(server_id) {
-            ui_prefs.session.server_id = None;
-            ui_prefs.session.queue.clear();
-            ui_prefs.session.current_index = None;
-            ui_prefs.session.position_ms = 0;
-        }
-        self.save_ui_prefs_sync(&ui_prefs);
 
         self.keychain.delete(server_id)?;
         if let Some(backend) = detached_backend {
+            let logout_logger = Arc::clone(&self.logger);
             let _ = std::thread::Builder::new()
                 .name("timbre-logout".to_owned())
                 .spawn(move || {
-                    let _ = backend.logout();
+                    if let Err(err) = backend.logout() {
+                        logout_logger.emit(
+                            Level::Warn,
+                            log_events::REMOTE_OP_FAILED,
+                            &[
+                                ("op", "logout".log_value()),
+                                ("code", err.code.as_str().log_value()),
+                            ],
+                        );
+                    }
                 });
         }
         self.logger.emit(
@@ -262,5 +282,73 @@ fn default_server_label(base_url: &str) -> String {
         "Timbre".to_owned()
     } else {
         host.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use timbre_client_kernel::NoopLogger;
+
+    #[test]
+    fn corrupt_prefs_file_is_not_overwritten_by_upsert_saved_server() {
+        let dir = std::env::temp_dir().join(format!("timbre_r1_prefs_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let prefs_path = dir.join("client_prefs.json");
+        let corrupt_payload = b"{not-valid-json-preserve-me";
+        fs::write(&prefs_path, corrupt_payload).expect("seed corrupt prefs");
+
+        let host = DesktopHost::new(&dir, Arc::new(NoopLogger)).expect("init host");
+        host.upsert_saved_server(&SavedServer {
+            server_id: ServerId::new("srv-test").expect("server id"),
+            name: "Test".to_owned(),
+            base_url: "https://127.0.0.1:4533".to_owned(),
+            auth_mode: AuthMode::ApiKey,
+            username: Some("listener".to_owned()),
+        });
+        host.shutdown();
+
+        assert_eq!(
+            fs::read(&prefs_path).expect("read prefs"),
+            corrupt_payload,
+            "upsert_saved_server must never overwrite an unreadable client_prefs.json"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn outage_unreachable_failures_defer_without_burning_attempts() {
+        use crate::host_outbox::classify_delivery_result;
+        use timbre_client_core::{DeliveryOutcome, OutboxQueue, OutboxTargetKind};
+        use timbre_client_kernel::{ClientFailure, RecoveryKind};
+
+        let classify = |rec: RecoveryKind, status: Option<u16>| {
+            let mut e = ClientFailure::new(failures::NOT_CONNECTED, rec, "err");
+            if let Some(s) = status {
+                e = e.with_http_status(s);
+            }
+            classify_delivery_result(Err(Box::new(e)))
+        };
+
+        let mut outbox = OutboxQueue::new("desktop", 99);
+        let seq = outbox.enqueue_favorite(OutboxTargetKind::Track, "tr-1", true);
+        for i in 0..20 {
+            let status = (i % 2 == 1).then_some(503);
+            let outcome = classify(RecoveryKind::ServerUnreachable, status);
+            assert!(outbox.record_outcome(seq, outcome).is_none());
+        }
+        assert_eq!(outbox.pending_len(), 1);
+        assert_eq!(outbox.dead_letters().len(), 0);
+        assert_eq!(outbox.peek().unwrap().attempts, 0);
+        assert!(matches!(
+            classify(RecoveryKind::ServerUnreachable, Some(500)),
+            DeliveryOutcome::Retryable { .. }
+        ));
+        assert!(matches!(
+            classify(RecoveryKind::Internal, Some(400)),
+            DeliveryOutcome::Rejected { .. }
+        ));
     }
 }
