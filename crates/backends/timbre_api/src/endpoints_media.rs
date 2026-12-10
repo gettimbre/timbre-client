@@ -12,7 +12,18 @@ use timbre_client_kernel::{
     ArtId, ArtworkFetch, ClientMediaCaps, Fallible, StreamDecision, StreamHead, StreamRangeChunk,
     TimedStreamChunk, TrackId, TranscodeRequest, TranscodeStreamChunk,
 };
-use timbre_edge_http::parse_content_range;
+use timbre_edge_http::{
+    DEFAULT_STREAM_IDLE_TIMEOUT, StreamConsumer, StreamResponse, parse_content_range,
+};
+
+/// Header metadata returned immediately when an incremental `Timed` stream opens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenedTimedStream {
+    /// Actual start timestamp reported by the server (`X-Timbre-Start-Ms`).
+    pub actual_start_ms: u64,
+    /// Media MIME type reported by `Content-Type`.
+    pub content_type: String,
+}
 
 impl TimbreApiBackend {
     pub(crate) fn fetch_artwork(
@@ -148,6 +159,69 @@ impl TimbreApiBackend {
             actual_start_ms,
             content_type,
         })
+    }
+
+    /// Open a streaming `GET /api/v1/stream/{track_id}?offset_ms=...` transfer,
+    /// waiting only for response headers and pumping body chunks incrementally
+    /// into `consumer` with per-chunk idle timeout and prompt cancellation.
+    ///
+    /// # Errors
+    /// Returns a classified failure on network/timeout/cancel errors, `409 stream.client_drm`,
+    /// `401 providers.relink_required`, or missing/invalid `X-Timbre-Start-Ms`.
+    pub fn open_stream_timed(
+        &self,
+        track_id: &TrackId,
+        offset_ms: u64,
+        is_cancelled: Arc<dyn Fn() -> bool + Send + Sync>,
+        consumer: Box<dyn StreamConsumer>,
+    ) -> Fallible<OpenedTimedStream> {
+        let mut url = self.url(&["stream", track_id.as_str()])?;
+        if offset_ms > 0 {
+            url.query_pairs_mut()
+                .append_pair("offset_ms", &offset_ms.to_string());
+        }
+        let path = url.path().to_owned();
+        let req = self.build_request(
+            Method::GET,
+            url,
+            Vec::new(),
+            Vec::new(),
+            true,
+            &TransferOpts {
+                timeout: Some(RANGE_CHUNK_TIMEOUT),
+                max_body_bytes: None,
+                cancel: None,
+            },
+        );
+        match self.http().open_stream_blocking(
+            req,
+            DEFAULT_STREAM_IDLE_TIMEOUT,
+            is_cancelled,
+            consumer,
+        )? {
+            StreamResponse::Error(resp) => {
+                Err(self.log_and_classify(&path, resp.status, &resp.body))
+            }
+            resp @ StreamResponse::Opened { .. } => {
+                let actual_start_ms = resp
+                    .header("x-timbre-start-ms")
+                    .map(|raw| {
+                        raw.parse::<u64>().map_err(|_| {
+                            invalid_response("timed stream response has invalid X-Timbre-Start-Ms")
+                        })
+                    })
+                    .transpose()?
+                    .unwrap_or(0);
+                let content_type = resp
+                    .header("content-type")
+                    .unwrap_or("application/octet-stream")
+                    .to_owned();
+                Ok(OpenedTimedStream {
+                    actual_start_ms,
+                    content_type,
+                })
+            }
+        }
     }
 
     /// Fetch one byte range from `/api/v1/stream/{track_id}` with a bounded

@@ -2,8 +2,10 @@
 //! OS proxy support, secret header redaction, and explicit connection resets.
 
 mod pool;
+mod stream;
 mod wire;
 
+pub use stream::{DEFAULT_STREAM_IDLE_TIMEOUT, StreamConsumer, StreamResponse};
 pub use wire::{is_sensitive_header, redact_headers_for_log};
 
 use crate::events::{failures, log_events};
@@ -11,7 +13,7 @@ use crate::proxy::ProxyConfig;
 use crate::tls::TlsContext;
 use bytes::Bytes;
 use http::{HeaderMap, Method};
-use pool::{ConnectionPool, PoolKey};
+use pool::ConnectionPool;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use timbre_client_kernel::{
@@ -181,48 +183,22 @@ impl HttpTransport {
     }
 
     async fn send_inner(&self, req: HttpRequest, max_bytes: usize) -> Fallible<HttpResponse> {
-        let is_https = match req.url.scheme() {
-            "https" => true,
-            "http" => false,
-            _ => {
-                return Err(Box::new(ClientFailure::new(
-                    failures::INVALID_URL,
-                    RecoveryKind::Internal,
-                    "Unsupported URL scheme; expected http or https.",
-                )));
-            }
-        };
-        let host = req
-            .url
-            .host_str()
-            .ok_or_else(|| {
-                Box::new(ClientFailure::new(
-                    failures::INVALID_URL,
-                    RecoveryKind::Internal,
-                    "URL is missing a host.",
-                ))
-            })?
-            .to_owned();
-        let port = req
-            .url
-            .port_or_known_default()
-            .unwrap_or(if is_https { 443 } else { 80 });
-        let proxy = self.proxy.proxy_for(is_https, &host, port)?.cloned();
-        let key = PoolKey {
-            is_https,
-            host: host.to_ascii_lowercase(),
-            port,
-            proxy_target: proxy.as_ref().map(|u| u.as_str().to_owned()),
-        };
-
-        let absolute_uri = !is_https && proxy.is_some();
+        let target = wire::resolve_target(&self.proxy, &req)?;
         let idempotent = matches!(req.method, Method::GET | Method::HEAD);
         self.pool
             .dispatch_and_collect(
-                key,
-                proxy.as_ref(),
+                target.key,
+                target.proxy.as_ref(),
                 idempotent,
-                || wire::build_hyper_request(&req, &host, port, is_https, absolute_uri),
+                || {
+                    wire::build_hyper_request(
+                        &req,
+                        &target.host,
+                        target.port,
+                        target.is_https,
+                        target.absolute_uri,
+                    )
+                },
                 max_bytes,
             )
             .await

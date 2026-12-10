@@ -11,6 +11,7 @@ use timbre_edge_audio_dsp::{AudioSource, LoadTrack, SeekResult};
 
 enum SeekReloadAction {
     BackwardTranscode(ActiveStreamMeta, OffsetTranscodeSpec),
+    TimedReload(ActiveStreamMeta),
     StitchedAhead(ActiveStreamMeta),
 }
 
@@ -29,8 +30,12 @@ impl DesktopHost {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         self.playback_gate.on_stop();
-        guard.active_stream = None;
-        guard.preloaded_stream = None;
+        if let Some(prev) = guard.active_stream.take() {
+            prev.cancel_background_stream();
+        }
+        if let Some(prev) = guard.preloaded_stream.take() {
+            prev.cancel_background_stream();
+        }
         guard.engine.stop()
     }
 
@@ -45,13 +50,17 @@ impl DesktopHost {
             .as_ref()
             .is_some_and(|meta| meta.track_key == track_key)
         {
+            if let Some(prev) = guard.active_stream.take() {
+                prev.cancel_background_stream();
+            }
             guard.active_stream = guard.preloaded_stream.take();
         } else if guard
             .active_stream
             .as_ref()
             .is_some_and(|meta| meta.track_key != track_key)
+            && let Some(prev) = guard.active_stream.take()
         {
-            guard.active_stream = None;
+            prev.cancel_background_stream();
         }
     }
 
@@ -74,15 +83,22 @@ impl DesktopHost {
             }
             if let Some(meta) = &guard.active_stream
                 && meta.track_key == ticket.track_key
-                && let Some(spec) = meta.needs_backward_reload(target_ms)
             {
-                (
-                    Some(SeekReloadAction::BackwardTranscode(
-                        meta.clone(),
-                        spec.clone(),
-                    )),
-                    None,
-                )
+                if meta.is_timed() {
+                    // Cancel the active timed stream promptly before opening a new slice.
+                    meta.cancel_background_stream();
+                    (Some(SeekReloadAction::TimedReload(meta.clone())), None)
+                } else if let Some(spec) = meta.needs_backward_reload(target_ms) {
+                    (
+                        Some(SeekReloadAction::BackwardTranscode(
+                            meta.clone(),
+                            spec.clone(),
+                        )),
+                        None,
+                    )
+                } else {
+                    (None, Some(guard.engine.seek_handle()))
+                }
             } else {
                 (None, Some(guard.engine.seek_handle()))
             }
@@ -156,6 +172,34 @@ impl DesktopHost {
                     chunk.actual_start_ms,
                 )?;
             }
+            SeekReloadAction::TimedReload(meta) => {
+                let (active_server_id, backend) = self.require_online_backend()?;
+                if active_server_id != meta.server_id {
+                    return Ok(());
+                }
+                let (request, new_meta) = crate::host_stream_remote::open_timed_track_source(
+                    &meta.server_id,
+                    &backend,
+                    &meta.track,
+                    ticket.track_key,
+                    target_ms,
+                )?;
+                let mut guard = self
+                    .audio_engine
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                if !self.has_active_server(&meta.server_id) {
+                    new_meta.cancel_background_stream();
+                    return Ok(());
+                }
+                let _ = commit_stitched_seek_reload(
+                    &mut guard,
+                    &self.playback_gate,
+                    ticket,
+                    request,
+                    new_meta,
+                )?;
+            }
             SeekReloadAction::StitchedAhead(meta) => {
                 // Decoder already stitched Track B ahead in the 2 s ring while Track A is
                 // still audible at the DAC: reload Track A at `target_ms` without unpausing.
@@ -175,6 +219,7 @@ impl DesktopHost {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner);
                 if !self.has_active_server(&meta.server_id) {
+                    new_meta.cancel_background_stream();
                     return Ok(());
                 }
                 let _ = commit_stitched_seek_reload(
@@ -246,12 +291,15 @@ pub(crate) fn commit_backward_transcode_reload(
         actual_start_ms,
     )?;
     active.origin_ms = actual_start_ms;
-    state.preloaded_stream = None;
+    if let Some(prev) = state.preloaded_stream.take() {
+        prev.cancel_background_stream();
+    }
     Ok(true)
 }
 
 /// Commit a reloaded active track after `seek_ms_for_track` reported that the
-/// decoder had already stitched past `ticket.track_key`, honoring paused state.
+/// decoder had already stitched past `ticket.track_key`, or after reloading a
+/// non-seekable `Timed` stream at `target_ms`, honoring paused state.
 pub(crate) fn commit_stitched_seek_reload(
     state: &mut AudioEngineState,
     gate: &PlaybackGate,
@@ -260,14 +308,19 @@ pub(crate) fn commit_stitched_seek_reload(
     new_meta: ActiveStreamMeta,
 ) -> Fallible<bool> {
     if !gate.can_commit_seek(ticket) || new_meta.track_key != ticket.track_key {
+        new_meta.cancel_background_stream();
         return Ok(false);
     }
     if gate.is_paused() {
         state.engine.pause();
     }
     let _ = state.engine.load_at_origin(request, new_meta.origin_ms)?;
-    state.active_stream = Some(new_meta);
-    state.preloaded_stream = None;
+    if let Some(prev) = state.active_stream.replace(new_meta) {
+        prev.cancel_background_stream();
+    }
+    if let Some(prev) = state.preloaded_stream.take() {
+        prev.cancel_background_stream();
+    }
     Ok(true)
 }
 

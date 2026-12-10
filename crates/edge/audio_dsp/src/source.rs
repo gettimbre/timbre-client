@@ -12,7 +12,7 @@ use symphonia::core::io::MediaSource;
 
 pub use crate::random_access::RandomAccessMedia;
 use crate::random_access::RandomAccessSource;
-pub use crate::stream_source::{StreamSource, StreamWriter};
+pub use crate::stream_source::{DEFAULT_STREAM_BUFFER_BYTES, StreamSource, StreamWriter};
 
 /// Marker payload attached to `io::ErrorKind::ConnectionAborted` when a
 /// generation change or per-source cancellation aborts a read/seek.

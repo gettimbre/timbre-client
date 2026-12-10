@@ -1,7 +1,7 @@
 //! Monotonic playback/seek gate and active offset-sliced stream metadata.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use timbre_client_kernel::{ServerId, Track, TranscodeCodec};
 use timbre_edge_audio_dsp::AudioEngine;
 
@@ -159,6 +159,17 @@ pub(crate) struct OffsetTranscodeSpec {
     pub(crate) max_sample_rate: Option<u32>,
 }
 
+/// Transport mode backing the currently loaded audio stream.
+#[derive(Clone, Debug)]
+pub(crate) enum StreamMode {
+    /// Random-access local file, offline blob, or HTTP `Range` stream.
+    Range,
+    /// Offset-sliced buffered transcode (reload server slice when seeking before `origin_ms`).
+    OffsetTranscode(OffsetTranscodeSpec),
+    /// Non-seekable server-timed stream (`X-Timbre-Start-Ms`); any seek cancels and reloads.
+    Timed { cancel: Arc<AtomicBool> },
+}
+
 /// Active stream metadata stored alongside [`AudioEngine`] under one lock.
 #[derive(Clone, Debug)]
 pub(crate) struct ActiveStreamMeta {
@@ -167,14 +178,29 @@ pub(crate) struct ActiveStreamMeta {
     pub(crate) track_key: u64,
     pub(crate) duration_ms: u64,
     pub(crate) origin_ms: u64,
-    pub(crate) transcode: Option<OffsetTranscodeSpec>,
+    pub(crate) mode: StreamMode,
 }
 
 impl ActiveStreamMeta {
+    /// Cancel any background incremental HTTP body pump backing this stream.
+    pub(crate) fn cancel_background_stream(&self) {
+        if let StreamMode::Timed { cancel } = &self.mode {
+            cancel.store(true, Ordering::Release);
+        }
+    }
+
+    /// Whether this stream is a non-seekable server-timed stream whose seeks
+    /// must cancel the active HTTP body and reload at `target_ms`.
+    pub(crate) const fn is_timed(&self) -> bool {
+        matches!(self.mode, StreamMode::Timed { .. })
+    }
+
     /// Returns the transcode profile if seeking to `target_ms` falls before this
     /// offset-sliced stream's `origin_ms` and requires a fresh server transcode.
     pub(crate) fn needs_backward_reload(&self, target_ms: u64) -> Option<&OffsetTranscodeSpec> {
-        let spec = self.transcode.as_ref()?;
+        let StreamMode::OffsetTranscode(spec) = &self.mode else {
+            return None;
+        };
         (target_ms < self.origin_ms).then_some(spec)
     }
 }
@@ -189,7 +215,9 @@ pub(crate) struct AudioEngineState {
 
 #[cfg(test)]
 mod tests {
-    use super::{ActiveStreamMeta, OffsetTranscodeSpec, PlaybackGate};
+    use super::{ActiveStreamMeta, OffsetTranscodeSpec, PlaybackGate, StreamMode};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use timbre_client_kernel::{AlbumId, ReplayGain, ServerId, Track, TrackId, TranscodeCodec};
 
     fn sample_track() -> Track {
@@ -294,7 +322,7 @@ mod tests {
             track_key: 7,
             duration_ms: 240_000,
             origin_ms: 45_000,
-            transcode: Some(OffsetTranscodeSpec {
+            mode: StreamMode::OffsetTranscode(OffsetTranscodeSpec {
                 codec: TranscodeCodec::Opus,
                 container: "ogg".to_owned(),
                 bitrate_kbps: Some(160),
@@ -306,6 +334,18 @@ mod tests {
         assert!(meta.needs_backward_reload(44_999).is_some());
         assert!(meta.needs_backward_reload(45_000).is_none());
         assert!(meta.needs_backward_reload(120_000).is_none());
+        assert!(!meta.is_timed());
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let timed = ActiveStreamMeta {
+            mode: StreamMode::Timed {
+                cancel: Arc::clone(&cancel),
+            },
+            ..meta
+        };
+        assert!(timed.is_timed());
+        timed.cancel_background_stream();
+        assert!(cancel.load(Ordering::Acquire));
     }
 
     #[test]

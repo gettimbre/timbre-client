@@ -10,6 +10,7 @@ mod host_offline;
 mod host_outbox;
 mod host_seek;
 mod host_stream;
+mod host_stream_remote;
 mod host_trait;
 mod playback_gate;
 mod prefs;

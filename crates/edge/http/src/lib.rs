@@ -12,8 +12,9 @@ pub mod tls;
 pub use art_limiter::{ArtFetchLimiter, ArtKey, DEFAULT_MAX_CONCURRENT_ART};
 pub use client::{
     DEFAULT_CONNECT_TIMEOUT, DEFAULT_H2_KEEPALIVE_INTERVAL, DEFAULT_H2_KEEPALIVE_TIMEOUT,
-    DEFAULT_MAX_BODY_BYTES, DEFAULT_REQUEST_TIMEOUT, HttpClient, HttpClientConfig, HttpRequest,
-    HttpResponse, is_sensitive_header, redact_headers_for_log,
+    DEFAULT_MAX_BODY_BYTES, DEFAULT_REQUEST_TIMEOUT, DEFAULT_STREAM_IDLE_TIMEOUT, HttpClient,
+    HttpClientConfig, HttpRequest, HttpResponse, StreamConsumer, StreamResponse,
+    is_sensitive_header, redact_headers_for_log,
 };
 pub use events::{failures, log_events};
 pub use prefetch::{

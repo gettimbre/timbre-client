@@ -7,22 +7,16 @@ use symphonia::core::audio::Channels;
 use symphonia::core::codecs::audio::well_known::{
     CODEC_ID_MP1, CODEC_ID_MP2, CODEC_ID_MP3, CODEC_ID_VORBIS,
 };
-use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
+use symphonia::core::codecs::audio::{AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error as SymError;
-use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
-use symphonia::core::io::{MediaSourceStream, MediaSourceStreamOptions};
-use symphonia::core::meta::MetadataOptions;
+use symphonia::core::formats::{FormatReader, Track};
 use symphonia::core::units::{TimeBase, Timestamp};
 use timbre_client_kernel::Fallible;
 
 use crate::channels::validate_audio_params;
 use crate::events::failures;
-use crate::source::{AbortableSource, is_source_aborted};
-use crate::symphonia_seek::{
-    compute_kept_window, dur_to_samples, map_sym_probe_err, normalize_container_hint,
-    seek_symphonia_format,
-};
+use crate::source::is_source_aborted;
+use crate::symphonia_seek::{compute_kept_window, dur_to_samples, seek_symphonia_format};
 
 const MAX_CONSECUTIVE_DECODE_ERRORS: u32 = 64;
 const MAX_CONSECUTIVE_EMPTY_PACKETS: u32 = 64;
@@ -46,6 +40,7 @@ pub(crate) struct SymphoniaTrackDecoder {
     sample_rate: u32,
     channels: u8,
     channel_layout: Channels,
+    seekable: bool,
     total_samples: Option<u64>,
     time_base: Option<TimeBase>,
     start_ts: Timestamp,
@@ -61,34 +56,13 @@ pub(crate) struct SymphoniaTrackDecoder {
 }
 
 impl SymphoniaTrackDecoder {
-    /// Probe `source` and construct a ready-to-decode Symphonia track decoder.
-    pub(crate) fn open(source: AbortableSource, container_hint: Option<&str>) -> Fallible<Self> {
-        let mss = MediaSourceStream::new(Box::new(source), MediaSourceStreamOptions::default());
-        let mut hint = Hint::new();
-        if let Some(ext) = container_hint.and_then(normalize_container_hint) {
-            hint.with_extension(ext);
-        }
-
-        let format = symphonia::default::get_probe()
-            .probe(
-                &hint,
-                mss,
-                FormatOptions::default(),
-                MetadataOptions::default(),
-            )
-            .map_err(map_sym_probe_err)?;
-
-        let track = format
-            .default_track(TrackType::Audio)
-            .ok_or_else(|| failures::unsupported("container has no audio track"))?
-            .clone();
-        let params = track
-            .codec_params
-            .as_ref()
-            .and_then(|cp| cp.audio())
-            .ok_or_else(|| failures::unsupported("default track is not audio"))?
-            .clone();
-
+    /// Construct a ready-to-decode Symphonia track decoder from a probed container.
+    pub(crate) fn from_probed(
+        format: Box<dyn FormatReader>,
+        track: &Track,
+        params: &AudioCodecParameters,
+        seekable: bool,
+    ) -> Fallible<Self> {
         let sample_rate = params
             .sample_rate
             .ok_or_else(|| failures::decode_failed("audio track missing sample rate"))?;
@@ -122,7 +96,7 @@ impl SymphoniaTrackDecoder {
         };
 
         let decoder = symphonia::default::get_codecs()
-            .make_audio_decoder(&params, &AudioDecoderOptions::default().gapless(true))
+            .make_audio_decoder(params, &AudioDecoderOptions::default().gapless(true))
             .map_err(|e| failures::unsupported(format!("unsupported audio codec: {e}")))?;
 
         Ok(Self {
@@ -132,6 +106,7 @@ impl SymphoniaTrackDecoder {
             sample_rate,
             channels,
             channel_layout,
+            seekable,
             total_samples: track.num_frames,
             time_base: track.time_base,
             start_ts: track.start_ts,
@@ -145,6 +120,10 @@ impl SymphoniaTrackDecoder {
             eof: false,
             scratch: Vec::new(),
         })
+    }
+
+    pub(crate) const fn is_seekable(&self) -> bool {
+        self.seekable
     }
 
     pub(crate) const fn sample_rate(&self) -> u32 {

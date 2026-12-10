@@ -3,7 +3,9 @@
 
 use super::{apply_stopped_clock, commit_backward_transcode_reload, commit_stitched_seek_reload};
 use crate::host_stream::commit_loaded_track_state;
-use crate::playback_gate::{ActiveStreamMeta, AudioEngineState, OffsetTranscodeSpec, PlaybackGate};
+use crate::playback_gate::{
+    ActiveStreamMeta, AudioEngineState, OffsetTranscodeSpec, PlaybackGate, StreamMode,
+};
 use std::sync::Arc;
 use std::time::Duration;
 use timbre_client_kernel::{
@@ -135,7 +137,7 @@ fn backward_transcode_reload_moves_before_origin_ms_while_preserving_pause() {
             track_key: 11,
             duration_ms: 240_000,
             origin_ms: 60_000,
-            transcode: Some(spec.clone()),
+            mode: StreamMode::OffsetTranscode(spec.clone()),
         }),
         preloaded_stream: None,
     };
@@ -220,7 +222,7 @@ fn stitched_ahead_seek_reloads_track_a_at_target_while_honoring_pause() {
         track_key: 21,
         duration_ms: 600,
         origin_ms: 0,
-        transcode: None,
+        mode: StreamMode::Range,
     };
     let mut state = AudioEngineState {
         engine,
@@ -325,7 +327,7 @@ fn pausing_during_initial_load_prevents_audible_blip_on_commit() {
         track_key: 33,
         duration_ms: 500,
         origin_ms: 0,
-        transcode: None,
+        mode: StreamMode::Range,
     };
     let _ = commit_loaded_track_state(
         &mut state,

@@ -1,12 +1,71 @@
 //! Hyper request construction, capped response body collection, and header redaction.
 
 use super::HttpRequest;
+use super::pool::PoolKey;
 use crate::events::failures;
-use crate::proxy::format_socket_addr;
+use crate::proxy::{ProxyConfig, format_socket_addr};
 use bytes::Bytes;
 use http::{HeaderName, HeaderValue, Request, Uri};
 use http_body_util::{BodyExt, Full};
 use timbre_client_kernel::{ClientFailure, Fallible, REDACTED, RecoveryKind};
+use url::Url;
+
+pub(super) struct ResolvedTarget {
+    pub(super) is_https: bool,
+    pub(super) host: String,
+    pub(super) port: u16,
+    pub(super) proxy: Option<Url>,
+    pub(super) key: PoolKey,
+    pub(super) absolute_uri: bool,
+}
+
+pub(super) fn resolve_target(
+    proxy_cfg: &ProxyConfig,
+    req: &HttpRequest,
+) -> Fallible<ResolvedTarget> {
+    let is_https = match req.url.scheme() {
+        "https" => true,
+        "http" => false,
+        _ => {
+            return Err(Box::new(ClientFailure::new(
+                failures::INVALID_URL,
+                RecoveryKind::Internal,
+                "Unsupported URL scheme; expected http or https.",
+            )));
+        }
+    };
+    let host = req
+        .url
+        .host_str()
+        .ok_or_else(|| {
+            Box::new(ClientFailure::new(
+                failures::INVALID_URL,
+                RecoveryKind::Internal,
+                "URL is missing a host.",
+            ))
+        })?
+        .to_owned();
+    let port = req
+        .url
+        .port_or_known_default()
+        .unwrap_or(if is_https { 443 } else { 80 });
+    let proxy = proxy_cfg.proxy_for(is_https, &host, port)?.cloned();
+    let key = PoolKey {
+        is_https,
+        host: host.to_ascii_lowercase(),
+        port,
+        proxy_target: proxy.as_ref().map(|u| u.as_str().to_owned()),
+    };
+    let absolute_uri = !is_https && proxy.is_some();
+    Ok(ResolvedTarget {
+        is_https,
+        host,
+        port,
+        proxy,
+        key,
+        absolute_uri,
+    })
+}
 
 pub(super) fn build_hyper_request(
     req: &HttpRequest,

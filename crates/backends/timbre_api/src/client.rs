@@ -146,15 +146,15 @@ impl TimbreApiBackend {
         Ok(url)
     }
 
-    pub(crate) fn send_raw(
+    pub(crate) fn build_request(
         &self,
         method: Method,
         url: Url,
         extra_headers: Vec<(String, String)>,
         body: Vec<u8>,
         authenticated: bool,
-        transfer: TransferOpts,
-    ) -> Fallible<HttpResponse> {
+        transfer: &TransferOpts,
+    ) -> HttpRequest {
         let mut headers = Vec::with_capacity(extra_headers.len() + 4);
         headers.push(("X-Timbre-Client".to_owned(), self.client_label.clone()));
 
@@ -190,14 +190,27 @@ impl TimbreApiBackend {
         }
         headers.extend(extra_headers);
 
-        let request = HttpRequest {
+        HttpRequest {
             method,
             url,
             headers,
             body: body.into(),
             timeout: transfer.timeout,
             max_body_bytes: transfer.max_body_bytes,
-        };
+        }
+    }
+
+    pub(crate) fn send_raw(
+        &self,
+        method: Method,
+        url: Url,
+        extra_headers: Vec<(String, String)>,
+        body: Vec<u8>,
+        authenticated: bool,
+        transfer: TransferOpts,
+    ) -> Fallible<HttpResponse> {
+        let request =
+            self.build_request(method, url, extra_headers, body, authenticated, &transfer);
         if let Some(cancel) = transfer.cancel {
             self.http.send_blocking_cancelable(request, cancel)
         } else {

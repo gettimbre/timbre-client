@@ -201,7 +201,7 @@ pub(crate) fn read_opus_headers(
     Err(failures::decode_failed("OpusTags spans too many Ogg pages"))
 }
 
-fn parse_opus_head(pkt: &[u8]) -> Fallible<ParsedOpusHead> {
+pub(crate) fn parse_opus_head(pkt: &[u8]) -> Fallible<ParsedOpusHead> {
     if pkt.len() < 19 || pkt.get(..8) != Some(b"OpusHead".as_slice()) {
         return Err(failures::decode_failed("missing OpusHead magic"));
     }

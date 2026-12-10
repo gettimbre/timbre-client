@@ -38,6 +38,17 @@ enum DialedConn {
     H1(http1::SendRequest<Full<Bytes>>),
 }
 
+pub(super) struct H1Lease {
+    key: PoolKey,
+    epoch: u64,
+    sender: http1::SendRequest<Full<Bytes>>,
+}
+
+pub(super) struct DispatchedResponse {
+    pub(super) response: hyper::Response<hyper::body::Incoming>,
+    pub(super) h1_lease: Option<H1Lease>,
+}
+
 pub(super) struct ConnectionPool {
     tls: Arc<TlsContext>,
     connect_timeout: Duration,
@@ -66,20 +77,24 @@ impl ConnectionPool {
         (next_epoch, dropped)
     }
 
-    pub(super) async fn dispatch_and_collect(
+    pub(super) async fn dispatch_raw(
         &self,
         key: PoolKey,
         proxy: Option<&Url>,
         idempotent: bool,
         build_req: impl Fn() -> Fallible<Request<Full<Bytes>>>,
-        max_bytes: usize,
-    ) -> Fallible<HttpResponse> {
+    ) -> Fallible<DispatchedResponse> {
         let epoch = self.epoch.load(Ordering::Acquire);
         if let Some(mut h2) = self.take_h2(&key)
             && h2.ready().await.is_ok()
         {
             match h2.send_request(build_req()?).await {
-                Ok(res) => return finish_response(res, max_bytes).await,
+                Ok(response) => {
+                    return Ok(DispatchedResponse {
+                        response,
+                        h1_lease: None,
+                    });
+                }
                 Err(_) if idempotent => {
                     self.evict(&key);
                 }
@@ -90,11 +105,15 @@ impl ConnectionPool {
             && h1.ready().await.is_ok()
         {
             match h1.send_request(build_req()?).await {
-                Ok(res) => {
-                    let collected = finish_response(res, max_bytes).await?;
-                    // Return HTTP/1.1 connection only after the entire response body is drained.
-                    self.return_h1(key, epoch, h1);
-                    return Ok(collected);
+                Ok(response) => {
+                    return Ok(DispatchedResponse {
+                        response,
+                        h1_lease: Some(H1Lease {
+                            key,
+                            epoch,
+                            sender: h1,
+                        }),
+                    });
                 }
                 Err(_) if idempotent => {}
                 Err(err) => return Err(map_hyper_err(&err)),
@@ -106,23 +125,52 @@ impl ConnectionPool {
             DialedConn::H2(mut h2) => {
                 self.store_h2(key, epoch, h2.clone());
                 h2.ready().await.map_err(|err| map_hyper_err(&err))?;
-                let res = h2
+                let response = h2
                     .send_request(hyper_req)
                     .await
                     .map_err(|err| map_hyper_err(&err))?;
-                finish_response(res, max_bytes).await
+                Ok(DispatchedResponse {
+                    response,
+                    h1_lease: None,
+                })
             }
             DialedConn::H1(mut h1) => {
                 h1.ready().await.map_err(|err| map_hyper_err(&err))?;
-                let res = h1
+                let response = h1
                     .send_request(hyper_req)
                     .await
                     .map_err(|err| map_hyper_err(&err))?;
-                let collected = finish_response(res, max_bytes).await?;
-                self.return_h1(key, epoch, h1);
-                Ok(collected)
+                Ok(DispatchedResponse {
+                    response,
+                    h1_lease: Some(H1Lease {
+                        key,
+                        epoch,
+                        sender: h1,
+                    }),
+                })
             }
         }
+    }
+
+    pub(super) fn return_h1_lease(&self, lease: H1Lease) {
+        self.return_h1(lease.key, lease.epoch, lease.sender);
+    }
+
+    pub(super) async fn dispatch_and_collect(
+        &self,
+        key: PoolKey,
+        proxy: Option<&Url>,
+        idempotent: bool,
+        build_req: impl Fn() -> Fallible<Request<Full<Bytes>>>,
+        max_bytes: usize,
+    ) -> Fallible<HttpResponse> {
+        let dispatched = self.dispatch_raw(key, proxy, idempotent, build_req).await?;
+        let collected = finish_response(dispatched.response, max_bytes).await?;
+        if let Some(lease) = dispatched.h1_lease {
+            // Return HTTP/1.1 connection only after the entire response body is drained.
+            self.return_h1_lease(lease);
+        }
+        Ok(collected)
     }
 
     fn evict(&self, key: &PoolKey) {

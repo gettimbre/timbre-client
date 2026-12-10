@@ -15,6 +15,8 @@ use crate::ring::{MarkerKind, TimelineMarker};
 use crate::source::{AbortToken, AudioSource};
 use crate::worker::{ActiveTrack, DecoderWorker, PreloadedTrack};
 
+const MAX_TIMED_RESIDUAL_SECS: u64 = 30;
+
 impl DecoderWorker {
     #[expect(
         clippy::too_many_arguments,
@@ -43,7 +45,7 @@ impl DecoderWorker {
         self.control
             .install_active_cancel(track_key, Arc::clone(&cancel_flag));
 
-        let Some((decoder, start_out_sample)) = self.open_and_seek_decoder(
+        let Some((decoder, start_out_sample, discard_out_frames)) = self.open_and_seek_decoder(
             track_key,
             source,
             start_offset_ms,
@@ -99,7 +101,7 @@ impl DecoderWorker {
             track_start_ring_frame: self.produced_ring_frames,
             decoder_origin_ms: origin_ms,
             generation_id,
-            discard_out_frames: 0,
+            discard_out_frames,
             fade_in_pos: 0,
             fade_in_len: 0,
             stitched_queue_gen: None,
@@ -126,7 +128,7 @@ impl DecoderWorker {
         origin_ms: u64,
         generation_id: u64,
         cancel_flag: &Arc<AtomicBool>,
-    ) -> Option<(TrackDecoder, u64)> {
+    ) -> Option<(TrackDecoder, u64, u64)> {
         let hint = source.container_hint().map(str::to_owned);
         let token = AbortToken::with_cancel(
             self.control.load_generation_ref(),
@@ -145,25 +147,38 @@ impl DecoderWorker {
             }
         };
 
+        let origin_out = ms_to_samples(origin_ms, self.output_sample_rate);
         let seek_delta_ms = start_offset_ms.saturating_sub(origin_ms);
-        let start_out_sample = if seek_delta_ms > 0 {
-            match decoder.seek_ms(seek_delta_ms) {
-                Ok(src_sample) => ms_to_samples(origin_ms, self.output_sample_rate).saturating_add(
-                    scale_frames_round(src_sample, self.output_sample_rate, decoder.sample_rate()),
-                ),
-                Err(err) => {
-                    if err.code != failures::SOURCE_ABORTED {
-                        self.control.clear_active_cancel();
-                        self.report_decode_error(track_key, generation_id, err.code);
-                        self.push_abort_marker(track_key, generation_id);
-                    }
-                    return None;
-                }
+        if seek_delta_ms == 0 {
+            return Some((decoder, origin_out, 0));
+        }
+        if !decoder.is_seekable() {
+            // Timed server streams (`X-Timbre-Start-Ms`) are non-seekable: drop
+            // container pre_skip inside the decoder first, then discard the
+            // residual `start_offset_ms - origin_ms` frames at the output rate.
+            let max_discard =
+                MAX_TIMED_RESIDUAL_SECS.saturating_mul(u64::from(self.output_sample_rate));
+            let residual = ms_to_samples(seek_delta_ms, self.output_sample_rate).min(max_discard);
+            return Some((decoder, origin_out.saturating_add(residual), residual));
+        }
+        match decoder.seek_ms(seek_delta_ms) {
+            Ok(src_sample) => {
+                let landed = origin_out.saturating_add(scale_frames_round(
+                    src_sample,
+                    self.output_sample_rate,
+                    decoder.sample_rate(),
+                ));
+                Some((decoder, landed, 0))
             }
-        } else {
-            ms_to_samples(origin_ms, self.output_sample_rate)
-        };
-        Some((decoder, start_out_sample))
+            Err(err) => {
+                if err.code != failures::SOURCE_ABORTED {
+                    self.control.clear_active_cancel();
+                    self.report_decode_error(track_key, generation_id, err.code);
+                    self.push_abort_marker(track_key, generation_id);
+                }
+                None
+            }
+        }
     }
 
     pub(crate) fn cmd_preload_next(

@@ -12,4 +12,5 @@ pub use client::{
     DEFAULT_CLIENT_LABEL, MAX_MEDIA_TRANSFER_BYTES, MEDIA_TRANSFER_TIMEOUT, TimbreApiBackend,
     TimbreApiConfig,
 };
+pub use endpoints_media::OpenedTimedStream;
 pub use events::{failures, log_events};

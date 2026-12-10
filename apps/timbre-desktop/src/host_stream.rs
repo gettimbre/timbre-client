@@ -2,7 +2,7 @@
 
 use crate::host::DesktopHost;
 use crate::playback_gate::{
-    ActiveStreamMeta, AudioEngineState, LoadTicket, OffsetTranscodeSpec, PlaybackGate,
+    ActiveStreamMeta, AudioEngineState, LoadTicket, OffsetTranscodeSpec, PlaybackGate, StreamMode,
 };
 use crate::range_source::HttpRangeMediaSource;
 use std::sync::{Arc, PoisonError};
@@ -60,12 +60,21 @@ impl DesktopHost {
                     track_key,
                     duration_ms: track.duration_ms,
                     origin_ms: 0,
-                    transcode: None,
+                    mode: StreamMode::Range,
                 },
             ));
         }
 
         let backend = backend_opt.ok_or_else(crate::events::failures::offline_only)?;
+        if track.id.is_remote() {
+            return self.open_remote_track_source(
+                server_id,
+                backend,
+                track,
+                track_key,
+                start_offset_ms,
+            );
+        }
         match backend.stream_decision(&track.id, &desktop_media_caps())? {
             StreamDecision::Direct { source } => {
                 let media = HttpRangeMediaSource::new(
@@ -89,7 +98,7 @@ impl DesktopHost {
                         track_key,
                         duration_ms,
                         origin_ms: 0,
-                        transcode: None,
+                        mode: StreamMode::Range,
                     },
                 ))
             }
@@ -127,7 +136,7 @@ impl DesktopHost {
                         track_key,
                         duration_ms,
                         origin_ms: chunk.actual_start_ms,
-                        transcode: Some(spec),
+                        mode: StreamMode::OffsetTranscode(spec),
                     },
                 ))
             }
@@ -165,6 +174,7 @@ impl DesktopHost {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         if !self.playback_gate.can_commit_load(ticket) || !self.has_active_server(&meta.server_id) {
+            meta.cancel_background_stream();
             return Ok(PlayTrackOutcome::Superseded);
         }
         let gen_id = commit_loaded_track_state(&mut guard, &self.playback_gate, request, meta)?;
@@ -177,7 +187,11 @@ impl DesktopHost {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         if guard.engine.preload_next_checked(request)? {
-            guard.preloaded_stream = Some(meta);
+            if let Some(prev) = guard.preloaded_stream.replace(meta) {
+                prev.cancel_background_stream();
+            }
+        } else {
+            meta.cancel_background_stream();
         }
         Ok(())
     }
@@ -204,7 +218,7 @@ impl DesktopHost {
                     track_key,
                     duration_ms: track.duration_ms,
                     origin_ms: 0,
-                    transcode: None,
+                    mode: StreamMode::Range,
                 },
             );
         }
@@ -212,6 +226,16 @@ impl DesktopHost {
         let Some(backend) = backend_opt else {
             return Ok(());
         };
+        if track.id.is_remote() {
+            let (req, meta) = self.open_remote_preload_source(
+                &server_id,
+                backend,
+                track,
+                track_key,
+                queue_generation,
+            )?;
+            return self.commit_preloaded_track(req, meta);
+        }
         match backend.stream_decision(&track.id, &desktop_media_caps())? {
             StreamDecision::Direct { source } => {
                 let media = HttpRangeMediaSource::new(
@@ -235,7 +259,7 @@ impl DesktopHost {
                         track_key,
                         duration_ms,
                         origin_ms: 0,
-                        transcode: None,
+                        mode: StreamMode::Range,
                     },
                 )
             }
@@ -273,7 +297,7 @@ impl DesktopHost {
                         track_key,
                         duration_ms,
                         origin_ms: chunk.actual_start_ms,
-                        transcode: Some(spec),
+                        mode: StreamMode::OffsetTranscode(spec),
                     },
                 )
             }
@@ -286,7 +310,7 @@ impl DesktopHost {
         track_key: u64,
         target_ms: u64,
     ) -> Fallible {
-        if !self.playback_gate.is_track_active(track_key) {
+        if track.id.is_remote() || !self.playback_gate.is_track_active(track_key) {
             return Ok(());
         }
         let (server_id, backend) = self.require_online_backend()?;
@@ -322,14 +346,16 @@ impl DesktopHost {
             replay_gain: track.replay_gain,
             duration_ms: track.duration_ms,
         })?;
-        guard.active_stream = Some(ActiveStreamMeta {
+        if let Some(prev) = guard.active_stream.replace(ActiveStreamMeta {
             server_id,
             track: track.clone(),
             track_key,
             duration_ms: track.duration_ms,
             origin_ms: chunk.actual_start_ms,
-            transcode: Some(spec),
-        });
+            mode: StreamMode::OffsetTranscode(spec),
+        }) {
+            prev.cancel_background_stream();
+        }
         Ok(())
     }
 }
@@ -347,8 +373,12 @@ pub(crate) fn commit_loaded_track_state(
         state.engine.pause();
     }
     let gen_id = state.engine.load_at_origin(request, meta.origin_ms)?;
-    state.active_stream = Some(meta);
-    state.preloaded_stream = None;
+    if let Some(prev) = state.active_stream.replace(meta) {
+        prev.cancel_background_stream();
+    }
+    if let Some(prev) = state.preloaded_stream.take() {
+        prev.cancel_background_stream();
+    }
     if !paused {
         state.engine.play();
     }

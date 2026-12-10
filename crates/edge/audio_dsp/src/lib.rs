@@ -8,6 +8,7 @@
 
 pub mod channels;
 mod decode;
+mod decode_mkv_opus;
 mod decode_opus;
 mod decode_symphonia;
 pub mod engine;
@@ -51,6 +52,6 @@ pub use ring::{
 };
 pub use sink::AudioSink;
 pub use source::{
-    AbortToken, AudioSource, FileSource, MemorySource, RandomAccessMedia, StreamSource,
-    StreamWriter,
+    AbortToken, AudioSource, DEFAULT_STREAM_BUFFER_BYTES, FileSource, MemorySource,
+    RandomAccessMedia, StreamSource, StreamWriter,
 };

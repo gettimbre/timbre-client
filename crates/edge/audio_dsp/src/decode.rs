@@ -1,22 +1,31 @@
-//! Unified track decoder dispatching Ogg Opus to `opus-pure` and all other
-//! supported formats to `symphonia`.
+//! Unified track decoder dispatching Ogg Opus and Matroska/WebM Opus to
+//! `opus-pure` and all other supported formats to `symphonia`.
 
 use symphonia::core::audio::Channels;
+use symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS;
+use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::{FormatOptions, TrackType};
+use symphonia::core::io::{MediaSource, MediaSourceStream, MediaSourceStreamOptions};
+use symphonia::core::meta::MetadataOptions;
 use timbre_client_kernel::Fallible;
 
+use crate::decode_mkv_opus::MkvOpusTrackDecoder;
 use crate::decode_opus::OpusTrackDecoder;
 use crate::decode_symphonia::SymphoniaTrackDecoder;
+use crate::events::failures;
 use crate::ogg_opus::is_ogg_opus;
 use crate::source::AbortableSource;
+use crate::symphonia_seek::{map_sym_probe_err, normalize_container_hint};
 
 /// Unified streaming audio decoder yielding interleaved `f32` PCM frames.
 pub(crate) enum TrackDecoder {
     Opus(Box<OpusTrackDecoder>),
+    MkvOpus(Box<MkvOpusTrackDecoder>),
     Symphonia(SymphoniaTrackDecoder),
 }
 
 impl TrackDecoder {
-    /// Sniff `source` and open either the `opus-pure` Ogg Opus decoder or Symphonia.
+    /// Sniff `source` and open Ogg Opus, Matroska/WebM Opus, or Symphonia.
     pub(crate) fn open(
         mut source: AbortableSource,
         container_hint: Option<&str>,
@@ -24,9 +33,38 @@ impl TrackDecoder {
         if is_ogg_opus(&mut source)? {
             return Ok(Self::Opus(Box::new(OpusTrackDecoder::open(source)?)));
         }
-        Ok(Self::Symphonia(SymphoniaTrackDecoder::open(
-            source,
-            container_hint,
+        let seekable = source.is_seekable();
+        let mss = MediaSourceStream::new(Box::new(source), MediaSourceStreamOptions::default());
+        let mut hint = Hint::new();
+        if let Some(ext) = container_hint.and_then(normalize_container_hint) {
+            hint.with_extension(ext);
+        }
+        let format = symphonia::default::get_probe()
+            .probe(
+                &hint,
+                mss,
+                FormatOptions::default(),
+                MetadataOptions::default(),
+            )
+            .map_err(map_sym_probe_err)?;
+        let track = format
+            .default_track(TrackType::Audio)
+            .ok_or_else(|| failures::unsupported("container has no audio track"))?
+            .clone();
+        let params = track
+            .codec_params
+            .as_ref()
+            .and_then(|cp| cp.audio())
+            .ok_or_else(|| failures::unsupported("default track is not audio"))?
+            .clone();
+
+        if params.codec == CODEC_ID_OPUS {
+            return Ok(Self::MkvOpus(Box::new(MkvOpusTrackDecoder::from_probed(
+                format, &track, &params, seekable,
+            )?)));
+        }
+        Ok(Self::Symphonia(SymphoniaTrackDecoder::from_probed(
+            format, &track, &params, seekable,
         )?))
     }
 
@@ -34,6 +72,7 @@ impl TrackDecoder {
     pub(crate) const fn sample_rate(&self) -> u32 {
         match self {
             Self::Opus(_) => OpusTrackDecoder::sample_rate(),
+            Self::MkvOpus(_) => MkvOpusTrackDecoder::sample_rate(),
             Self::Symphonia(dec) => dec.sample_rate(),
         }
     }
@@ -42,6 +81,7 @@ impl TrackDecoder {
     pub(crate) const fn channels(&self) -> u8 {
         match self {
             Self::Opus(dec) => dec.channels(),
+            Self::MkvOpus(dec) => dec.channels(),
             Self::Symphonia(dec) => dec.channels(),
         }
     }
@@ -49,8 +89,17 @@ impl TrackDecoder {
     /// Explicit Symphonia channel speaker layout when available (`None` for SMPTE-ordered Opus).
     pub(crate) const fn channel_layout(&self) -> Option<&Channels> {
         match self {
-            Self::Opus(_) => None,
+            Self::Opus(_) | Self::MkvOpus(_) => None,
             Self::Symphonia(dec) => Some(dec.channel_layout()),
+        }
+    }
+
+    /// Whether the underlying container source supports in-place byte seeks.
+    pub(crate) fn is_seekable(&self) -> bool {
+        match self {
+            Self::Opus(dec) => dec.is_seekable(),
+            Self::MkvOpus(dec) => dec.is_seekable(),
+            Self::Symphonia(dec) => dec.is_seekable(),
         }
     }
 
@@ -58,6 +107,7 @@ impl TrackDecoder {
     pub(crate) const fn total_samples(&self) -> Option<u64> {
         match self {
             Self::Opus(dec) => dec.total_samples(),
+            Self::MkvOpus(dec) => dec.total_samples(),
             Self::Symphonia(dec) => dec.total_samples(),
         }
     }
@@ -77,6 +127,7 @@ impl TrackDecoder {
     pub(crate) fn seek_ms(&mut self, target_ms: u64) -> Fallible<u64> {
         match self {
             Self::Opus(dec) => dec.seek_ms(target_ms),
+            Self::MkvOpus(dec) => dec.seek_ms(target_ms),
             Self::Symphonia(dec) => dec.seek_ms(target_ms),
         }
     }
@@ -87,6 +138,7 @@ impl TrackDecoder {
     pub(crate) fn read_next_pcm(&mut self, out: &mut Vec<f32>) -> Fallible<bool> {
         match self {
             Self::Opus(dec) => dec.read_next_pcm(out),
+            Self::MkvOpus(dec) => dec.read_next_pcm(out),
             Self::Symphonia(dec) => dec.read_next_pcm(out),
         }
     }

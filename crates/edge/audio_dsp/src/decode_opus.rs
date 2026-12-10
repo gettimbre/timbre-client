@@ -25,13 +25,13 @@ const MAX_CONSECUTIVE_ERRORS: u32 = 64;
 const MAX_SKIPPED_PAGES: u32 = 1024;
 const MAX_PACKET_BYTES: usize = 16 * 1024 * 1024;
 
-enum CoreDecoder {
+pub(crate) enum CoreDecoder {
     Standard { dec: Box<OpusDecoder>, gain: f32 },
     Multistream { dec: OpusMSDecoder, gain: f32 },
 }
 
 impl CoreDecoder {
-    fn from_head(head: ParsedOpusHead) -> Fallible<Self> {
+    pub(crate) fn from_head(head: ParsedOpusHead) -> Fallible<Self> {
         let gain = opus_output_gain_linear(head.output_gain_q8);
         if head.mapping_family == 0 {
             let dec = OpusDecoder::new(OPUS_RATE_I32, usize::from(head.channels))
@@ -51,7 +51,7 @@ impl CoreDecoder {
         }
     }
 
-    fn decode(
+    pub(crate) fn decode(
         &mut self,
         packet: &[u8],
         channels: usize,
@@ -155,6 +155,10 @@ impl OpusTrackDecoder {
 
     pub(crate) const fn total_samples(&self) -> Option<u64> {
         self.total_samples_48k
+    }
+
+    pub(crate) fn is_seekable(&self) -> bool {
+        self.source.is_seekable()
     }
 
     /// Seek to `target_ms`, returning the exact `actual_start_sample` at 48 kHz.
