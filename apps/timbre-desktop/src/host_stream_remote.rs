@@ -45,7 +45,8 @@ pub(crate) fn container_hint_from_mime(mime: &str) -> Option<String> {
         "audio/ogg" | "application/ogg" | "audio/opus" => "ogg",
         "audio/mpeg" | "audio/mp3" => "mp3",
         "audio/flac" | "audio/x-flac" => "flac",
-        "audio/mp4" | "audio/m4a" | "audio/x-m4a" | "audio/aac" => "m4a",
+        "audio/mp4" | "audio/m4a" | "audio/x-m4a" => "m4a",
+        "audio/aac" | "audio/aacp" => "aac",
         "audio/wav" | "audio/x-wav" => "wav",
         "audio/aiff" | "audio/x-aiff" => "aiff",
         _ => return None,
@@ -188,7 +189,10 @@ pub(crate) fn open_timed_track_source(
         Arc::new(move || cancel_check.load(Ordering::Acquire)),
         consumer,
     )?;
-    let hint = container_hint_from_mime(&opened.content_type).or_else(|| track.container.clone());
+    let hint = opened
+        .container
+        .or_else(|| container_hint_from_mime(&opened.content_type))
+        .or_else(|| track.container.clone());
     Ok((
         LoadTrack {
             track_key,

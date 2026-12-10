@@ -40,10 +40,10 @@ pub(crate) fn normalize_container_hint(hint: &str) -> Option<&'static str> {
         "wav" | "wave" | "riff" => Some("wav"),
         "aiff" | "aif" => Some("aiff"),
         "caf" => Some("caf"),
-        "mp4" | "m4a" | "isomp4" | "alac" => Some("m4a"),
+        "mp4" | "m4a" | "fmp4" | "isomp4" | "alac" => Some("m4a"),
         "ogg" | "oga" | "vorbis" => Some("ogg"),
         "mkv" | "mka" | "webm" => Some("mkv"),
-        "aac" | "adts" => Some("aac"),
+        "aac" | "adts" | "aacp" => Some("aac"),
         _ => None,
     }
 }

@@ -23,6 +23,8 @@ pub struct OpenedTimedStream {
     pub actual_start_ms: u64,
     /// Media MIME type reported by `Content-Type`.
     pub content_type: String,
+    /// Optional explicit container hint reported by `X-Timbre-Container`.
+    pub container: Option<String>,
 }
 
 impl TimbreApiBackend {
@@ -222,9 +224,15 @@ impl TimbreApiBackend {
                     .header("content-type")
                     .unwrap_or("application/octet-stream")
                     .to_owned();
+                let container = resp
+                    .header("x-timbre-container")
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
                 Ok(OpenedTimedStream {
                     actual_start_ms,
                     content_type,
+                    container,
                 })
             }
         }
