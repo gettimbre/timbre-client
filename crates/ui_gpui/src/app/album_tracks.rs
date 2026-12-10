@@ -7,12 +7,13 @@ use crate::app::actions_playback::TrackListSource;
 use crate::app::ellipsis::EllipsisExt;
 use crate::app::state::format_duration_ms;
 use crate::app::widgets::{
-    borderless_icon_button, favorite_icon_button, render_equalizer_bars, with_tnum,
+    borderless_icon_button, favorite_icon_button, render_equalizer_bars, render_meta_chip,
+    with_tnum,
 };
 use crate::icons::Icon;
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, ElementId, FontWeight, div, prelude::*, px};
-use timbre_client_kernel::{Album, PlaybackState, Track, TrackId};
+use timbre_client_kernel::{Album, PlaybackState, Track, TrackId, Unavailability};
 
 const TRACK_ROW_GROUP: &str = "track-row-grp";
 
@@ -96,6 +97,8 @@ impl TimbreApp {
                 is_active,
                 is_fav,
                 14.0,
+                None,
+                None,
                 tokens,
                 cx,
             ))
@@ -135,9 +138,12 @@ pub(crate) fn render_secondary_track_row(
         .is_some_and(|t| t.id == track.id);
     let playing = app.state.playback.playback_state == PlaybackState::Playing;
     let is_fav = app.state.catalog.is_track_favorite(&track.id);
+    let provider_badge = app.state.sources.provider_badge_label(&track.id);
+    let unavailability = app.state.sources.track_availability(&track.id);
     let num = u32::try_from(idx + 1).unwrap_or(u32::MAX);
 
     track_row_shell((ids.row, idx), is_active, tokens)
+        .when(unavailability.is_some(), |row| row.opacity(0.55))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.action_play_source(source, idx, false, cx);
         }))
@@ -148,6 +154,8 @@ pub(crate) fn render_secondary_track_row(
             is_active,
             is_fav,
             13.5,
+            provider_badge.as_deref(),
+            unavailability,
             tokens,
             cx,
         ))
@@ -211,12 +219,18 @@ fn track_row_leading(is_active: bool, playing: bool, num: u32, tokens: &ThemeTok
         .into_any_element()
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "renders track title, optional remote source/availability badges, and inline favorite button"
+)]
 fn track_title_with_heart(
     heart_id: impl Into<ElementId>,
     track: &Track,
     is_active: bool,
     is_fav: bool,
     title_px: f32,
+    provider_badge: Option<&str>,
+    unavailability: Option<Unavailability>,
     tokens: &ThemeTokens,
     cx: &mut Context<TimbreApp>,
 ) -> AnyElement {
@@ -253,6 +267,12 @@ fn track_title_with_heart(
                 })
                 .child_ellipsis(track.title.clone()),
         )
+        .when_some(provider_badge, |row, label| {
+            row.child(render_meta_chip(label.to_owned(), false, tokens))
+        })
+        .when_some(unavailability, |row, reason| {
+            row.child(render_meta_chip(reason.badge_label(), true, tokens))
+        })
         .child(inline_heart.on_click(cx.listener(move |this, _, _, cx| {
             cx.stop_propagation();
             this.action_toggle_track_favorite(&tid_fav, cx);

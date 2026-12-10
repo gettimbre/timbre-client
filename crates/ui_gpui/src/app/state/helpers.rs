@@ -21,6 +21,8 @@ pub enum NavSection {
     Favorites,
     /// User playlists.
     Playlists,
+    /// External provider sources (shown conditionally when configured on server).
+    Sources,
 }
 
 impl NavSection {
@@ -44,10 +46,11 @@ impl NavSection {
             Self::Folders => "Folders",
             Self::Favorites => "Favorites",
             Self::Playlists => "Playlists",
+            Self::Sources => "Sources",
         }
     }
 
-    /// 0-based row index inside [`Self::SIDEBAR`], or `None` for [`Self::Search`].
+    /// 0-based row index inside the primary sidebar list, or `None` for [`Self::Search`].
     pub const fn sidebar_index(self) -> Option<usize> {
         match self {
             Self::Albums => Some(0),
@@ -56,6 +59,7 @@ impl NavSection {
             Self::Folders => Some(3),
             Self::Favorites => Some(4),
             Self::Playlists => Some(5),
+            Self::Sources => Some(6),
             Self::Search => None,
         }
     }
@@ -79,6 +83,8 @@ pub enum Route {
     Favorites,
     /// User playlists list + detail stage.
     Playlists,
+    /// External provider connections and remote collections browser.
+    Sources,
     /// Dedicated local instant search (`Ctrl/Cmd+K`).
     Search,
 }
@@ -99,6 +105,7 @@ impl Route {
             NavSection::Folders => Self::Folders,
             NavSection::Favorites => Self::Favorites,
             NavSection::Playlists => Self::Playlists,
+            NavSection::Sources => Self::Sources,
             NavSection::Search => Self::Search,
         }
     }
@@ -112,6 +119,7 @@ impl Route {
             Self::Folders => NavSection::Folders,
             Self::Favorites => NavSection::Favorites,
             Self::Playlists => NavSection::Playlists,
+            Self::Sources => NavSection::Sources,
             Self::Search => NavSection::Search,
         }
     }

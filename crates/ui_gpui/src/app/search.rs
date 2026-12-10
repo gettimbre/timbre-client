@@ -6,7 +6,7 @@ use crate::app::TimbreApp;
 use crate::app::layout::content_card_inner_width;
 use crate::app::motion::motion_wrap_flow;
 use crate::app::search_results::ensure_cached_search;
-use crate::app::state::SearchFilter;
+use crate::app::state::{SearchFilter, SearchScope};
 use crate::app::surface::card_page_header;
 use crate::app::widgets::{borderless_icon_button, secondary_button, section_heading, text_tab};
 use crate::icons::{Icon, icon};
@@ -32,9 +32,18 @@ impl TimbreApp {
 
         let page_header = card_page_header("Search", None, None, tokens);
         let search_box = self.render_search_box(&trimmed, window, tokens, cx);
-        let filter_tabs = self.render_search_tabs(tokens, cx);
+        let scope_tabs = self.render_search_scope_tabs(tokens, cx);
+        let remote_provider = match &self.state.sources.search_scope {
+            SearchScope::Library => None,
+            SearchScope::Provider(pid) => Some(pid.clone()),
+        };
+        let filter_tabs = remote_provider
+            .is_none()
+            .then(|| self.render_search_tabs(tokens, cx));
 
-        let raw_body = if trimmed.is_empty() && !has_filter {
+        let raw_body = if let Some(pid) = remote_provider.as_deref() {
+            self.render_remote_search_body(pid, &trimmed, tokens, cx)
+        } else if trimmed.is_empty() && !has_filter {
             self.render_search_suggested(tokens, cx)
         } else {
             self.render_search_results(&trimmed, window, tokens, cx)
@@ -75,7 +84,8 @@ impl TimbreApp {
                             .flex_col()
                             .gap(px(16.0))
                             .child(search_box)
-                            .child(filter_tabs)
+                            .when_some(scope_tabs, gpui::ParentElement::child)
+                            .when_some(filter_tabs, gpui::ParentElement::child)
                             .child(body),
                     ),
             ))
@@ -137,6 +147,7 @@ impl TimbreApp {
                         let was_non_empty = !this.state.search_query.trim().is_empty();
                         this.state.search_query.clear();
                         this.state.catalog.cached_search = None;
+                        this.state.sources.clear_remote_search();
                         this.search_input
                             .update(cx, |input, cx| input.set_value("", cx));
                         if was_non_empty {

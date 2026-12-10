@@ -326,6 +326,13 @@ impl TimbreApp {
             self.state.catalog.folder_roots.clear();
             self.state.current_folder.clear();
             self.state.folder_history.clear();
+            self.state.sources.providers.clear();
+            self.state.sources.reconcile_with_providers();
+            if self.state.route == crate::app::state::Route::Sources {
+                let _ = self
+                    .state
+                    .apply_route(crate::app::state::Route::Albums { detail: None });
+            }
         }
         self.state.connection.last_sync = session.sync;
         self.state.connection.saved_servers = self.host.saved_servers();

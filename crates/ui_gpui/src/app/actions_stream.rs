@@ -3,11 +3,13 @@
 
 use crate::app::TimbreApp;
 use crate::app::actions_playback::unix_now_ms;
+use crate::app::expand_sheet::ExpandSheetView;
 use crate::failures::STREAM_FALLBACK;
 use crate::log_events::STREAM_FALLBACK_STATE;
 use crate::views::empty_lyrics_engine;
-use gpui::Context;
+use gpui::{Context, ScrollStrategy, Window, point, px};
 use std::sync::Arc;
+use std::time::Instant;
 use timbre_client_core::{LyricsEngine, RecoveryContext, RecoveryRouter, RecoverySurface};
 use timbre_client_kernel::{ClientFailure, Level, LogValue, RecoveryKind, TrackId};
 
@@ -108,5 +110,73 @@ impl TimbreApp {
                 let _ = host.submit_scrobble(&track_id, ts);
             })
             .detach();
+    }
+
+    /// Clear all server-scoped playback, queue, lyrics, art cache, and catalog
+    /// state while advancing `session_epoch`. Used by sign-out, explicit server
+    /// switch, and onboarding reconnect onto a different server profile.
+    pub(crate) fn teardown_server_state(
+        &mut self,
+        mut window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        let _ = self.host.stop();
+        self.host.set_stopped_clock(0, 0);
+        self.playback.queue_mut().set_queue(Vec::new(), None, 1);
+        self.playback.clear_active_track();
+        self.clear_lyrics_leaves(0, cx);
+        self.state.reset_server_data();
+        self.scrubber
+            .update(cx, |v, cx| v.set_pending_position_ms(None, cx));
+        self.sync_clock_labels(0, 0, cx);
+        self.credential_input.update(cx, |input, cx| {
+            input.set_value("", cx);
+            input.configure("Device key (tbk_...)", true, cx);
+        });
+        self.search_input
+            .update(cx, |input, cx| input.set_value("", cx));
+        self.new_playlist_input
+            .update(cx, |input, cx| input.set_value("", cx));
+        self.provider_link_input
+            .update(cx, |input, cx| input.set_value("", cx));
+        for handle in [
+            &self.album_grid_scroll,
+            &self.artists_scroll,
+            &self.tracks_scroll,
+            &self.playlist_scroll,
+            &self.folders_scroll,
+            &self.queue_scroll,
+        ] {
+            handle.scroll_to_item(0, ScrollStrategy::Top);
+        }
+        self.smooth_scrolls.cancel_all();
+        let zero = point(px(0.0), px(0.0));
+        for handle in [
+            &self.album_detail_scroll,
+            &self.artist_detail_scroll,
+            &self.search_scroll,
+            &self.sources_scroll,
+            &self.favorites_scroll,
+            &self.playlists_list_scroll,
+            &self.settings_devices_scroll,
+        ] {
+            handle.set_offset(zero);
+        }
+        self.art_cache.update(cx, |cache, cx| {
+            cache.clear_and_drop_in(window.as_deref_mut(), cx);
+        });
+        if let Some(win) = window {
+            self.focus.focus(win);
+        }
+        self.expand_sheet.update(cx, ExpandSheetView::snap_closed);
+        self.expand_lyrics.update(cx, |v, _| v.clear_intro());
+        self.sync_sidebar_rail(Instant::now(), cx);
+        self.sync_leaf_views(cx);
+        cx.notify();
+    }
+
+    /// Full local teardown from a window callback (sign-out or switch server).
+    pub(crate) fn teardown_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.teardown_server_state(Some(window), cx);
     }
 }

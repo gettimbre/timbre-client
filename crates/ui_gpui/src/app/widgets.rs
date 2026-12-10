@@ -177,3 +177,28 @@ pub(crate) fn empty_stage(label: &'static str, tokens: &ThemeTokens) -> AnyEleme
         .child(label)
         .into_any_element()
 }
+
+/// Quiet `10.5px` inline metadata chip used for remote provider badges and
+/// dynamic unavailability labels (`Unlinked`, `Offline`, `DRM`, `Removed`).
+pub(crate) fn render_meta_chip(
+    label: impl Into<SharedString>,
+    muted_warn: bool,
+    tokens: &ThemeTokens,
+) -> AnyElement {
+    let fg = if muted_warn {
+        tokens.ink_secondary
+    } else {
+        tokens.ink_faint
+    };
+    div()
+        .flex_shrink_0()
+        .px(px(6.0))
+        .py(px(1.5))
+        .rounded(px(4.0))
+        .bg(tokens.control_fill)
+        .text_size(px(10.5))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(fg)
+        .child(label.into())
+        .into_any_element()
+}

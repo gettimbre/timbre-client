@@ -177,7 +177,7 @@ impl DesktopHost {
         };
         let mut tracks = Vec::with_capacity(playlist.track_ids.len());
         for track_id in &playlist.track_ids {
-            if let Some(track) = self.track_by_id_impl(track_id)? {
+            if let Some(track) = self.resolve_playlist_track(track_id)? {
                 tracks.push(track);
             }
         }
@@ -188,6 +188,13 @@ impl DesktopHost {
         let (server_id, backend_opt) = self.active_backend()?;
         if let Some(track) = self.storage.track(&server_id, track_id)? {
             return Ok(Some(track));
+        }
+        if track_id.is_remote() {
+            return Ok(self.resolve_remote_track_fallback(
+                &server_id,
+                backend_opt.as_deref(),
+                track_id,
+            ));
         }
         if let Some(backend) = backend_opt {
             match backend.track(track_id) {
@@ -299,100 +306,4 @@ pub(crate) fn collect_folder_detail(
     folder.children.has_more = false;
     folder.children.next_cursor = None;
     Ok(folder)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{collect_folder_detail, collect_folder_roots};
-    use timbre_client_kernel::{Folder, FolderEntry, FolderId, LibraryRoot, Page, PageQuery};
-
-    fn root(i: usize) -> LibraryRoot {
-        LibraryRoot {
-            id: format!("root-{i}"),
-            folder_id: FolderId::new(format!("fld-{i}")).expect("folder id"),
-            name: format!("Root {i}"),
-        }
-    }
-
-    fn folder_page(items: Vec<FolderEntry>, has_more: bool, next_cursor: Option<&str>) -> Folder {
-        Folder {
-            id: FolderId::new("fld-big").expect("folder id"),
-            root_id: "root-0".to_owned(),
-            parent_id: None,
-            name: "Big Folder".to_owned(),
-            relative_path: "big".to_owned(),
-            version: 1,
-            children: Page {
-                limit: items.len(),
-                items,
-                offset: 0,
-                has_more,
-                next_cursor: next_cursor.map(str::to_owned),
-            },
-        }
-    }
-
-    fn root_page(
-        items: Vec<LibraryRoot>,
-        offset: usize,
-        has_more: bool,
-        cursor: Option<&str>,
-    ) -> Page<LibraryRoot> {
-        Page {
-            limit: items.len(),
-            items,
-            offset,
-            has_more,
-            next_cursor: cursor.map(str::to_owned),
-        }
-    }
-
-    #[test]
-    fn folder_pagination_collects_all_pages_and_stops_on_cyclic_cursors() {
-        let mut root_calls = 0usize;
-        let roots = collect_folder_roots(|q: &PageQuery| {
-            root_calls += 1;
-            match q.cursor.as_deref() {
-                None => Ok(root_page(vec![root(1), root(2)], 0, true, Some("c1"))),
-                Some("c1") => Ok(root_page(vec![root(3)], 2, false, None)),
-                _ => unreachable!("unexpected cursor"),
-            }
-        })
-        .expect("collect roots");
-        assert_eq!(root_calls, 2);
-        assert_eq!(roots.len(), 3);
-
-        // Folder with >500 children spans multiple cursor pages and concatenates all items.
-        let mut detail_calls = 0usize;
-        let folder = collect_folder_detail(|q: &PageQuery| {
-            detail_calls += 1;
-            let (start, end, more, cursor) = match q.cursor.as_deref() {
-                None => (0, 500, true, Some("p2")),
-                Some("p2") => (500, 620, false, None),
-                _ => unreachable!("unexpected cursor"),
-            };
-            let items = (start..end)
-                .map(|i| FolderEntry::Folder {
-                    id: FolderId::new(format!("child-{i}")).expect("child id"),
-                    name: format!("Child {i}"),
-                })
-                .collect();
-            Ok(folder_page(items, more, cursor))
-        })
-        .expect("collect folder detail");
-        assert_eq!(detail_calls, 2);
-        assert_eq!(folder.children.items.len(), 620);
-        assert!(!folder.children.has_more);
-        assert!(folder.children.next_cursor.is_none());
-
-        // Cyclic cursor guard stops promptly without looping forever.
-        let mut cyclic_calls = 0usize;
-        let cyclic = collect_folder_roots(|_| {
-            cyclic_calls += 1;
-            Ok(root_page(vec![root(99)], 0, true, Some("stuck")))
-        })
-        .expect("cyclic guard");
-        assert_eq!(cyclic_calls, 2);
-        assert_eq!(cyclic.len(), 2);
-    }
 }

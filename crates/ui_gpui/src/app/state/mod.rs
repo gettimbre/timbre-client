@@ -5,6 +5,7 @@ pub mod catalog;
 mod format;
 mod helpers;
 pub mod selection;
+pub mod sources;
 mod substates;
 
 pub use catalog::{
@@ -19,6 +20,7 @@ pub use helpers::{
     AlbumFilter, NavSection, Route, SearchFilter, ShortcutAction, TrackSort, resolve_shortcut,
 };
 pub use selection::{LoadPhase, Selection};
+pub use sources::{ActiveLinkFlow, RELINK_TOAST_COOLDOWN, SearchScope, SourcesUiState};
 pub(crate) use substates::SmoothScrollStates;
 pub use substates::{ConnectionState, PendingTlsPrompt, PlaybackUiState, RecoveryUiState};
 
@@ -99,6 +101,8 @@ pub struct AppViewState {
     pub playback: PlaybackUiState,
     /// Recovery surfaces and dialogs.
     pub recovery: RecoveryUiState,
+    /// External providers, remote search, and live track-availability state.
+    pub sources: SourcesUiState,
     /// Signals `TimbreApp::render` to restore root `FocusHandle` for shortcuts.
     pub needs_root_focus: bool,
 }
@@ -135,6 +139,7 @@ impl Default for AppViewState {
             connection: ConnectionState::default(),
             playback: PlaybackUiState::default(),
             recovery: RecoveryUiState::default(),
+            sources: SourcesUiState::default(),
             needs_root_focus: false,
         }
     }
@@ -227,6 +232,18 @@ impl AppViewState {
         (!onboarding_mounted && (server_url_focused || credential_focused))
             || (!search_mounted && search_focused)
             || (!playlist_mounted && playlist_focused)
+    }
+
+    /// Detect when the provider-link input retains focus after its form unmounted.
+    pub fn has_stranded_link_input_focus(&self, link_focused: bool) -> bool {
+        let mounted = self.connection.connected_server.is_some()
+            && !self.expand_open
+            && !self.settings_open
+            && self.recovery.full_page.is_none()
+            && self.recovery.tls_prompt.is_none()
+            && self.route == Route::Sources
+            && self.sources.active_link_needs_input();
+        link_focused && !mounted
     }
 
     /// Compute the active [`SphereMode`] from operational and recovery state.

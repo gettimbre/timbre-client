@@ -59,8 +59,18 @@ impl TimbreApp {
         start_ms: u64,
         cx: &mut Context<Self>,
     ) {
+        self.play_or_hydrate_track_id_mode(track_id, start_ms, false, cx);
+    }
+
+    pub(crate) fn play_or_hydrate_track_id_mode(
+        &mut self,
+        track_id: TrackId,
+        start_ms: u64,
+        auto_advance: bool,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(track) = self.resolve_track_local(&track_id) {
-            self.start_playback_of_track(track, start_ms, cx);
+            self.start_playback_of_track_mode(track, start_ms, auto_advance, cx);
             return;
         }
         let expected_id = track_id.clone();
@@ -82,7 +92,7 @@ impl TimbreApp {
                             app.state.catalog.queue_tracks.push(track.clone());
                             app.state.catalog.cached_queue_rows = None;
                         }
-                        app.start_playback_of_track(track, start_ms, cx);
+                        app.start_playback_of_track_mode(track, start_ms, auto_advance, cx);
                     }
                     Ok(None) => {}
                     Err(err) => app.route_failure(&err, cx),
@@ -119,6 +129,7 @@ impl TimbreApp {
         self.playback.clear_pending_preload();
         self.host
             .set_queue_generation(self.playback.queue().generation_id());
+        self.state.sources.reset_drm_skip_budget();
         self.play_or_hydrate_track_id(track_id, 0, cx);
         self.sync_play_queue_remote(cx);
         self.persist_ui_prefs();

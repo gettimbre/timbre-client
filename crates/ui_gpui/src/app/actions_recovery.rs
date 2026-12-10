@@ -9,7 +9,7 @@ use gpui::{Context, Window};
 use std::sync::Arc;
 use std::time::Instant;
 use timbre_client_core::{RecoveryAction, RecoveryRouter};
-use timbre_client_kernel::{AuthMode, ClientFailure, Level, LogValue, PlaybackState};
+use timbre_client_kernel::{AuthMode, ClientFailure, Level, LogValue, PlaybackState, RecoveryKind};
 
 impl TimbreApp {
     /// Run `work` on GPUI's background executor and apply the result only if
@@ -237,6 +237,12 @@ impl TimbreApp {
     }
 
     pub(crate) fn route_failure(&mut self, failure: &ClientFailure, cx: &mut Context<Self>) {
+        if failure.recovery == RecoveryKind::ProviderAuthRequired {
+            if !self.state.sources.should_show_relink_toast(Instant::now()) {
+                return;
+            }
+            self.action_refresh_providers(cx);
+        }
         let fallback_url = self
             .state
             .connection

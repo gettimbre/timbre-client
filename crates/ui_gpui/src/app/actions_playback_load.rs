@@ -8,7 +8,9 @@ use crate::log_events::STREAM_FALLBACK_STATE;
 use gpui::Context;
 use std::time::Instant;
 use timbre_client_core::{RecoveryAction, ToastRecovery};
-use timbre_client_kernel::{AlbumId, Fallible, Level, LogValue, PlaybackState, SphereMode, Track};
+use timbre_client_kernel::{
+    AlbumId, Fallible, Level, LogValue, PlaybackState, RecoveryKind, SphereMode, Track,
+};
 
 impl TimbreApp {
     pub(crate) fn action_retry_lossless(&mut self, cx: &mut Context<Self>) {
@@ -31,6 +33,17 @@ impl TimbreApp {
         &mut self,
         track: Track,
         start_ms: u64,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.sources.reset_drm_skip_budget();
+        self.start_playback_of_track_mode(track, start_ms, false, cx);
+    }
+
+    pub(crate) fn start_playback_of_track_mode(
+        &mut self,
+        track: Track,
+        start_ms: u64,
+        auto_advance: bool,
         cx: &mut Context<Self>,
     ) {
         if self.state.connection.offline_mode
@@ -65,7 +78,9 @@ impl TimbreApp {
         self.state.playback.engine_has_track = false;
         self.state.playback.pending_toggle = None;
         self.state.playback.elapsed_secs = start_ms / 1_000;
-        self.state.clear_toast();
+        if !auto_advance {
+            self.state.clear_toast();
+        }
         self.state.playback.playback_state = PlaybackState::Buffering;
 
         // Clear previous track lyrics synchronously before async fetch starts.
@@ -98,8 +113,18 @@ impl TimbreApp {
                         app.state.playback.pending_toggle = None;
                         app.state.playback.playback_state = PlaybackState::Stopped;
                         app.route_failure(&err, cx);
+                        if auto_advance
+                            && err.recovery == RecoveryKind::ClientDrm
+                            && app
+                                .state
+                                .sources
+                                .consume_drm_skip(app.playback.queue().len())
+                        {
+                            app.action_next_track(true, cx);
+                        }
                     }
                     Ok(PlayTrackOutcome::Started { .. }) => {
+                        app.state.sources.reset_drm_skip_budget();
                         app.state.playback.engine_has_track = true;
                         if app.state.playback.playback_state == PlaybackState::Paused {
                             app.host.pause();

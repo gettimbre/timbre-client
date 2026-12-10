@@ -44,9 +44,13 @@ impl DesktopHost {
         let backend =
             self.build_backend(&server_id, &params.base_url, params.credential.clone())?;
         let auth_me = backend.auth_me()?;
-        let has_entities = backend
-            .capabilities()
-            .is_ok_and(|c| c.modules.iter().any(|m| m == "entities"));
+        let caps = backend.capabilities().ok();
+        let has_entities = caps
+            .as_ref()
+            .is_some_and(|c| c.modules.iter().any(|m| m == "entities"));
+        let has_providers = caps
+            .as_ref()
+            .is_some_and(|c| c.modules.iter().any(|m| m == "providers"));
 
         let server = SavedServer {
             server_id: server_id.clone(),
@@ -96,6 +100,7 @@ impl DesktopHost {
             outbox,
             initial_high_seq,
             has_entities,
+            has_providers,
         );
         if merged_new_ops > 0 {
             self.outbox_flusher.enqueue(server_id.clone());
@@ -135,6 +140,7 @@ impl DesktopHost {
         mut outbox: timbre_client_core::OutboxQueue,
         initial_high_seq: u64,
         has_entities: bool,
+        has_providers: bool,
     ) -> usize {
         let server_id = server.server_id.clone();
         let mut guard = self.session.write().unwrap_or_else(PoisonError::into_inner);
@@ -166,6 +172,7 @@ impl DesktopHost {
             backend: Some(backend),
             outbox: Mutex::new(outbox),
             has_entities,
+            has_providers,
         });
         merged
     }
@@ -219,6 +226,7 @@ impl DesktopHost {
                 backend: None,
                 outbox: Mutex::new(outbox),
                 has_entities: false,
+                has_providers: false,
             });
         }
         let offline_track_count = self.storage.offline_track_count(server_id).unwrap_or(0);

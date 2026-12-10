@@ -17,6 +17,8 @@ mod actions_playback_load;
 mod actions_poll;
 mod actions_queue;
 mod actions_recovery;
+mod actions_sources;
+mod actions_sources_items;
 mod actions_stream;
 mod album_detail;
 mod album_tracks;
@@ -39,6 +41,7 @@ mod favorites;
 mod folders;
 mod hero_flight;
 mod init;
+mod init_inputs;
 mod init_leaves;
 pub mod layout;
 pub mod motion;
@@ -47,7 +50,9 @@ mod playlists;
 mod playlists_header;
 mod recovery;
 mod recovery_tls;
+mod remote_item_row;
 mod search;
+mod search_remote;
 pub mod search_results;
 mod search_suggest;
 mod settings;
@@ -55,6 +60,8 @@ mod shortcuts;
 mod sidebar;
 mod sidebar_nav;
 mod sidebar_pinned;
+mod sources;
+mod sources_link;
 pub mod state;
 mod surface;
 pub mod text_input;
@@ -134,6 +141,7 @@ pub struct TimbreApp {
     pub(crate) credential_input: Entity<TextInput>,
     pub(crate) search_input: Entity<TextInput>,
     pub(crate) new_playlist_input: Entity<TextInput>,
+    pub(crate) provider_link_input: Entity<TextInput>,
     pub(crate) album_grid_scroll: UniformListScrollHandle,
     pub(crate) artists_scroll: UniformListScrollHandle,
     pub(crate) tracks_scroll: UniformListScrollHandle,
@@ -143,6 +151,7 @@ pub struct TimbreApp {
     pub(crate) album_detail_scroll: ScrollHandle,
     pub(crate) artist_detail_scroll: ScrollHandle,
     pub(crate) search_scroll: ScrollHandle,
+    pub(crate) sources_scroll: ScrollHandle,
     pub(crate) favorites_scroll: ScrollHandle,
     pub(crate) playlists_list_scroll: ScrollHandle,
     pub(crate) settings_devices_scroll: ScrollHandle,
@@ -155,6 +164,7 @@ impl TimbreApp {
             || self.credential_input.read(cx).is_focused(window)
             || self.search_input.read(cx).is_focused(window)
             || self.new_playlist_input.read(cx).is_focused(window)
+            || self.provider_link_input.read(cx).is_focused(window)
     }
 
     fn has_stranded_input_focus(&self, window: &Window, cx: &Context<Self>) -> bool {
@@ -163,7 +173,9 @@ impl TimbreApp {
             self.credential_input.read(cx).is_focused(window),
             self.search_input.read(cx).is_focused(window),
             self.new_playlist_input.read(cx).is_focused(window),
-        )
+        ) || self
+            .state
+            .has_stranded_link_input_focus(self.provider_link_input.read(cx).is_focused(window))
     }
 
     pub(crate) fn active_song_palette(&self, cx: &Context<Self>) -> Option<SmokedPalette> {
@@ -257,6 +269,7 @@ impl TimbreApp {
             Route::Playlists => self
                 .render_playlists_view(window, tokens, cx)
                 .into_any_element(),
+            Route::Sources => self.render_sources_view(tokens, cx).into_any_element(),
             Route::Search => self
                 .render_search_view(window, tokens, cx)
                 .into_any_element(),

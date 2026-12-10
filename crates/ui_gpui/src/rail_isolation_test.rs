@@ -48,6 +48,8 @@ impl StubHost {
     }
 }
 
+impl crate::host::ProviderHost for StubHost {}
+
 impl AppHost for StubHost {
     fn saved_servers(&self) -> Vec<SavedServer> {
         Vec::new()

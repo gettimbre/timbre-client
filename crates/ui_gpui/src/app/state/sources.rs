@@ -1,0 +1,218 @@
+//! Federated provider, remote search, collection browse, and live
+//! track-availability UI state (`SourcesUiState`).
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+use timbre_client_kernel::{
+    FederatedEntity, LinkStart, ProviderItem, ProviderStatus, TrackId, Unavailability,
+    effective_entity_delivery,
+};
+
+/// Minimum cooldown between duplicate `ProviderAuthRequired` relink toasts.
+pub const RELINK_TOAST_COOLDOWN: Duration = Duration::from_secs(5);
+
+/// Active Search scope selector (`Library` local instant search vs. one provider).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SearchScope {
+    /// Local SQLite instant catalog search (default).
+    #[default]
+    Library,
+    /// Ephemeral debounced search against one external provider id.
+    Provider(String),
+}
+
+/// Active inline account-linking flow shown inside `Route::Sources`.
+#[derive(Clone, Debug)]
+pub struct ActiveLinkFlow {
+    /// Provider id being linked.
+    pub provider_id: String,
+    /// Human-readable provider display name.
+    pub display_name: String,
+    /// First-step payload returned by `POST /api/v1/providers/{p}/link`.
+    pub start: LinkStart,
+    /// `true` while `complete_provider_link` is in flight.
+    pub submitting: bool,
+    /// Non-blocking inline error message if completion failed.
+    pub error: Option<String>,
+}
+
+/// Pure headless-testable UI state for federated providers, remote browsing,
+/// scoped remote search, and live track availability badges.
+#[derive(Debug, Default)]
+pub struct SourcesUiState {
+    /// Live provider snapshots from `GET /api/v1/providers`.
+    pub providers: Vec<ProviderStatus>,
+    /// Mirrored remote track entities indexed by wire id (`<provider>~<native>`).
+    pub entities_by_id: HashMap<String, FederatedEntity>,
+    /// Active inline account-linking flow, if any.
+    pub active_link: Option<ActiveLinkFlow>,
+    /// Provider id currently selected for collection browsing inside `Route::Sources`.
+    pub selected_provider: Option<String>,
+    /// Loaded top-level collections for [`Self::selected_provider`].
+    pub collections: Vec<ProviderItem>,
+    /// Currently open collection `(collection_id, title)` inside [`Self::selected_provider`].
+    pub selected_collection: Option<(String, String)>,
+    /// Loaded track items for [`Self::selected_collection`].
+    pub collection_items: Vec<ProviderItem>,
+    /// `true` while loading collections or collection items.
+    pub loading_collections: bool,
+    /// Latest-wins monotonic sequence for collection/item fetches.
+    pub collections_seq: u64,
+    /// Active search scope in `Route::Search`.
+    pub search_scope: SearchScope,
+    /// Ephemeral items returned by the active remote provider search.
+    pub remote_search_items: Vec<ProviderItem>,
+    /// `true` while a remote provider search request is in flight.
+    pub remote_search_loading: bool,
+    /// Optional non-fatal degradation notice from the provider search response.
+    pub remote_search_degraded: Option<String>,
+    /// Optional non-blocking error banner for remote search.
+    pub remote_search_error: Option<String>,
+    /// Latest-wins monotonic sequence for debounced remote searches.
+    pub remote_search_seq: u64,
+    /// Last query dispatched for the active remote provider search.
+    pub remote_search_query: String,
+    /// Remote item currently awaiting target playlist selection in the inline picker.
+    pub playlist_picker_item: Option<ProviderItem>,
+    /// Timestamp of the last surfaced `ProviderAuthRequired` toast for deduping.
+    pub last_relink_toast_at: Option<Instant>,
+    /// Consecutive automatic `ClientDrm` skips since the last manual action or started track.
+    pub consecutive_drm_skips: usize,
+}
+
+impl SourcesUiState {
+    /// Returns `true` when the connected server exposes at least one provider.
+    pub fn has_providers(&self) -> bool {
+        !self.providers.is_empty()
+    }
+
+    /// Iterate providers supporting ephemeral catalog search.
+    pub fn searchable_providers(&self) -> impl Iterator<Item = &ProviderStatus> {
+        self.providers.iter().filter(|p| p.supports_search)
+    }
+
+    /// Look up one provider status by id.
+    pub fn provider(&self, id: &str) -> Option<&ProviderStatus> {
+        self.providers.iter().find(|p| p.id == id)
+    }
+
+    /// Returns `true` when the active link flow mounts `provider_link_input`.
+    pub fn active_link_needs_input(&self) -> bool {
+        matches!(
+            &self.active_link,
+            Some(flow)
+                if matches!(
+                    flow.start,
+                    LinkStart::OAuthUrl { .. } | LinkStart::TokenPrompt { .. }
+                )
+        )
+    }
+
+    /// Replace mirrored remote entities from local storage.
+    pub fn set_entities(&mut self, entities: Vec<FederatedEntity>) {
+        self.entities_by_id = entities
+            .into_iter()
+            .map(|entity| (entity.id.clone(), entity))
+            .collect();
+    }
+
+    /// Insert or update one federated entity snapshot optimistically.
+    pub fn upsert_entity(&mut self, entity: FederatedEntity) {
+        self.entities_by_id.insert(entity.id.clone(), entity);
+    }
+
+    /// Compute live track unavailability without trusting stale persisted status.
+    ///
+    /// Returns `None` for all local tracks and for currently playable remote tracks.
+    pub fn track_availability(&self, track_id: &TrackId) -> Option<Unavailability> {
+        if !track_id.is_remote() {
+            return None;
+        }
+        if let Some(entity) = self.entities_by_id.get(track_id.as_str()) {
+            return effective_entity_delivery(entity, &self.providers, false).err();
+        }
+        if let Some(pid) = track_id.provider_id()
+            && let Some(status) = self.provider(pid)
+            && status.auth_kind.requires_account()
+            && !status.account_linked
+        {
+            return Some(Unavailability::NoAccount);
+        }
+        Some(Unavailability::NotFound)
+    }
+
+    /// Resolve a quiet human-readable provider label for remote tracks only.
+    pub fn provider_badge_label(&self, track_id: &TrackId) -> Option<String> {
+        let pid = track_id.provider_id()?;
+        Some(
+            self.provider(pid)
+                .map_or_else(|| pid.to_owned(), |p| p.display_name.clone()),
+        )
+    }
+
+    /// Return `true` if a `ProviderAuthRequired` toast should be shown now,
+    /// suppressing burst duplicates within [`RELINK_TOAST_COOLDOWN`].
+    pub fn should_show_relink_toast(&mut self, now: Instant) -> bool {
+        if let Some(last) = self.last_relink_toast_at
+            && now.saturating_duration_since(last) < RELINK_TOAST_COOLDOWN
+        {
+            return false;
+        }
+        self.last_relink_toast_at = Some(now);
+        true
+    }
+
+    /// Reset the automatic DRM skip guard on manual playback or successful start.
+    pub fn reset_drm_skip_budget(&mut self) {
+        self.consecutive_drm_skips = 0;
+    }
+
+    /// Consume one automatic DRM skip slot, returning `false` once every track
+    /// in a queue of length `queue_len` has already been inspected.
+    pub fn consume_drm_skip(&mut self, queue_len: usize) -> bool {
+        let max_skips = queue_len.saturating_sub(1);
+        if max_skips == 0 || self.consecutive_drm_skips >= max_skips {
+            return false;
+        }
+        self.consecutive_drm_skips = self.consecutive_drm_skips.saturating_add(1);
+        true
+    }
+
+    /// Reset remote search results and error banners when changing scope or clearing.
+    pub fn clear_remote_search(&mut self) {
+        self.remote_search_seq = self.remote_search_seq.wrapping_add(1);
+        self.remote_search_items.clear();
+        self.remote_search_loading = false;
+        self.remote_search_degraded = None;
+        self.remote_search_error = None;
+        self.remote_search_query.clear();
+        self.playlist_picker_item = None;
+    }
+
+    /// Prune active selections if the referenced provider disappeared.
+    pub fn reconcile_with_providers(&mut self) {
+        if let SearchScope::Provider(pid) = &self.search_scope
+            && !self
+                .providers
+                .iter()
+                .any(|p| p.id == *pid && p.supports_search)
+        {
+            self.search_scope = SearchScope::Library;
+            self.clear_remote_search();
+        }
+        if let Some(sel) = &self.selected_provider
+            && !self.providers.iter().any(|p| p.id == *sel)
+        {
+            self.selected_provider = None;
+            self.collections.clear();
+            self.selected_collection = None;
+            self.collection_items.clear();
+            self.loading_collections = false;
+        }
+        if let Some(link) = &self.active_link
+            && !self.providers.iter().any(|p| p.id == link.provider_id)
+        {
+            self.active_link = None;
+        }
+    }
+}

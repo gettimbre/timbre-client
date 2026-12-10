@@ -6,12 +6,14 @@ use crate::app::cover_art::render_cover_box;
 use crate::app::ellipsis::EllipsisExt;
 use crate::app::state::{QueueRowData, format_duration_ms};
 use crate::app::tooltip::TipExt;
-use crate::app::widgets::{borderless_icon_button, render_equalizer_bars_colored, with_tnum};
+use crate::app::widgets::{
+    borderless_icon_button, render_equalizer_bars_colored, render_meta_chip, with_tnum,
+};
 use crate::icons::Icon;
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, FontWeight, RenderImage, WeakEntity, div, hsla, prelude::*, px};
 use std::sync::Arc;
-use timbre_client_kernel::{ThemeMode, Track, TrackId};
+use timbre_client_kernel::{ThemeMode, Track, TrackId, Unavailability};
 
 const QUEUE_ROW_GROUP: &str = "q-row-grp";
 
@@ -23,6 +25,7 @@ pub(crate) fn build_queue_row_data(
     match track {
         Some(tr) => QueueRowData {
             q_idx: idx,
+            track_id: id.clone(),
             title: tr.title.clone(),
             subtitle: if tr.display_artist.trim().is_empty() {
                 tr.album.clone()
@@ -36,6 +39,7 @@ pub(crate) fn build_queue_row_data(
         },
         None => QueueRowData {
             q_idx: idx,
+            track_id: id.clone(),
             title: id.as_str().to_owned(),
             subtitle: String::new(),
             album_id: "none".to_owned(),
@@ -105,21 +109,34 @@ pub(crate) fn render_now_playing_card(
             let _ = v_expand.update(cx, |app, cx| app.toggle_expand(Some(true), window, cx));
         })
         .child(cover)
-        .child(queue_text_col(&row.title, &row.subtitle, true, tokens))
+        .child(queue_text_col(
+            &row.title,
+            &row.subtitle,
+            true,
+            None,
+            None,
+            tokens,
+        ))
         .into_any_element()
+}
+
+pub(crate) struct UpcomingRowMeta<'a> {
+    pub(crate) span: (usize, usize),
+    pub(crate) provider_badge: Option<&'a str>,
+    pub(crate) unavailability: Option<Unavailability>,
+    pub(crate) theme: ThemeMode,
 }
 
 pub(crate) fn render_upcoming_row(
     row: &QueueRowData,
     art: Option<Arc<RenderImage>>,
-    span: (usize, usize),
-    theme: ThemeMode,
+    meta: &UpcomingRowMeta<'_>,
     tokens: &ThemeTokens,
     view: &WeakEntity<TimbreApp>,
 ) -> AnyElement {
     let q_idx = row.q_idx;
     let v_jump = view.clone();
-    let controls = render_queue_row_controls(q_idx, span, theme, tokens, view);
+    let controls = render_queue_row_controls(q_idx, meta.span, meta.theme, tokens, view);
 
     div()
         .id(("q-row", q_idx))
@@ -128,6 +145,7 @@ pub(crate) fn render_upcoming_row(
         .h(px(52.0))
         .px(px(10.0))
         .rounded(px(8.0))
+        .when(meta.unavailability.is_some(), |el| el.opacity(0.55))
         .hover(|s| s.bg(tokens.hover_fill))
         .flex()
         .items_center()
@@ -143,10 +161,17 @@ pub(crate) fn render_upcoming_row(
             40.0,
             5.0,
             false,
-            theme,
+            meta.theme,
             tokens,
         ))
-        .child(queue_text_col(&row.title, &row.subtitle, false, tokens))
+        .child(queue_text_col(
+            &row.title,
+            &row.subtitle,
+            false,
+            meta.provider_badge,
+            meta.unavailability,
+            tokens,
+        ))
         .child(
             div()
                 .w(px(86.0))
@@ -170,7 +195,14 @@ pub(crate) fn render_upcoming_row(
         .into_any_element()
 }
 
-fn queue_text_col(title: &str, subtitle: &str, active: bool, tokens: &ThemeTokens) -> AnyElement {
+fn queue_text_col(
+    title: &str,
+    subtitle: &str,
+    active: bool,
+    provider_badge: Option<&str>,
+    unavailability: Option<Unavailability>,
+    tokens: &ThemeTokens,
+) -> AnyElement {
     div()
         .flex_1()
         .min_w(px(0.0))
@@ -179,18 +211,34 @@ fn queue_text_col(title: &str, subtitle: &str, active: bool, tokens: &ThemeToken
         .gap(px(1.0))
         .child(
             div()
-                .text_size(px(13.0))
-                .font_weight(if active {
-                    FontWeight::SEMIBOLD
-                } else {
-                    FontWeight::MEDIUM
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .child(
+                    div()
+                        .min_w(px(0.0))
+                        .flex_shrink()
+                        .text_size(px(13.0))
+                        .font_weight(if active {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::MEDIUM
+                        })
+                        .text_color(if active {
+                            tokens.accent
+                        } else {
+                            tokens.ink_primary
+                        })
+                        .child_ellipsis(title.to_owned()),
+                )
+                .when_some(unavailability, |r, reason| {
+                    r.child(render_meta_chip(reason.badge_label(), true, tokens))
                 })
-                .text_color(if active {
-                    tokens.accent
-                } else {
-                    tokens.ink_primary
-                })
-                .child_ellipsis(title.to_owned()),
+                .when(unavailability.is_none(), |r| {
+                    r.when_some(provider_badge, |r, label| {
+                        r.child(render_meta_chip(label.to_owned(), false, tokens))
+                    })
+                }),
         )
         .child(
             div()

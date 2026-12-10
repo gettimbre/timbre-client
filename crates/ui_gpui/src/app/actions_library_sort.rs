@@ -11,7 +11,7 @@ use std::sync::Arc;
 use timbre_client_core::SearchIndex;
 use timbre_client_kernel::{
     Album, AlbumDetail, AlbumId, AlbumSort, Artist, ArtistDetail, ArtistId, FavoriteKind,
-    LibraryRoot, Playlist, PlaylistId, PlaylistSummary, Track, TrackId,
+    FederatedEntity, LibraryRoot, Playlist, PlaylistId, PlaylistSummary, Track, TrackId,
 };
 
 pub(crate) struct RefreshRequest {
@@ -59,6 +59,7 @@ pub(crate) struct RefreshSnapshot {
     pub(crate) first_artist: Option<(ArtistDetail, Vec<Track>)>,
     pub(crate) first_playlist: Option<(Playlist, Vec<Track>)>,
     pub(crate) hydrated_queue: Vec<Track>,
+    pub(crate) federated_entities: Option<Vec<FederatedEntity>>,
 }
 
 pub(crate) fn load_refresh_snapshot(host: &dyn AppHost, req: RefreshRequest) -> RefreshSnapshot {
@@ -145,6 +146,8 @@ pub(crate) fn load_refresh_snapshot(host: &dyn AppHost, req: RefreshRequest) -> 
         }
     }
 
+    let federated_entities = host.list_federated_entities().ok();
+
     RefreshSnapshot {
         albums,
         artists,
@@ -159,6 +162,7 @@ pub(crate) fn load_refresh_snapshot(host: &dyn AppHost, req: RefreshRequest) -> 
         first_artist,
         first_playlist,
         hydrated_queue,
+        federated_entities,
     }
 }
 

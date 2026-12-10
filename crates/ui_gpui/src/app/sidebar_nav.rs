@@ -18,6 +18,7 @@ fn section_icon(section: NavSection) -> Icon {
         NavSection::Folders => Icon::Folders,
         NavSection::Favorites => Icon::Heart,
         NavSection::Playlists => Icon::Playlists,
+        NavSection::Sources => Icon::Sources,
     }
 }
 
@@ -51,7 +52,13 @@ impl TimbreApp {
             .gap(px(SIDEBAR_ROW_GAP_PX))
             .child(nav_probe);
 
-        for (idx, section) in NavSection::SIDEBAR.into_iter().enumerate() {
+        let show_sources =
+            !self.state.connection.offline_mode && self.state.sources.has_providers();
+        let sections = NavSection::SIDEBAR
+            .into_iter()
+            .chain(show_sources.then_some(NavSection::Sources));
+
+        for (idx, section) in sections.enumerate() {
             let active = no_recovery && active_section == section;
             let (fg, icon_fg, bg, weight) = if active {
                 (

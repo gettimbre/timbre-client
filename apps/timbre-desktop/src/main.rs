@@ -8,6 +8,7 @@ mod host_browse;
 mod host_connect;
 mod host_offline;
 mod host_outbox;
+mod host_providers;
 mod host_seek;
 mod host_stream;
 mod host_stream_remote;

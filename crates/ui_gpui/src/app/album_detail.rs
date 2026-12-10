@@ -234,38 +234,37 @@ impl TimbreApp {
             }
         };
 
+        let fav_icon = if album_fav {
+            Icon::HeartFill
+        } else {
+            Icon::Heart
+        };
         let fav_tip = if album_fav {
             "Remove from favorites"
         } else {
             "Like album"
         };
-        let dl_tip = if all_offline {
-            "Saved offline"
-        } else {
-            "Download album"
-        };
-        let fav_btn = square_icon_button(
-            "al-fav-btn",
-            if album_fav {
-                Icon::HeartFill
+        let fav_btn = square_icon_button("al-fav-btn", fav_icon, album_fav, tokens)
+            .tip(fav_tip, theme)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.action_toggle_album_favorite(&aid_fav, cx);
+            }));
+        let dl_btn = (!self.state.connection.offline_mode
+            && !tracks.iter().any(|t| t.id.is_remote()))
+        .then(|| {
+            let dl_icon = if all_offline {
+                Icon::Check
             } else {
-                Icon::Heart
-            },
-            album_fav,
-            tokens,
-        )
-        .tip(fav_tip, theme)
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.action_toggle_album_favorite(&aid_fav, cx);
-        }));
-        let dl_btn = (!self.state.connection.offline_mode).then(|| {
+                Icon::Download
+            };
+            let dl_tip = if all_offline {
+                "Saved offline"
+            } else {
+                "Download album"
+            };
             square_icon_button(
                 "al-dl-btn",
-                if all_offline {
-                    Icon::Check
-                } else {
-                    Icon::Download
-                },
+                dl_icon,
                 all_offline || self.state.connection.busy_downloading,
                 tokens,
             )

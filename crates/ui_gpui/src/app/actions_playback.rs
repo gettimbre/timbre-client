@@ -4,8 +4,10 @@
 use crate::app::TimbreApp;
 use gpui::{Context, ScrollStrategy};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use timbre_client_core::StepPrevious;
-use timbre_client_kernel::{ClockSnapshot, PlaybackState, Track, TrackId};
+use timbre_client_core::{RecoveryAction, StepPrevious, ToastRecovery};
+use timbre_client_kernel::{
+    ClockSnapshot, PlaybackState, SphereMode, Track, TrackId, Unavailability,
+};
 
 const PENDING_SEEK_TTL: Duration = Duration::from_millis(1_500);
 
@@ -87,6 +89,7 @@ impl TimbreApp {
         self.state.catalog.cached_queue_rows = None;
         self.queue_scroll.scroll_to_item(0, ScrollStrategy::Top);
 
+        self.state.sources.reset_drm_skip_budget();
         if let Some(active_id) = self.playback.queue().current_track().cloned() {
             self.play_or_hydrate_track_id(active_id, 0, cx);
         }
@@ -134,6 +137,9 @@ impl TimbreApp {
 
     pub(crate) fn action_next_track(&mut self, auto: bool, cx: &mut Context<Self>) {
         self.state.playback.awaiting_gapless_key = None;
+        if !auto {
+            self.state.sources.reset_drm_skip_budget();
+        }
         let Some(next_id) = self.playback.advance_next(auto) else {
             let _ = self.host.stop();
             self.host.set_stopped_clock(0, 0);
@@ -153,9 +159,34 @@ impl TimbreApp {
             cx.notify();
             return;
         };
+        if auto
+            && self.state.sources.track_availability(&next_id)
+                == Some(Unavailability::DrmUnsupported)
+        {
+            self.state.show_toast(ToastRecovery {
+                sphere_mode: SphereMode::Locked,
+                title: "DRM track skipped".to_owned(),
+                detail: "Tracks requiring client-side DRM cannot play in this player.".to_owned(),
+                actions: vec![RecoveryAction::Dismiss],
+            });
+            if self
+                .state
+                .sources
+                .consume_drm_skip(self.playback.queue().len())
+            {
+                self.action_next_track(true, cx);
+                return;
+            }
+            let _ = self.host.stop();
+            self.state.playback.engine_has_track = false;
+            self.state.playback.playback_state = PlaybackState::Stopped;
+            self.sync_leaf_views(cx);
+            cx.notify();
+            return;
+        }
         self.host
             .set_queue_generation(self.playback.queue().generation_id());
-        self.play_or_hydrate_track_id(next_id, 0, cx);
+        self.play_or_hydrate_track_id_mode(next_id, 0, auto, cx);
         self.sync_play_queue_remote(cx);
         self.persist_ui_prefs();
         cx.notify();
@@ -172,6 +203,7 @@ impl TimbreApp {
                 self.action_seek_ms(0, cx);
             }
             StepPrevious::Changed(prev_id) => {
+                self.state.sources.reset_drm_skip_budget();
                 self.host
                     .set_queue_generation(self.playback.queue().generation_id());
                 self.play_or_hydrate_track_id(prev_id, 0, cx);

@@ -1,0 +1,252 @@
+//! External provider operations, federated entity reads, optimistic item
+//! snapshots, and remote playlist additions for `DesktopHost`.
+
+use crate::events::failures;
+use crate::host::DesktopHost;
+use std::sync::PoisonError;
+use timbre_backend_api::TimbreApiBackend;
+use timbre_client_kernel::{
+    Backend, CacheStore, EntityKind, Fallible, FederatedEntity, LinkCompletion, LinkStart, Page,
+    PageQuery, PlaylistId, PlaylistSummary, PlaylistUpdate, ProviderItem, ProviderSearchPage,
+    ProviderStatus, ServerId, Track, TrackId, unavailable_track_stub,
+};
+use timbre_ui_gpui::host::ProviderHost;
+
+impl DesktopHost {
+    fn session_provider_caps(&self) -> (bool, bool) {
+        let guard = self.session.read().unwrap_or_else(PoisonError::into_inner);
+        guard
+            .as_ref()
+            .map_or((false, false), |a| (a.has_entities, a.has_providers))
+    }
+
+    pub(crate) fn resolve_remote_track_fallback(
+        &self,
+        server_id: &ServerId,
+        backend_opt: Option<&TimbreApiBackend>,
+        track_id: &TrackId,
+    ) -> Option<Track> {
+        let (has_entities, _) = self.session_provider_caps();
+        if let Some(backend) = backend_opt
+            && has_entities
+            && let Ok(entities) =
+                backend.entities_batch(EntityKind::Track, &[track_id.as_str().to_owned()])
+            && let Some(entity) = entities.into_iter().next()
+        {
+            let _ = self.storage.upsert_federated_entity(server_id, &entity);
+            if let Some(track) = entity.to_track() {
+                return Some(track);
+            }
+        }
+        None
+    }
+
+    pub(crate) fn resolve_playlist_track(&self, track_id: &TrackId) -> Fallible<Option<Track>> {
+        if let Some(track) = self.track_by_id_impl(track_id)? {
+            return Ok(Some(track));
+        }
+        if track_id.is_remote() {
+            return Ok(Some(unavailable_track_stub(track_id)));
+        }
+        Ok(None)
+    }
+}
+
+impl ProviderHost for DesktopHost {
+    fn list_providers(&self) -> Fallible<Vec<ProviderStatus>> {
+        let (_, has_providers) = self.session_provider_caps();
+        if !has_providers {
+            return Ok(Vec::new());
+        }
+        let (_, backend_opt) = self.active_backend()?;
+        let Some(backend) = backend_opt else {
+            return Ok(Vec::new());
+        };
+        backend.providers()
+    }
+
+    fn begin_provider_link(&self, provider: &str, method: Option<&str>) -> Fallible<LinkStart> {
+        let (_, backend) = self.require_online_backend()?;
+        backend.begin_provider_link(provider, method)
+    }
+
+    fn complete_provider_link(
+        &self,
+        provider: &str,
+        completion: &LinkCompletion,
+    ) -> Fallible<ProviderStatus> {
+        let (_, backend) = self.require_online_backend()?;
+        backend.complete_provider_link(provider, completion)
+    }
+
+    fn unlink_provider(&self, provider: &str) -> Fallible {
+        let (_, backend) = self.require_online_backend()?;
+        backend.unlink_provider(provider)
+    }
+
+    fn provider_search(
+        &self,
+        provider: &str,
+        query: &str,
+        limit: usize,
+        offset: usize,
+    ) -> Fallible<ProviderSearchPage> {
+        let (_, backend) = self.require_online_backend()?;
+        backend.provider_search(provider, query, limit, offset)
+    }
+
+    fn provider_collections(
+        &self,
+        provider: &str,
+        page: &PageQuery,
+    ) -> Fallible<Page<ProviderItem>> {
+        let (_, backend) = self.require_online_backend()?;
+        backend.provider_collections(provider, page)
+    }
+
+    fn provider_collection_items(
+        &self,
+        provider: &str,
+        collection_id: &str,
+        page: &PageQuery,
+    ) -> Fallible<Page<ProviderItem>> {
+        let (_, backend) = self.require_online_backend()?;
+        backend.provider_collection_items(provider, collection_id, page)
+    }
+
+    fn list_federated_entities(&self) -> Fallible<Vec<FederatedEntity>> {
+        let server_id = self.active_server_id()?;
+        self.storage
+            .list_federated_entities(&server_id, EntityKind::Track)
+    }
+
+    fn remember_provider_item(&self, item: &ProviderItem) -> Fallible {
+        let server_id = self.active_server_id()?;
+        self.storage
+            .upsert_federated_entity(&server_id, &item.to_federated_entity())
+    }
+
+    fn add_track_to_playlist(
+        &self,
+        playlist_id: &PlaylistId,
+        track_id: &TrackId,
+    ) -> Fallible<PlaylistSummary> {
+        let (server_id, backend) = self.require_online_backend()?;
+        let expected_updated_at_ms = match self.storage.playlist(&server_id, playlist_id)? {
+            Some(pl) => pl.summary.updated_at_ms,
+            None => {
+                backend
+                    .playlist(playlist_id)
+                    .map_err(|_| failures::server_not_found())?
+                    .summary
+                    .updated_at_ms
+            }
+        };
+        let summary = backend.update_playlist(
+            playlist_id,
+            &PlaylistUpdate {
+                add_track_ids: Some(vec![track_id.clone()]),
+                expected_updated_at_ms: Some(expected_updated_at_ms),
+                ..PlaylistUpdate::default()
+            },
+        )?;
+        if let Ok(hydrated) = backend.playlist(playlist_id) {
+            let _ = self.storage.save_hydrated_playlist(&server_id, &hydrated);
+        }
+        Ok(summary)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::host_browse::{collect_folder_detail, collect_folder_roots};
+    use timbre_client_kernel::{Folder, FolderEntry, FolderId, LibraryRoot, Page, PageQuery};
+
+    fn root(i: usize) -> LibraryRoot {
+        LibraryRoot {
+            id: format!("root-{i}"),
+            folder_id: FolderId::new(format!("fld-{i}")).expect("folder id"),
+            name: format!("Root {i}"),
+        }
+    }
+
+    fn folder_page(items: Vec<FolderEntry>, has_more: bool, next_cursor: Option<&str>) -> Folder {
+        Folder {
+            id: FolderId::new("fld-big").expect("folder id"),
+            root_id: "root-0".to_owned(),
+            parent_id: None,
+            name: "Big Folder".to_owned(),
+            relative_path: "big".to_owned(),
+            version: 1,
+            children: Page {
+                limit: items.len(),
+                items,
+                offset: 0,
+                has_more,
+                next_cursor: next_cursor.map(str::to_owned),
+            },
+        }
+    }
+
+    fn root_page(
+        items: Vec<LibraryRoot>,
+        offset: usize,
+        has_more: bool,
+        cursor: Option<&str>,
+    ) -> Page<LibraryRoot> {
+        Page {
+            limit: items.len(),
+            items,
+            offset,
+            has_more,
+            next_cursor: cursor.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn folder_pagination_collects_all_pages_and_stops_on_cyclic_cursors() {
+        let mut root_calls = 0usize;
+        let roots = collect_folder_roots(|q: &PageQuery| {
+            root_calls += 1;
+            match q.cursor.as_deref() {
+                None => Ok(root_page(vec![root(1), root(2)], 0, true, Some("c1"))),
+                Some("c1") => Ok(root_page(vec![root(3)], 2, false, None)),
+                _ => unreachable!("unexpected cursor"),
+            }
+        })
+        .expect("collect roots");
+        assert_eq!(root_calls, 2);
+        assert_eq!(roots.len(), 3);
+
+        let mut detail_calls = 0usize;
+        let folder = collect_folder_detail(|q: &PageQuery| {
+            detail_calls += 1;
+            let (start, end, more, cursor) = match q.cursor.as_deref() {
+                None => (0, 500, true, Some("p2")),
+                Some("p2") => (500, 620, false, None),
+                _ => unreachable!("unexpected cursor"),
+            };
+            let items = (start..end)
+                .map(|i| FolderEntry::Folder {
+                    id: FolderId::new(format!("child-{i}")).expect("child id"),
+                    name: format!("Child {i}"),
+                })
+                .collect();
+            Ok(folder_page(items, more, cursor))
+        })
+        .expect("collect folder detail");
+        assert_eq!(detail_calls, 2);
+        assert_eq!(folder.children.items.len(), 620);
+        assert!(!folder.children.has_more);
+        assert!(folder.children.next_cursor.is_none());
+
+        let mut cyclic_calls = 0usize;
+        let cyclic = collect_folder_roots(|_| {
+            cyclic_calls += 1;
+            Ok(root_page(vec![root(99)], 0, true, Some("stuck")))
+        })
+        .expect("cyclic guard");
+        assert_eq!(cyclic_calls, 2);
+        assert_eq!(cyclic.len(), 2);
+    }
+}

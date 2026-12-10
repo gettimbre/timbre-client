@@ -3,7 +3,6 @@
 //! strict idle-settle animation gating.
 
 use crate::app::TimbreApp;
-use crate::app::text_input::TextInput;
 use crate::app::volume_slider::VolumeCallback;
 use crate::host::AppHost;
 use crate::scrubber_element::SeekCallback;
@@ -11,7 +10,7 @@ use crate::views::{
     AmbientView, ClockLabelView, LyricsView, ScrubberView, SphereView, VolumeSliderView,
     empty_lyrics_engine,
 };
-use gpui::{Context, Entity, Window, prelude::*};
+use gpui::{Context, Entity, prelude::*};
 use std::sync::Arc;
 use timbre_client_kernel::{PlaybackClock, PlaybackState, SphereMode, ThemeMode};
 
@@ -52,13 +51,6 @@ pub(crate) struct LeafViews {
     pub(crate) volume_slider: Entity<VolumeSliderView>,
     pub(crate) bar_elapsed_label: Entity<ClockLabelView>,
     pub(crate) bar_duration_label: Entity<ClockLabelView>,
-}
-
-pub(crate) struct InputEntities {
-    pub(crate) server_url: Entity<TextInput>,
-    pub(crate) credential: Entity<TextInput>,
-    pub(crate) search: Entity<TextInput>,
-    pub(crate) new_playlist: Entity<TextInput>,
 }
 
 pub(crate) fn create_leaf_views(
@@ -187,84 +179,6 @@ fn create_lyrics_leaves(
     (drawer, expand)
 }
 
-type InputSpec = (&'static str, &'static str, bool, bool, f32);
-
-fn new_input(
-    (id, placeholder, masked, embedded, radius_px): InputSpec,
-    initial: String,
-    theme: ThemeMode,
-    window: &mut Window,
-    cx: &mut Context<TimbreApp>,
-) -> Entity<TextInput> {
-    cx.new(|cx| {
-        let mut input = TextInput::new(
-            id,
-            placeholder,
-            initial,
-            masked,
-            theme,
-            radius_px,
-            window,
-            cx,
-        );
-        if embedded {
-            input.set_embedded(true);
-        }
-        input
-    })
-}
-
-pub(crate) fn create_inputs(
-    initial_url: String,
-    theme: ThemeMode,
-    window: &mut Window,
-    cx: &mut Context<TimbreApp>,
-) -> InputEntities {
-    let empty = String::new;
-    InputEntities {
-        server_url: new_input(
-            (
-                "onboarding-url",
-                "https://127.0.0.1:4533",
-                false,
-                true,
-                10.0,
-            ),
-            initial_url,
-            theme,
-            window,
-            cx,
-        ),
-        credential: new_input(
-            ("onboarding-cred", "Device key (tbk_...)", true, true, 10.0),
-            empty(),
-            theme,
-            window,
-            cx,
-        ),
-        search: new_input(
-            (
-                "global-search-input",
-                "Search albums and tracks...",
-                false,
-                true,
-                9.0,
-            ),
-            empty(),
-            theme,
-            window,
-            cx,
-        ),
-        new_playlist: new_input(
-            ("new-playlist-input", "New playlist name", false, false, 8.0),
-            empty(),
-            theme,
-            window,
-            cx,
-        ),
-    }
-}
-
 impl TimbreApp {
     pub(crate) fn sync_leaf_views(&self, cx: &mut Context<Self>) {
         let theme = self.state.theme;
@@ -326,6 +240,7 @@ impl TimbreApp {
             &self.credential_input,
             &self.search_input,
             &self.new_playlist_input,
+            &self.provider_link_input,
         ] {
             input.update(cx, |input, cx| {
                 input.set_theme_and_palette(theme, accent_pal, cx);

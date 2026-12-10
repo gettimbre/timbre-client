@@ -29,6 +29,7 @@ pub(crate) struct ActiveServer {
     pub(crate) backend: Option<Arc<TimbreApiBackend>>,
     pub(crate) outbox: Mutex<OutboxQueue>,
     pub(crate) has_entities: bool,
+    pub(crate) has_providers: bool,
 }
 
 pub(crate) type RemotePlayQueueJob = (Arc<TimbreApiBackend>, SavePlayQueue);

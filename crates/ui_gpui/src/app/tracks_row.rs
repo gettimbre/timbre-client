@@ -9,30 +9,32 @@ use crate::app::state::format_duration_ms;
 use crate::app::tooltip::TipExt;
 use crate::app::widgets::{
     borderless_icon_button, favorite_icon_button, flex_grow_weight, render_equalizer_bars_colored,
-    with_tnum,
+    render_meta_chip, with_tnum,
 };
 use crate::icons::{Icon, icon};
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, FontWeight, RenderImage, WeakEntity, div, hsla, prelude::*, px};
 use std::sync::Arc;
-use timbre_client_kernel::{PlaybackState, ThemeMode, Track};
+use timbre_client_kernel::{PlaybackState, ThemeMode, Track, Unavailability};
 
 const TRACKS_ROW_GROUP: &str = "trk-row-grp";
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct TrackRowCtx {
     pub(crate) is_active: bool,
     pub(crate) playback: PlaybackState,
     pub(crate) show_album: bool,
     pub(crate) is_fav: bool,
     pub(crate) theme: ThemeMode,
+    pub(crate) provider_badge: Option<String>,
+    pub(crate) unavailability: Option<Unavailability>,
 }
 
 pub(crate) fn render_track_list_row(
     idx: usize,
     track: &Track,
     art: Option<Arc<RenderImage>>,
-    ctx: TrackRowCtx,
+    ctx: &TrackRowCtx,
     tokens: &ThemeTokens,
     view: &WeakEntity<TimbreApp>,
 ) -> AnyElement {
@@ -45,7 +47,13 @@ pub(crate) fn render_track_list_row(
         ctx.theme,
         tokens,
     );
-    let title_stack = render_title_stack(track, ctx.is_active, tokens);
+    let title_stack = render_title_stack(
+        track,
+        ctx.is_active,
+        ctx.provider_badge.as_deref(),
+        ctx.unavailability,
+        tokens,
+    );
     let actions = render_track_list_actions(idx, track, ctx.is_fav, ctx.theme, tokens, view);
 
     let title_color_bg = if ctx.is_active {
@@ -61,6 +69,7 @@ pub(crate) fn render_track_list_row(
         .h(px(56.0))
         .px(px(12.0))
         .rounded(px(8.0))
+        .when(ctx.unavailability.is_some(), |row| row.opacity(0.55))
         .bg(title_color_bg)
         .hover(|s| {
             s.bg(if ctx.is_active {
@@ -161,7 +170,13 @@ fn render_row_cover(
         .into_any_element()
 }
 
-fn render_title_stack(track: &Track, is_active: bool, tokens: &ThemeTokens) -> AnyElement {
+fn render_title_stack(
+    track: &Track,
+    is_active: bool,
+    provider_badge: Option<&str>,
+    unavailability: Option<Unavailability>,
+    tokens: &ThemeTokens,
+) -> AnyElement {
     let artist = track.display_artist.trim();
     let album = track.album.trim();
     let subtitle = if !artist.is_empty() {
@@ -187,14 +202,28 @@ fn render_title_stack(track: &Track, is_active: bool, tokens: &ThemeTokens) -> A
             div()
                 .w_full()
                 .min_w(px(0.0))
-                .text_size(px(13.5))
-                .font_weight(if is_active {
-                    FontWeight::SEMIBOLD
-                } else {
-                    FontWeight::MEDIUM
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .min_w(px(0.0))
+                        .flex_shrink()
+                        .text_size(px(13.5))
+                        .font_weight(if is_active {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::MEDIUM
+                        })
+                        .text_color(title_color)
+                        .child_ellipsis(track.title.clone()),
+                )
+                .when_some(provider_badge, |row, label| {
+                    row.child(render_meta_chip(label.to_owned(), false, tokens))
                 })
-                .text_color(title_color)
-                .child_ellipsis(track.title.clone()),
+                .when_some(unavailability, |row, reason| {
+                    row.child(render_meta_chip(reason.badge_label(), true, tokens))
+                }),
         )
         .when_some(subtitle, |col, sub| {
             col.child(

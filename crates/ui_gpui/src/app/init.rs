@@ -7,9 +7,12 @@ use crate::app::art_cache::{ArtGpuCache, ArtLoaded};
 use crate::app::cached_panes::{DrawerPaneView, OverlayHostView, SidebarPaneView, StagePaneView};
 use crate::app::expand_sheet::ExpandSheetView;
 use crate::app::hero_flight::{DetailCoverProbe, HeroFlightView, StageOriginProbe};
-use crate::app::init_leaves::{InputEntities, create_inputs, create_leaf_views};
+use crate::app::init_inputs::{InputEntities, create_inputs};
+use crate::app::init_leaves::create_leaf_views;
 use crate::app::state::SmoothScrollStates;
-use crate::app::state::{AppViewState, CatalogState, ConnectionState, PlaybackUiState};
+use crate::app::state::{
+    AppViewState, CatalogState, ConnectionState, PlaybackUiState, SearchScope,
+};
 use crate::app::text_input::EscapeCallback;
 use crate::host::{AppHost, UiPrefs};
 use crate::theme::tokens_for;
@@ -105,6 +108,7 @@ impl TimbreApp {
             credential_input: inputs.credential,
             search_input: inputs.search,
             new_playlist_input: inputs.new_playlist,
+            provider_link_input: inputs.provider_link,
             album_grid_scroll: UniformListScrollHandle::new(),
             artists_scroll: UniformListScrollHandle::new(),
             tracks_scroll: UniformListScrollHandle::new(),
@@ -114,6 +118,7 @@ impl TimbreApp {
             album_detail_scroll: ScrollHandle::new(),
             artist_detail_scroll: ScrollHandle::new(),
             search_scroll: ScrollHandle::new(),
+            sources_scroll: ScrollHandle::new(),
             favorites_scroll: ScrollHandle::new(),
             playlists_list_scroll: ScrollHandle::new(),
             settings_devices_scroll: ScrollHandle::new(),
@@ -319,7 +324,9 @@ fn wire_input_callbacks(inputs: &InputEntities, cx: &mut Context<TimbreApp>) {
                 this.state.catalog.cached_search = None;
                 this.search_scroll
                     .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
-                if was_active != now_active {
+                if matches!(this.state.sources.search_scope, SearchScope::Provider(_)) {
+                    this.schedule_remote_search(cx);
+                } else if was_active != now_active {
                     this.trigger_search_motion();
                     this.sync_leaf_views(cx);
                 }
@@ -346,9 +353,17 @@ fn wire_input_callbacks(inputs: &InputEntities, cx: &mut Context<TimbreApp>) {
 
     let weak_pl = cx.weak_entity();
     inputs.new_playlist.update(cx, |input, _| {
-        input.set_on_escape(refocus_root);
+        input.set_on_escape(Arc::clone(&refocus_root));
         input.set_on_submit(Arc::new(move |_, _window, cx| {
             let _ = weak_pl.update(cx, TimbreApp::action_create_playlist);
+        }));
+    });
+
+    let weak_link = cx.weak_entity();
+    inputs.provider_link.update(cx, |input, _| {
+        input.set_on_escape(refocus_root);
+        input.set_on_submit(Arc::new(move |_, _window, cx| {
+            let _ = weak_link.update(cx, TimbreApp::action_complete_provider_link);
         }));
     });
 }

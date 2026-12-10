@@ -57,6 +57,7 @@ impl TimbreApp {
         // Fetch network folder roots separately so a slow/hanging server never
         // delays the instant local SQLite catalog refresh.
         if !self.state.connection.offline_mode {
+            self.action_refresh_providers(cx);
             self.spawn_scoped(
                 move |host| host.list_folders().ok(),
                 |app, folders_opt, cx| {
@@ -134,6 +135,9 @@ impl TimbreApp {
         }
         if let Some(folders) = snap.folders {
             self.state.catalog.folder_roots = folders;
+        }
+        if let Some(entities) = snap.federated_entities {
+            self.state.sources.set_entities(entities);
         }
 
         // Merge hydrated queue metadata so tracks added while refresh was in

@@ -1,0 +1,128 @@
+//! External provider linking, scoped search, remote collections, and local
+//! federated entity snapshot port implemented by the desktop host.
+
+use crate::failures::PROVIDERS_UNSUPPORTED;
+use timbre_client_kernel::{
+    ClientFailure, Fallible, FederatedEntity, LinkCompletion, LinkStart, Page, PageQuery,
+    PlaylistId, PlaylistSummary, ProviderItem, ProviderSearchPage, ProviderStatus, RecoveryKind,
+    TrackId,
+};
+
+fn providers_unsupported() -> Box<ClientFailure> {
+    Box::new(ClientFailure::new(
+        PROVIDERS_UNSUPPORTED,
+        RecoveryKind::Internal,
+        "External providers are not supported by this host.",
+    ))
+}
+
+/// Optional federation and external provider operations layered onto [`super::AppHost`].
+pub trait ProviderHost: Send + Sync {
+    /// List external providers configured on the connected server.
+    ///
+    /// Returns an empty list when offline or when the server does not advertise
+    /// the `providers` module.
+    ///
+    /// # Errors
+    /// Returns a network or authentication failure when querying an online server.
+    fn list_providers(&self) -> Fallible<Vec<ProviderStatus>> {
+        Ok(Vec::new())
+    }
+
+    /// Begin linking a user account for `provider`.
+    ///
+    /// # Errors
+    /// Returns a backend, offline, or provider failure.
+    fn begin_provider_link(&self, _provider: &str, _method: Option<&str>) -> Fallible<LinkStart> {
+        Err(providers_unsupported())
+    }
+
+    /// Complete account linking for `provider`.
+    ///
+    /// # Errors
+    /// Returns a backend, offline, or credential failure.
+    fn complete_provider_link(
+        &self,
+        _provider: &str,
+        _completion: &LinkCompletion,
+    ) -> Fallible<ProviderStatus> {
+        Err(providers_unsupported())
+    }
+
+    /// Unlink the active user's account for `provider`.
+    ///
+    /// # Errors
+    /// Returns a backend or offline failure.
+    fn unlink_provider(&self, _provider: &str) -> Fallible {
+        Err(providers_unsupported())
+    }
+
+    /// Run an ephemeral catalog search against `provider`.
+    ///
+    /// # Errors
+    /// Returns a backend, offline, or provider failure.
+    fn provider_search(
+        &self,
+        _provider: &str,
+        _query: &str,
+        _limit: usize,
+        _offset: usize,
+    ) -> Fallible<ProviderSearchPage> {
+        Err(providers_unsupported())
+    }
+
+    /// Browse top-level collections (remote playlists/libraries) for `provider`.
+    ///
+    /// # Errors
+    /// Returns a backend, offline, or provider failure.
+    fn provider_collections(
+        &self,
+        _provider: &str,
+        _page: &PageQuery,
+    ) -> Fallible<Page<ProviderItem>> {
+        Err(providers_unsupported())
+    }
+
+    /// Browse tracks inside one remote collection on `provider`.
+    ///
+    /// # Errors
+    /// Returns a backend, offline, or provider failure.
+    fn provider_collection_items(
+        &self,
+        _provider: &str,
+        _collection_id: &str,
+        _page: &PageQuery,
+    ) -> Fallible<Page<ProviderItem>> {
+        Err(providers_unsupported())
+    }
+
+    /// Load mirrored remote track entities from local storage for live
+    /// availability evaluation.
+    ///
+    /// # Errors
+    /// Returns a storage failure.
+    fn list_federated_entities(&self) -> Fallible<Vec<FederatedEntity>> {
+        Ok(Vec::new())
+    }
+
+    /// Persist an optimistic local entity snapshot for an ephemeral remote item
+    /// before starring or adding it to a playlist so Frame 0 displays metadata.
+    ///
+    /// # Errors
+    /// Returns a storage failure.
+    fn remember_provider_item(&self, _item: &ProviderItem) -> Fallible {
+        Ok(())
+    }
+
+    /// Append `track_id` to an existing server playlist and update the local mirror.
+    ///
+    /// # Errors
+    /// Returns an offline, conflict, or backend failure.
+    fn add_track_to_playlist(
+        &self,
+        _playlist_id: &PlaylistId,
+        _track_id: &TrackId,
+    ) -> Fallible<PlaylistSummary> {
+        Err(providers_unsupported())
+    }
+}

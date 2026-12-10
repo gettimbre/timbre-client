@@ -2,14 +2,13 @@
 //! teardown, epoch-scoped background tasks, and audio device enumeration.
 
 use crate::app::TimbreApp;
-use crate::app::expand_sheet::ExpandSheetView;
 use crate::app::hero_flight::{HeroFlightState, find_known_album};
 use crate::app::layout::shift_stage_width_for_drawer;
 use crate::app::motion::{
     SEARCH_BODY_OMEGA, STAGE_ALBUM_BACK_OMEGA, STAGE_ALBUM_OPEN_OMEGA, STAGE_TAB_OMEGA,
 };
 use crate::app::state::Route;
-use gpui::{Bounds, Context, Pixels, ScrollStrategy, Window, point, px};
+use gpui::{Bounds, Context, Pixels, Window};
 use std::time::{Duration, Instant};
 use timbre_client_core::RightTab;
 use timbre_client_kernel::AlbumId;
@@ -18,9 +17,13 @@ impl TimbreApp {
     /// Synchronize the vertical sidebar accent rail with the current route and
     /// full-page recovery visibility.
     pub(crate) fn sync_sidebar_rail(&self, now: Instant, cx: &mut Context<Self>) {
-        let row = (self.state.sidebar_open && self.state.recovery.full_page.is_none())
-            .then(|| self.state.nav_section().sidebar_index())
-            .flatten();
+        let section = self.state.nav_section();
+        let sources_hidden = section == crate::app::state::NavSection::Sources
+            && (self.state.connection.offline_mode || !self.state.sources.has_providers());
+        let row =
+            (self.state.sidebar_open && self.state.recovery.full_page.is_none() && !sources_hidden)
+                .then(|| section.sidebar_index())
+                .flatten();
         self.sidebar_rail
             .update(cx, |rail, cx| rail.set_sidebar_row(row, now, cx));
     }
@@ -321,6 +324,9 @@ impl TimbreApp {
             self.toggle_expand(Some(false), window, cx);
         } else if self.state.settings_open {
             self.toggle_settings(Some(false), Some(window), cx);
+        } else if self.state.sources.active_link.is_some() && self.state.route == Route::Sources {
+            self.action_cancel_provider_link(cx);
+            self.focus.focus(window);
         } else if self.state.route.is_album_detail() {
             self.go_back(Some(window), cx);
         } else {
@@ -328,66 +334,5 @@ impl TimbreApp {
             self.sync_leaf_views(cx);
             cx.notify();
         }
-    }
-
-    /// Clear all server-scoped playback, queue, lyrics, art cache, and catalog
-    /// state while advancing `session_epoch`. Used by sign-out, explicit server
-    /// switch, and onboarding reconnect onto a different server profile.
-    pub(crate) fn teardown_server_state(
-        &mut self,
-        mut window: Option<&mut Window>,
-        cx: &mut Context<Self>,
-    ) {
-        let _ = self.host.stop();
-        self.host.set_stopped_clock(0, 0);
-        self.playback.queue_mut().set_queue(Vec::new(), None, 1);
-        self.playback.clear_active_track();
-        self.clear_lyrics_leaves(0, cx);
-        self.state.reset_server_data();
-        self.scrubber
-            .update(cx, |v, cx| v.set_pending_position_ms(None, cx));
-        self.sync_clock_labels(0, 0, cx);
-        self.credential_input.update(cx, |input, cx| {
-            input.set_value("", cx);
-            input.configure("Device key (tbk_...)", true, cx);
-        });
-        self.search_input
-            .update(cx, |input, cx| input.set_value("", cx));
-        self.new_playlist_input
-            .update(cx, |input, cx| input.set_value("", cx));
-        for handle in [
-            &self.album_grid_scroll,
-            &self.artists_scroll,
-            &self.tracks_scroll,
-            &self.playlist_scroll,
-            &self.folders_scroll,
-            &self.queue_scroll,
-        ] {
-            handle.scroll_to_item(0, ScrollStrategy::Top);
-        }
-        self.smooth_scrolls.cancel_all();
-        let zero = point(px(0.0), px(0.0));
-        self.album_detail_scroll.set_offset(zero);
-        self.artist_detail_scroll.set_offset(zero);
-        self.search_scroll.set_offset(zero);
-        self.favorites_scroll.set_offset(zero);
-        self.playlists_list_scroll.set_offset(zero);
-        self.settings_devices_scroll.set_offset(zero);
-        self.art_cache.update(cx, |cache, cx| {
-            cache.clear_and_drop_in(window.as_deref_mut(), cx);
-        });
-        if let Some(win) = window {
-            self.focus.focus(win);
-        }
-        self.expand_sheet.update(cx, ExpandSheetView::snap_closed);
-        self.expand_lyrics.update(cx, |v, _| v.clear_intro());
-        self.sync_sidebar_rail(Instant::now(), cx);
-        self.sync_leaf_views(cx);
-        cx.notify();
-    }
-
-    /// Full local teardown from a window callback (sign-out or switch server).
-    pub(crate) fn teardown_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.teardown_server_state(Some(window), cx);
     }
 }

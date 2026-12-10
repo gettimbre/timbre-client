@@ -19,6 +19,8 @@ pub type FoldedAlbums = Arc<[(String, String)]>;
 pub struct QueueRowData {
     /// Visible queue index for jump/move/remove actions.
     pub q_idx: usize,
+    /// Underlying track id for remote badge and live availability checks.
+    pub track_id: TrackId,
     /// Track title (or raw id when metadata is still hydrating).
     pub title: String,
     /// Artist or album fallback subtitle.

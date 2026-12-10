@@ -75,16 +75,20 @@ impl TimbreApp {
                     let art = app.cover_image(track.cover_art_id.as_ref(), ArtSize::Mini, cx);
                     let is_active = active_id.as_ref() == Some(&track.id);
                     let is_fav = app.state.catalog.is_track_favorite(&track.id);
+                    let provider_badge = app.state.sources.provider_badge_label(&track.id);
+                    let unavailability = app.state.sources.track_availability(&track.id);
                     rows.push(render_track_list_row(
                         idx,
                         track,
                         art,
-                        TrackRowCtx {
+                        &TrackRowCtx {
                             is_active,
                             playback,
                             show_album,
                             is_fav,
                             theme,
+                            provider_badge,
+                            unavailability,
                         },
                         &tok,
                         &view_list,
