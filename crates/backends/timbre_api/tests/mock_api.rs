@@ -287,6 +287,7 @@ fn handles_sync_cursor_transcode_header_artwork_304_scrobble_op_id_and_playlist_
             catalog_since: Some(SyncCursor::START),
             playlists_since: None,
             activity_since: None,
+            entities_since: None,
             limit: 25,
         })
         .unwrap();

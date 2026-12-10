@@ -155,10 +155,11 @@ impl TimbreApiBackend {
         authenticated: bool,
         transfer: TransferOpts,
     ) -> Fallible<HttpResponse> {
-        let mut headers = Vec::with_capacity(extra_headers.len() + 3);
+        let mut headers = Vec::with_capacity(extra_headers.len() + 4);
         headers.push(("X-Timbre-Client".to_owned(), self.client_label.clone()));
 
         if authenticated {
+            headers.push(("X-Timbre-Capabilities".to_owned(), "entities=1".to_owned()));
             let cred = self
                 .credential
                 .read()

@@ -132,13 +132,19 @@ impl RecoveryRouter {
     /// rejection codes map to [`RecoveryKind::AuthRevoked`].
     pub fn classify_http(status: u16, server_code: Option<&str>) -> RecoveryKind {
         if let Some(code) = server_code {
+            if code == "providers.relink_required" {
+                return RecoveryKind::ProviderAuthRequired;
+            }
+            if code == "stream.client_drm" {
+                return RecoveryKind::ClientDrm;
+            }
             if matches!(
                 code,
                 "api.unauthorized" | "api.auth_conflict" | "api.auth_unsupported"
             ) {
                 return RecoveryKind::AuthRevoked;
             }
-            if code == "playlists.conflict" {
+            if matches!(code, "playlists.conflict" | "playlists.federated") {
                 return RecoveryKind::Conflict;
             }
             if code == "library.root_invalid" {
@@ -228,40 +234,24 @@ impl RecoveryRouter {
                 message: failure.public_message.clone(),
                 actions: vec![RecoveryAction::InspectSkipped, RecoveryAction::RetryScan],
             }),
-            RecoveryKind::TlsPinMismatch => {
-                let is_rotation = ctx.tls_cert_rotated
-                    || failure
-                        .tls_mismatch
-                        .as_ref()
-                        .is_some_and(|info| info.previous_sha256.is_some());
-                let fingerprint_sha256 = ctx
-                    .tls_fingerprint
-                    .clone()
-                    .or_else(|| {
-                        failure
-                            .tls_mismatch
-                            .as_ref()
-                            .map(|info| info.observed_sha256.clone())
-                    })
-                    .unwrap_or_else(|| "unavailable".to_owned());
-                RecoverySurface::TlsDialog(TlsDialogRecovery {
-                    sphere_mode: SphereMode::Locked,
-                    title: if is_rotation {
-                        "Server certificate changed".to_owned()
-                    } else {
-                        "Trust local server certificate".to_owned()
-                    },
-                    message: failure.public_message.clone(),
-                    fingerprint_sha256,
-                    is_rotation,
-                    actions: vec![RecoveryAction::TrustServer, RecoveryAction::Cancel],
-                })
-            }
+            RecoveryKind::TlsPinMismatch => route_tls_dialog(failure, ctx),
             RecoveryKind::Conflict => RecoverySurface::Toast(ToastRecovery {
                 sphere_mode: SphereMode::Syncing,
                 title: "Playlist changed on another device".to_owned(),
                 detail: failure.public_message.clone(),
                 actions: vec![RecoveryAction::RetryConnection, RecoveryAction::Dismiss],
+            }),
+            RecoveryKind::ClientDrm => RecoverySurface::Toast(ToastRecovery {
+                sphere_mode: SphereMode::Drifting,
+                title: "DRM playback not supported".to_owned(),
+                detail: failure.public_message.clone(),
+                actions: vec![RecoveryAction::Dismiss],
+            }),
+            RecoveryKind::ProviderAuthRequired => RecoverySurface::Toast(ToastRecovery {
+                sphere_mode: SphereMode::Locked,
+                title: "Source account needs reconnect".to_owned(),
+                detail: failure.public_message.clone(),
+                actions: vec![RecoveryAction::Dismiss],
             }),
             RecoveryKind::Internal => RecoverySurface::Toast(ToastRecovery {
                 sphere_mode: SphereMode::Drifting,
@@ -273,9 +263,41 @@ impl RecoveryRouter {
     }
 }
 
+fn route_tls_dialog(failure: &ClientFailure, ctx: &RecoveryContext) -> RecoverySurface {
+    let is_rotation = ctx.tls_cert_rotated
+        || failure
+            .tls_mismatch
+            .as_ref()
+            .is_some_and(|info| info.previous_sha256.is_some());
+    let fingerprint_sha256 = ctx
+        .tls_fingerprint
+        .clone()
+        .or_else(|| {
+            failure
+                .tls_mismatch
+                .as_ref()
+                .map(|info| info.observed_sha256.clone())
+        })
+        .unwrap_or_else(|| "unavailable".to_owned());
+    RecoverySurface::TlsDialog(TlsDialogRecovery {
+        sphere_mode: SphereMode::Locked,
+        title: if is_rotation {
+            "Server certificate changed".to_owned()
+        } else {
+            "Trust local server certificate".to_owned()
+        },
+        message: failure.public_message.clone(),
+        fingerprint_sha256,
+        is_rotation,
+        actions: vec![RecoveryAction::TrustServer, RecoveryAction::Cancel],
+    })
+}
+
 const fn effective_recovery_kind(failure: &ClientFailure) -> RecoveryKind {
     match failure.http_status {
-        Some(401) => RecoveryKind::AuthRevoked,
+        Some(401) if !matches!(failure.recovery, RecoveryKind::ProviderAuthRequired) => {
+            RecoveryKind::AuthRevoked
+        }
         // Preserve explicit library-permission, TLS, and stream-fallback classifications;
         // never let a transient 5xx/429/408 masquerade as 404.
         Some(408 | 429 | 500..=599)

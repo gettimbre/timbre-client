@@ -1,9 +1,11 @@
 //! Resumable atomic offline downloads, lyrics lookup, and singleflight artwork fetch.
 
+use crate::events::failures;
 use crate::host::{DesktopHost, now_ms};
 use std::sync::Arc;
 use timbre_client_kernel::{
-    AlbumId, ArtId, ArtworkFetch, Backend, CacheStore, Fallible, LyricsTrack, Track, TrackId,
+    AlbumId, ArtId, ArtworkFetch, Backend, CacheStore, Fallible, LyricsTrack, StreamHead, Track,
+    TrackId,
 };
 use timbre_edge_http::ArtKey;
 use timbre_edge_palette::extract_smoked_palette;
@@ -27,20 +29,34 @@ impl DesktopHost {
     }
 
     pub(crate) fn download_track_offline_impl(&self, track: &Track) -> Fallible {
+        if track.id.is_remote() {
+            return Err(failures::offline_unsupported(
+                "Remote provider tracks cannot be downloaded for offline playback.",
+            ));
+        }
         let (server_id, backend) = self.require_online_backend()?;
-        let head = backend.stream_head(&track.id)?;
+        let (total_size, etag) = match backend.stream_head(&track.id)? {
+            StreamHead::Bytes {
+                total_size, etag, ..
+            } => (total_size, etag),
+            StreamHead::Timed { .. } => {
+                return Err(failures::offline_unsupported(
+                    "Timed streams cannot be downloaded for offline playback.",
+                ));
+            }
+        };
         let job_id = format!("dl-{}", track.id.as_str());
         let mut job = self.storage.start_or_resume_download(
             &server_id,
             &job_id,
             &track.id,
-            Some(head.total_size),
-            head.etag.as_deref(),
+            Some(total_size),
+            etag.as_deref(),
             track.validator.as_deref(),
             now_ms(),
         )?;
 
-        let mut target_total = head.total_size;
+        let mut target_total = total_size;
         while job.bytes_done < target_total {
             let start = job.bytes_done;
             let end_inclusive = start

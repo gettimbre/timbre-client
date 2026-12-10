@@ -10,7 +10,7 @@ use http::Method;
 use std::sync::Arc;
 use timbre_client_kernel::{
     ArtId, ArtworkFetch, ClientMediaCaps, Fallible, StreamDecision, StreamHead, StreamRangeChunk,
-    TrackId, TranscodeRequest, TranscodeStreamChunk,
+    TimedStreamChunk, TrackId, TranscodeRequest, TranscodeStreamChunk,
 };
 use timbre_edge_http::parse_content_range;
 
@@ -85,19 +85,67 @@ impl TimbreApiBackend {
         if !(200..300).contains(&resp.status) {
             return Err(self.log_and_classify(&path, resp.status, &resp.body));
         }
+        let content_type = resp
+            .header("content-type")
+            .unwrap_or("application/octet-stream")
+            .to_owned();
+        if resp
+            .header("accept-ranges")
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("none"))
+        {
+            return Ok(StreamHead::Timed { content_type });
+        }
         let total_size = resp
             .header("content-length")
             .ok_or_else(|| invalid_response("HEAD /stream missing Content-Length"))?
             .parse::<u64>()
             .map_err(|_| invalid_response("HEAD /stream has invalid Content-Length"))?;
         let etag = resp.header("etag").map(str::to_owned);
+        Ok(StreamHead::Bytes {
+            total_size,
+            etag,
+            content_type,
+        })
+    }
+
+    pub(crate) fn fetch_stream_timed(
+        &self,
+        track_id: &TrackId,
+        offset_ms: u64,
+    ) -> Fallible<TimedStreamChunk> {
+        let mut url = self.url(&["stream", track_id.as_str()])?;
+        if offset_ms > 0 {
+            url.query_pairs_mut()
+                .append_pair("offset_ms", &offset_ms.to_string());
+        }
+        let path = url.path().to_owned();
+        let resp = self.send_raw(
+            Method::GET,
+            url,
+            Vec::new(),
+            Vec::new(),
+            true,
+            TransferOpts {
+                timeout: Some(MEDIA_TRANSFER_TIMEOUT),
+                max_body_bytes: Some(MAX_MEDIA_TRANSFER_BYTES),
+                cancel: None,
+            },
+        )?;
+        if !(200..300).contains(&resp.status) {
+            return Err(self.log_and_classify(&path, resp.status, &resp.body));
+        }
+        let actual_start_ms = resp
+            .header("x-timbre-start-ms")
+            .ok_or_else(|| invalid_response("timed stream response missing X-Timbre-Start-Ms"))?
+            .parse::<u64>()
+            .map_err(|_| invalid_response("timed stream response has invalid X-Timbre-Start-Ms"))?;
         let content_type = resp
             .header("content-type")
             .unwrap_or("application/octet-stream")
             .to_owned();
-        Ok(StreamHead {
-            total_size,
-            etag,
+        Ok(TimedStreamChunk {
+            data: resp.body.to_vec(),
+            actual_start_ms,
             content_type,
         })
     }

@@ -61,6 +61,10 @@ pub enum RecoveryKind {
     TlsPinMismatch,
     /// Optimistic concurrency conflict (409).
     Conflict,
+    /// Track requires client-side CDM/DRM playback (`409 stream.client_drm`).
+    ClientDrm,
+    /// External provider account must be linked or re-linked (`401 providers.relink_required`).
+    ProviderAuthRequired,
     /// Operation requires connectivity while offline.
     Offline,
     /// Unexpected client-side failure.

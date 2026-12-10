@@ -27,6 +27,9 @@ pub(crate) mod failures {
     /// Spawning a background desktop host worker thread failed.
     pub(crate) const WORKER_SPAWN_FAILED: FailureCode =
         FailureCode::new("desktop.worker_spawn_failed");
+    /// Offline downloads are unsupported for remote or non-byte-range streams.
+    pub(crate) const OFFLINE_UNSUPPORTED: FailureCode =
+        FailureCode::new("desktop.offline_unsupported");
 
     pub(crate) fn not_connected() -> Box<ClientFailure> {
         Box::new(ClientFailure::new(
@@ -69,6 +72,14 @@ pub(crate) mod failures {
             )
             .with_detail(detail),
         )
+    }
+
+    pub(crate) fn offline_unsupported(message: &str) -> Box<ClientFailure> {
+        Box::new(ClientFailure::new(
+            OFFLINE_UNSUPPORTED,
+            RecoveryKind::Internal,
+            message,
+        ))
     }
 }
 

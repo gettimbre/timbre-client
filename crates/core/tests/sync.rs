@@ -67,6 +67,28 @@ fn empty_activity(seq: u64, play_queue: Option<PlayQueue>) -> ActivitySyncPage {
     }
 }
 
+fn sync_resp(
+    catalog: Option<CatalogSyncPage>,
+    playlists: Option<PlaylistSyncPage>,
+    activity: Option<ActivitySyncPage>,
+) -> SyncResponse {
+    SyncResponse {
+        catalog,
+        playlists,
+        activity,
+        entities: None,
+    }
+}
+
+fn cat_reset(seq: u64) -> SyncResponse {
+    let page = catalog_page(seq, SyncCursor::START, false, true, Vec::new(), Vec::new());
+    sync_resp(
+        Some(page),
+        Some(empty_playlists(1)),
+        Some(empty_activity(1, None)),
+    )
+}
+
 #[test]
 fn multi_page_bootstrap_and_playlist_hydration() {
     let srv = ServerId::new("home-srv").unwrap();
@@ -82,8 +104,8 @@ fn multi_page_bootstrap_and_playlist_hydration() {
         track_ids: vec![tr1.clone(), tr2.clone()],
     });
 
-    backend.push_sync(SyncResponse {
-        catalog: Some(catalog_page(
+    backend.push_sync(sync_resp(
+        Some(catalog_page(
             2,
             SyncCursor::Bootstrap {
                 after_seq: 1,
@@ -94,14 +116,14 @@ fn multi_page_bootstrap_and_playlist_hydration() {
             vec![track("tr-1", "Dawn", Some("val-v1"))],
             Vec::new(),
         )),
-        playlists: Some(PlaylistSyncPage {
+        Some(PlaylistSyncPage {
             playlists: vec![pl_v1.clone()],
             ..empty_playlists(1)
         }),
-        activity: Some(empty_activity(1, None)),
-    });
-    backend.push_sync(SyncResponse {
-        catalog: Some(catalog_page(
+        Some(empty_activity(1, None)),
+    ));
+    backend.push_sync(sync_resp(
+        Some(catalog_page(
             2,
             SyncCursor::Delta(2),
             false,
@@ -109,9 +131,9 @@ fn multi_page_bootstrap_and_playlist_hydration() {
             vec![track("tr-2", "Dusk", Some("val-v1"))],
             Vec::new(),
         )),
-        playlists: None,
-        activity: None,
-    });
+        None,
+        None,
+    ));
 
     let coordinator = SyncCoordinator::new(SyncConfig {
         page_limit: 1,
@@ -129,14 +151,14 @@ fn multi_page_bootstrap_and_playlist_hydration() {
     );
 
     // Repeating same playlist updated_at_ms must NOT re-hydrate.
-    backend.push_sync(SyncResponse {
-        catalog: Some(empty_catalog(2)),
-        playlists: Some(PlaylistSyncPage {
+    backend.push_sync(sync_resp(
+        Some(empty_catalog(2)),
+        Some(PlaylistSyncPage {
             playlists: vec![pl_v1],
             ..empty_playlists(2)
         }),
-        activity: Some(empty_activity(1, None)),
-    });
+        Some(empty_activity(1, None)),
+    ));
     let second = coordinator
         .sync_all(&srv, &backend, &cache, &NoopLogger)
         .expect("noop delta succeeds");
@@ -179,8 +201,8 @@ fn delta_tombstones_prune_playlists_queue_and_flag_changed_validators() {
         .unwrap();
 
     let backend = FakeBackend::default();
-    backend.push_sync(SyncResponse {
-        catalog: Some(catalog_page(
+    backend.push_sync(sync_resp(
+        Some(catalog_page(
             4,
             SyncCursor::Delta(4),
             false,
@@ -192,9 +214,9 @@ fn delta_tombstones_prune_playlists_queue_and_flag_changed_validators() {
                 id: "tr-2".to_owned(),
             }],
         )),
-        playlists: Some(empty_playlists(1)),
-        activity: Some(empty_activity(1, None)),
-    });
+        Some(empty_playlists(1)),
+        Some(empty_activity(1, None)),
+    ));
 
     let report = SyncCoordinator::default()
         .sync_all(&srv, &backend, &cache, &NoopLogger)
@@ -256,20 +278,9 @@ fn reset_required_wipes_only_affected_server_and_domain() {
         .unwrap();
 
     let backend = FakeBackend::default();
-    backend.push_sync(SyncResponse {
-        catalog: Some(catalog_page(
-            10,
-            SyncCursor::START,
-            false,
-            true,
-            Vec::new(),
-            Vec::new(),
-        )),
-        playlists: Some(empty_playlists(1)),
-        activity: Some(empty_activity(1, None)),
-    });
-    backend.push_sync(SyncResponse {
-        catalog: Some(catalog_page(
+    backend.push_sync(cat_reset(10));
+    backend.push_sync(sync_resp(
+        Some(catalog_page(
             10,
             SyncCursor::Delta(10),
             false,
@@ -277,9 +288,9 @@ fn reset_required_wipes_only_affected_server_and_domain() {
             vec![track("fresh-tr", "Fresh", None)],
             Vec::new(),
         )),
-        playlists: None,
-        activity: None,
-    });
+        None,
+        None,
+    ));
 
     let report = SyncCoordinator::default()
         .sync_all(&srv_a, &backend, &cache, &NoopLogger)
@@ -317,18 +328,7 @@ fn reset_loop_guard_aborts_misbehaving_server() {
     let cache = FakeCache::default();
     let backend = FakeBackend::default();
     for _ in 0..2 {
-        backend.push_sync(SyncResponse {
-            catalog: Some(catalog_page(
-                11,
-                SyncCursor::START,
-                false,
-                true,
-                Vec::new(),
-                Vec::new(),
-            )),
-            playlists: Some(empty_playlists(1)),
-            activity: Some(empty_activity(1, None)),
-        });
+        backend.push_sync(cat_reset(11));
     }
     let coordinator = SyncCoordinator::new(SyncConfig {
         max_resets_per_domain: 1,
@@ -359,14 +359,14 @@ fn retry_hydrates_unhydrated_playlists_after_mid_sync_503() {
     backend.fail_next_playlist_with_503();
 
     // First sync advances playlists cursor to d:5, then fails 503 during playlist hydration.
-    backend.push_sync(SyncResponse {
-        catalog: Some(empty_catalog(1)),
-        playlists: Some(PlaylistSyncPage {
+    backend.push_sync(sync_resp(
+        Some(empty_catalog(1)),
+        Some(PlaylistSyncPage {
             playlists: vec![summary],
             ..empty_playlists(5)
         }),
-        activity: Some(empty_activity(1, None)),
-    });
+        Some(empty_activity(1, None)),
+    ));
     let err = SyncCoordinator::default()
         .sync_all(&srv, &backend, &cache, &NoopLogger)
         .expect_err("transient 503 aborts first sync");
@@ -375,11 +375,11 @@ fn retry_hydrates_unhydrated_playlists_after_mid_sync_503() {
 
     // Retry receives EMPTY playlist delta because cursor already advanced to d:5,
     // yet SyncCoordinator still hydrates pl-retry from CacheStore::unhydrated_playlists.
-    backend.push_sync(SyncResponse {
-        catalog: Some(empty_catalog(1)),
-        playlists: Some(empty_playlists(5)),
-        activity: Some(empty_activity(1, None)),
-    });
+    backend.push_sync(sync_resp(
+        Some(empty_catalog(1)),
+        Some(empty_playlists(5)),
+        Some(empty_activity(1, None)),
+    ));
     let report = SyncCoordinator::default()
         .sync_all(&srv, &backend, &cache, &NoopLogger)
         .expect("retry completes hydration");

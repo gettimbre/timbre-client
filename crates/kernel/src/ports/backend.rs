@@ -1,6 +1,6 @@
 //! Protocol-agnostic music server backend port.
 
-use crate::failure::Fallible;
+use crate::failure::{ClientFailure, Fallible, RecoveryKind, codes};
 use crate::ids::{AlbumId, ArtId, ArtistId, FolderId, PlaylistId, TrackId};
 use crate::model::{
     Album, Artist, Bookmark, LyricsTrack, PlayQueue, Playlist, PlaylistSummary, Track,
@@ -10,9 +10,13 @@ use crate::model_browse::{
     NowPlayingReport, Page, PageQuery, PlaylistCreate, PlaylistUpdate, SaveBookmark, SavePlayQueue,
     ScrobbleReport, SearchQuery, SearchResults,
 };
+use crate::model_federation::{
+    EntityKind, FederatedEntity, LinkCompletion, LinkStart, ProviderItem, ProviderSearchPage,
+    ProviderStatus,
+};
 use crate::model_media::{
     ArtworkFetch, AuthMe, Capabilities, LogoutOutcome, ScanStatus, StreamDecision, StreamHead,
-    StreamRangeChunk, TranscodeCodec, TranscodeRequest, TranscodeStreamChunk,
+    StreamRangeChunk, TimedStreamChunk, TranscodeCodec, TranscodeRequest, TranscodeStreamChunk,
 };
 use crate::model_sync::{SyncRequest, SyncResponse};
 
@@ -282,4 +286,111 @@ pub trait Backend: Send + Sync {
     /// # Errors
     /// Returns a classified failure on `404`, auth, or network errors.
     fn delete_playlist(&self, playlist_id: &PlaylistId) -> Fallible;
+
+    /// Fetch a time-seekable direct stream (`GET /api/v1/stream/{id}?offset_ms=...`).
+    ///
+    /// # Errors
+    /// Returns a classified failure when timed streaming is unsupported or fails.
+    fn stream_timed(&self, _track_id: &TrackId, _offset_ms: u64) -> Fallible<TimedStreamChunk> {
+        Err(port_unavailable(
+            "Timed streaming is not supported by this backend.",
+        ))
+    }
+
+    /// Inspect live status of configured external providers (`GET /api/v1/providers`).
+    ///
+    /// # Errors
+    /// Returns a classified failure when providers are unavailable or auth fails.
+    fn providers(&self) -> Fallible<Vec<ProviderStatus>> {
+        Err(providers_unsupported())
+    }
+
+    /// Start linking a user account for `provider` (`POST /api/v1/providers/{p}/link`).
+    ///
+    /// # Errors
+    /// Returns a classified failure when linking cannot start.
+    fn begin_provider_link(&self, _provider: &str, _method: Option<&str>) -> Fallible<LinkStart> {
+        Err(providers_unsupported())
+    }
+
+    /// Complete account linking (`POST /api/v1/providers/{p}/link/complete`).
+    ///
+    /// # Errors
+    /// Returns a classified failure when linking fails.
+    fn complete_provider_link(
+        &self,
+        _provider: &str,
+        _completion: &LinkCompletion,
+    ) -> Fallible<ProviderStatus> {
+        Err(providers_unsupported())
+    }
+
+    /// Unlink the user's account for `provider` (`DELETE /api/v1/providers/{p}`).
+    ///
+    /// # Errors
+    /// Returns a classified failure when unlinking fails.
+    fn unlink_provider(&self, _provider: &str) -> Fallible {
+        Err(providers_unsupported())
+    }
+
+    /// Run an ephemeral search on one provider (`GET /api/v1/providers/{p}/search`).
+    ///
+    /// # Errors
+    /// Returns a classified failure when provider search fails.
+    fn provider_search(
+        &self,
+        _provider: &str,
+        _query: &str,
+        _limit: usize,
+        _offset: usize,
+    ) -> Fallible<ProviderSearchPage> {
+        Err(providers_unsupported())
+    }
+
+    /// Browse a provider's remote collections (`GET /api/v1/providers/{p}/collections`).
+    ///
+    /// # Errors
+    /// Returns a classified failure when browsing fails.
+    fn provider_collections(
+        &self,
+        _provider: &str,
+        _page: &PageQuery,
+    ) -> Fallible<Page<ProviderItem>> {
+        Err(providers_unsupported())
+    }
+
+    /// Browse items inside a remote collection (`GET /api/v1/providers/{p}/collections/{id}/items`).
+    ///
+    /// # Errors
+    /// Returns a classified failure when browsing fails.
+    fn provider_collection_items(
+        &self,
+        _provider: &str,
+        _collection_id: &str,
+        _page: &PageQuery,
+    ) -> Fallible<Page<ProviderItem>> {
+        Err(providers_unsupported())
+    }
+
+    /// Batch-fetch stored remote entities (`GET /api/v1/entities?ids=...&kind=...`).
+    ///
+    /// # Errors
+    /// Returns a classified failure on network or auth errors.
+    fn entities_batch(&self, _kind: EntityKind, _ids: &[String]) -> Fallible<Vec<FederatedEntity>> {
+        Err(port_unavailable(
+            "Federated entities are not supported by this backend.",
+        ))
+    }
+}
+
+fn providers_unsupported() -> Box<ClientFailure> {
+    port_unavailable("External providers are not supported by this backend.")
+}
+
+fn port_unavailable(message: &str) -> Box<ClientFailure> {
+    Box::new(ClientFailure::new(
+        codes::PORT_UNAVAILABLE,
+        RecoveryKind::Internal,
+        message,
+    ))
 }

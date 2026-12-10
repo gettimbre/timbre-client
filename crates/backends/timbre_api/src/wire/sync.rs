@@ -7,6 +7,7 @@ use super::activity::{
 use super::catalog::{
     AlbumWire, ArtistWire, TrackWire, convert_album, convert_artist, convert_track,
 };
+use super::federation::{EntitySyncWire, convert_entity_sync};
 use crate::events::invalid_response;
 use serde::Deserialize;
 use timbre_client_kernel::{
@@ -103,6 +104,8 @@ pub(crate) struct SyncResponseWire {
     pub(crate) playlists: Option<PlaylistSyncWire>,
     #[serde(default)]
     pub(crate) activity: Option<ActivitySyncWire>,
+    #[serde(default)]
+    pub(crate) entities: Option<EntitySyncWire>,
 }
 
 pub(crate) fn convert_sync_response(wire: SyncResponseWire) -> Fallible<SyncResponse> {
@@ -110,6 +113,7 @@ pub(crate) fn convert_sync_response(wire: SyncResponseWire) -> Fallible<SyncResp
         catalog: wire.catalog.map(convert_catalog_sync).transpose()?,
         playlists: wire.playlists.map(convert_playlists_sync).transpose()?,
         activity: wire.activity.map(convert_activity_sync).transpose()?,
+        entities: wire.entities.map(convert_entity_sync).transpose()?,
     })
 }
 

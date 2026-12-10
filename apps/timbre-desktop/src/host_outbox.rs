@@ -326,6 +326,11 @@ pub(crate) fn classify_delivery_result(result: Result<(), Box<ClientFailure>>) -
         Err(err) if err.recovery == RecoveryKind::Conflict => DeliveryOutcome::Conflict {
             reason: err.public_message,
         },
+        Err(err) if err.recovery == RecoveryKind::ProviderAuthRequired => {
+            DeliveryOutcome::Rejected {
+                reason: err.public_message,
+            }
+        }
         Err(err)
             if matches!(
                 err.recovery,

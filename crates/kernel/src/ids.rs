@@ -134,6 +134,34 @@ define_id!(
     ArtId
 );
 
+impl TrackId {
+    /// Returns `true` when this track belongs to an external provider (`<provider>~<native>`).
+    pub fn is_remote(&self) -> bool {
+        self.as_str().contains('~')
+    }
+
+    /// Extract the `<provider>` prefix from a federated track id, or `None` for local tracks.
+    pub fn provider_id(&self) -> Option<&str> {
+        self.as_str()
+            .split_once('~')
+            .map(|(provider, _)| provider)
+            .filter(|provider| !provider.is_empty())
+    }
+
+    /// Re-wrap this already validated track id as an [`AlbumId`] fallback for
+    /// single-track federated snapshots that carry no separate `album_ref`.
+    pub fn as_fallback_album_id(&self) -> AlbumId {
+        AlbumId(self.0.clone())
+    }
+}
+
+impl ArtId {
+    /// Returns `true` when this artwork id targets a server-hashed remote asset (`pa~<32-hex>`).
+    pub fn is_remote(&self) -> bool {
+        self.as_str().starts_with("pa~")
+    }
+}
+
 /// Derive a deterministic storage-safe [`ServerId`] (`^[a-z0-9_-]{1,64}$`)
 /// from a server base URL, appending a 12-char hex digest of the canonical
 /// normalized URL (`scheme://authority/path`) so scheme, path, and long-hostname

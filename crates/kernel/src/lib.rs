@@ -10,7 +10,9 @@ pub mod log;
 pub mod model;
 pub mod model_audio;
 pub mod model_browse;
+pub mod model_federation;
 pub mod model_media;
+pub mod model_outbox;
 pub mod model_sync;
 mod names;
 pub mod ports;
@@ -38,10 +40,17 @@ pub use model_browse::{
     LibraryRoot, NowPlayingReport, Page, PageQuery, PatchField, PlaylistCreate, PlaylistUpdate,
     SaveBookmark, SavePlayQueue, ScrobbleReport, SearchQuery, SearchResults,
 };
+pub use model_federation::{
+    Delivery, EntityAlias, EntityKind, EntitySourceLink, EntitySyncPage, EntityTombstone,
+    FederatedEntity, LinkCompletion, LinkStart, ProviderArtist, ProviderAuthKind, ProviderHealth,
+    ProviderItem, ProviderSearchPage, ProviderStatus, Unavailability, effective_entity_delivery,
+    unavailable_track_stub,
+};
 pub use model_media::{
     ArtworkFetch, AuthCredential, AuthMe, AuthMode, Capabilities, DeviceInfo, LogoutOutcome,
     ReplayGainMode, ScanStatus, StreamDecision, StreamHead, StreamProfile, StreamRangeChunk,
-    StreamSource, TranscodeCodec, TranscodeRequest, TranscodeStreamChunk, TranscodeTarget,
+    StreamSource, TimedStreamChunk, TranscodeCodec, TranscodeRequest, TranscodeStreamChunk,
+    TranscodeTarget,
 };
 pub use model_sync::{
     ActivitySyncPage, ActivityTombstone, ActivityTombstoneKind, CatalogEntityKind, CatalogSyncPage,

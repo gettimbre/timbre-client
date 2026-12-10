@@ -13,7 +13,7 @@ use timbre_client_kernel::{
 
 const SCHEMA_SQL: &str = include_str!("schema.sql");
 /// Current SQLite mirror schema version stored in `PRAGMA user_version`.
-pub const CURRENT_SCHEMA_VERSION: i32 = 1;
+pub const CURRENT_SCHEMA_VERSION: i32 = 2;
 /// Maximum allowed byte length for a filesystem-safe server profile id.
 pub const MAX_SERVER_ID_LEN: usize = 64;
 
@@ -265,14 +265,45 @@ fn open_and_migrate(path: &Path) -> Fallible<Connection> {
     if version < 1 {
         let tx = conn
             .transaction()
-            .map_err(|err| db_err("starting schema v1 migration", &err))?;
+            .map_err(|err| db_err("starting schema bootstrap", &err))?;
         tx.execute_batch(SCHEMA_SQL)
-            .map_err(|err| db_err("applying SQLite schema v1", &err))?;
-        tx.pragma_update(None, "user_version", 1_i32)
-            .map_err(|err| db_err("updating SQLite user_version to 1", &err))?;
+            .map_err(|err| db_err("applying SQLite schema", &err))?;
+        tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)
+            .map_err(|err| db_err("updating SQLite user_version", &err))?;
         tx.commit()
-            .map_err(|err| db_err("committing schema v1 migration", &err))?;
-        version = 1;
+            .map_err(|err| db_err("committing schema bootstrap", &err))?;
+        version = CURRENT_SCHEMA_VERSION;
+    }
+    if version < 2 {
+        // Existing v1 mirrors synced playlists and activity without
+        // X-Timbre-Capabilities: entities=1, so remote track references were
+        // stripped. Reset only playlists/activity cursors and hydration flags
+        // while keeping the local catalog mirror intact.
+        let tx = conn
+            .transaction()
+            .map_err(|err| db_err("starting schema v2 migration", &err))?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS federated_entities (
+                 id TEXT PRIMARY KEY,
+                 kind TEXT NOT NULL,
+                 generation INTEGER NOT NULL DEFAULT 0,
+                 payload_json TEXT NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS idx_federated_entities_kind
+                 ON federated_entities(kind);
+             CREATE TABLE IF NOT EXISTS entity_aliases (
+                 from_id TEXT PRIMARY KEY,
+                 to_id TEXT NOT NULL
+             );
+             DELETE FROM sync_state WHERE domain IN ('playlists', 'activity');
+             UPDATE playlists SET hydrated_updated_at_ms = NULL;",
+        )
+        .map_err(|err| db_err("applying SQLite schema v2 migration", &err))?;
+        tx.pragma_update(None, "user_version", 2_i32)
+            .map_err(|err| db_err("updating SQLite user_version to 2", &err))?;
+        tx.commit()
+            .map_err(|err| db_err("committing schema v2 migration", &err))?;
+        version = 2;
     }
     debug_assert_eq!(version, CURRENT_SCHEMA_VERSION);
     Ok(conn)

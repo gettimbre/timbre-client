@@ -3,6 +3,7 @@
 use crate::failure::Fallible;
 use crate::ids::{AlbumId, ArtId, ArtistId, PlaylistId, ServerId, TrackId};
 use crate::model::{Album, Artist, PlayQueue, Playlist, Track};
+use crate::model_federation::{EntityKind, EntitySyncPage, FederatedEntity};
 use crate::model_sync::{
     ActivitySyncPage, CatalogSyncPage, OfflineBundleMeta, OutboxSnapshot, PlaylistSyncPage,
     SyncDomain,
@@ -41,6 +42,63 @@ pub trait CacheStore: Send + Sync {
     /// # Errors
     /// Returns a storage failure if the write transaction fails.
     fn apply_activity_sync(&self, server: &ServerId, page: &ActivitySyncPage) -> Fallible;
+
+    /// Apply one federated entities sync page transactionally, tagging rows with
+    /// `bootstrap_gen` during bootstrap so stale rows can be swept on completion.
+    ///
+    /// # Errors
+    /// Returns a storage failure if the write transaction fails.
+    fn apply_entities_sync(
+        &self,
+        server: &ServerId,
+        page: &EntitySyncPage,
+        bootstrap_gen: Option<u64>,
+    ) -> Fallible {
+        let _ = (server, page, bootstrap_gen);
+        Ok(())
+    }
+
+    /// Delete federated entity rows not tagged with `bootstrap_gen` once a full
+    /// `entities` bootstrap completes (`has_more == false`).
+    ///
+    /// # Errors
+    /// Returns a storage failure if the sweep transaction fails.
+    fn finish_entities_bootstrap(&self, server: &ServerId, bootstrap_gen: u64) -> Fallible {
+        let _ = (server, bootstrap_gen);
+        Ok(())
+    }
+
+    /// Look up a cached federated entity by canonical or aliased id.
+    ///
+    /// # Errors
+    /// Returns a storage failure if the local database cannot be read.
+    fn federated_entity(&self, server: &ServerId, id: &str) -> Fallible<Option<FederatedEntity>> {
+        let _ = (server, id);
+        Ok(None)
+    }
+
+    /// List all cached federated entities of `kind` for `server`.
+    ///
+    /// # Errors
+    /// Returns a storage failure if the local database cannot be queried.
+    fn list_federated_entities(
+        &self,
+        server: &ServerId,
+        kind: EntityKind,
+    ) -> Fallible<Vec<FederatedEntity>> {
+        let _ = (server, kind);
+        Ok(Vec::new())
+    }
+
+    /// Optimistically store or refresh one federated entity snapshot locally
+    /// (for example when starring or adding a search result to a playlist).
+    ///
+    /// # Errors
+    /// Returns a storage failure if the write fails.
+    fn upsert_federated_entity(&self, server: &ServerId, entity: &FederatedEntity) -> Fallible {
+        let _ = (server, entity);
+        Ok(())
+    }
 
     /// Look up a hydrated catalog track from the local mirror.
     ///

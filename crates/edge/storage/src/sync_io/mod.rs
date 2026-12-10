@@ -1,6 +1,7 @@
 //! Transactional catalog sync writes (`ON CONFLICT DO UPDATE`) and domain resets.
 
 mod activity;
+pub(crate) mod entities;
 mod queries;
 
 use crate::codec::catalog::{encode_album, encode_artist};
@@ -69,6 +70,11 @@ impl SqliteStorage {
                      DELETE FROM play_queue;",
                 )
                 .map_err(|err| db_err("resetting activity tables", &err))?;
+            }
+            SyncDomain::Entities => {
+                // Keep existing federated_entities rows intact across resets so
+                // Frame 0 never renders blank mid-bootstrap; stale rows are
+                // swept by finish_entities_bootstrap once has_more == false.
             }
         }
         upsert_sync_state(&tx, domain, SyncCursor::START, 0)?;

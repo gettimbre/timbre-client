@@ -17,12 +17,14 @@ use crate::wire::{
 use http::Method;
 use timbre_client_kernel::{
     Album, AlbumDetail, AlbumId, AlbumListQuery, ArtId, Artist, ArtistDetail, ArtistId,
-    ArtworkFetch, AuthMe, Backend, Bookmark, Capabilities, ClientMediaCaps, Fallible, FavoriteKind,
-    FolderFetch, FolderId, Genre, Level, LibraryRoot, LogValue, LogoutOutcome, LyricsTrack,
-    NowPlayingReport, Page, PageQuery, PlayQueue, Playlist, PlaylistCreate, PlaylistId,
-    PlaylistSummary, PlaylistUpdate, SaveBookmark, SavePlayQueue, ScanStatus, ScrobbleReport,
-    SearchQuery, SearchResults, StreamDecision, StreamHead, StreamRangeChunk, SyncRequest,
-    SyncResponse, Track, TrackId, TranscodeRequest, TranscodeStreamChunk,
+    ArtworkFetch, AuthMe, Backend, Bookmark, Capabilities, ClientMediaCaps, EntityKind, Fallible,
+    FavoriteKind, FederatedEntity, FolderFetch, FolderId, Genre, Level, LibraryRoot,
+    LinkCompletion, LinkStart, LogValue, LogoutOutcome, LyricsTrack, NowPlayingReport, Page,
+    PageQuery, PlayQueue, Playlist, PlaylistCreate, PlaylistId, PlaylistSummary, PlaylistUpdate,
+    ProviderItem, ProviderSearchPage, ProviderStatus, SaveBookmark, SavePlayQueue, ScanStatus,
+    ScrobbleReport, SearchQuery, SearchResults, StreamDecision, StreamHead, StreamRangeChunk,
+    SyncRequest, SyncResponse, TimedStreamChunk, Track, TrackId, TranscodeRequest,
+    TranscodeStreamChunk,
 };
 
 impl Backend for TimbreApiBackend {
@@ -67,6 +69,9 @@ impl Backend for TimbreApiBackend {
             }
             if let Some(cur) = req.activity_since {
                 pairs.append_pair("activity_since", &cur.encode());
+            }
+            if let Some(cur) = req.entities_since {
+                pairs.append_pair("entities_since", &cur.encode());
             }
             if req.limit > 0 {
                 pairs.append_pair("limit", &req.limit.to_string());
@@ -332,5 +337,60 @@ impl Backend for TimbreApiBackend {
 
     fn delete_playlist(&self, playlist_id: &PlaylistId) -> Fallible {
         self.remove_playlist(playlist_id)
+    }
+
+    fn stream_timed(&self, track_id: &TrackId, offset_ms: u64) -> Fallible<TimedStreamChunk> {
+        self.fetch_stream_timed(track_id, offset_ms)
+    }
+
+    fn providers(&self) -> Fallible<Vec<ProviderStatus>> {
+        self.list_providers()
+    }
+
+    fn begin_provider_link(&self, provider: &str, method: Option<&str>) -> Fallible<LinkStart> {
+        self.post_begin_provider_link(provider, method)
+    }
+
+    fn complete_provider_link(
+        &self,
+        provider: &str,
+        completion: &LinkCompletion,
+    ) -> Fallible<ProviderStatus> {
+        self.post_complete_provider_link(provider, completion)
+    }
+
+    fn unlink_provider(&self, provider: &str) -> Fallible {
+        self.delete_provider_link(provider)
+    }
+
+    fn provider_search(
+        &self,
+        provider: &str,
+        query: &str,
+        limit: usize,
+        offset: usize,
+    ) -> Fallible<ProviderSearchPage> {
+        self.fetch_provider_search(provider, query, limit, offset)
+    }
+
+    fn provider_collections(
+        &self,
+        provider: &str,
+        page: &PageQuery,
+    ) -> Fallible<Page<ProviderItem>> {
+        self.fetch_provider_collections(provider, page)
+    }
+
+    fn provider_collection_items(
+        &self,
+        provider: &str,
+        collection_id: &str,
+        page: &PageQuery,
+    ) -> Fallible<Page<ProviderItem>> {
+        self.fetch_provider_collection_items(provider, collection_id, page)
+    }
+
+    fn entities_batch(&self, kind: EntityKind, ids: &[String]) -> Fallible<Vec<FederatedEntity>> {
+        self.fetch_entities_batch(kind, ids)
     }
 }

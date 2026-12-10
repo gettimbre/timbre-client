@@ -3,7 +3,7 @@
 use crate::events::{failures, log_events};
 use crate::host::{ActiveServer, DesktopHost, now_ms};
 use std::sync::{Arc, Mutex, PoisonError};
-use timbre_client_core::SyncCoordinator;
+use timbre_client_core::{SyncConfig, SyncCoordinator};
 use timbre_client_kernel::{
     AuthCredential, AuthMode, Backend, CacheStore, Capabilities, CredentialStore, Fallible, Level,
     LogValue, ServerId,
@@ -44,6 +44,9 @@ impl DesktopHost {
         let backend =
             self.build_backend(&server_id, &params.base_url, params.credential.clone())?;
         let auth_me = backend.auth_me()?;
+        let has_entities = backend
+            .capabilities()
+            .is_ok_and(|c| c.modules.iter().any(|m| m == "entities"));
 
         let server = SavedServer {
             server_id: server_id.clone(),
@@ -61,7 +64,11 @@ impl DesktopHost {
         let mut outbox = self.restore_outbox(&server_id)?;
         let initial_high_seq = outbox.next_seq().saturating_sub(1);
         self.flush_outbox_with(&server_id, backend.as_ref(), &mut outbox);
-        let report = SyncCoordinator::default().sync_all(
+        let report = SyncCoordinator::new(SyncConfig {
+            sync_entities: Some(has_entities),
+            ..SyncConfig::default()
+        })
+        .sync_all(
             &server_id,
             backend.as_ref(),
             self.storage.as_ref(),
@@ -83,38 +90,13 @@ impl DesktopHost {
             return Err(err);
         }
 
-        let merged_new_ops = {
-            let mut guard = self.session.write().unwrap_or_else(PoisonError::into_inner);
-            let mut merged = 0usize;
-            if let Some(prev) = guard.as_ref()
-                && prev.server.server_id == server_id
-            {
-                let prev_pending = prev
-                    .outbox
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .pending_ops();
-                merged = outbox.merge_pending(&prev_pending, initial_high_seq);
-                if merged > 0
-                    && let Err(err) = self.storage.save_outbox(&server_id, &outbox.snapshot())
-                {
-                    self.logger.emit(
-                        Level::Warn,
-                        log_events::OUTBOX_SAVE_FAILED,
-                        &[
-                            ("server", server_id.as_str().log_value()),
-                            ("code", err.code.as_str().log_value()),
-                        ],
-                    );
-                }
-            }
-            *guard = Some(ActiveServer {
-                server: server.clone(),
-                backend: Some(Arc::clone(&backend)),
-                outbox: Mutex::new(outbox),
-            });
-            merged
-        };
+        let merged_new_ops = self.commit_active_server(
+            server.clone(),
+            Arc::clone(&backend),
+            outbox,
+            initial_high_seq,
+            has_entities,
+        );
         if merged_new_ops > 0 {
             self.outbox_flusher.enqueue(server_id.clone());
         }
@@ -144,6 +126,48 @@ impl DesktopHost {
             sync,
             offline_track_count,
         })
+    }
+
+    fn commit_active_server(
+        &self,
+        server: SavedServer,
+        backend: Arc<timbre_backend_api::TimbreApiBackend>,
+        mut outbox: timbre_client_core::OutboxQueue,
+        initial_high_seq: u64,
+        has_entities: bool,
+    ) -> usize {
+        let server_id = server.server_id.clone();
+        let mut guard = self.session.write().unwrap_or_else(PoisonError::into_inner);
+        let mut merged = 0usize;
+        if let Some(prev) = guard.as_ref()
+            && prev.server.server_id == server_id
+        {
+            let prev_pending = prev
+                .outbox
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .pending_ops();
+            merged = outbox.merge_pending(&prev_pending, initial_high_seq);
+            if merged > 0
+                && let Err(err) = self.storage.save_outbox(&server_id, &outbox.snapshot())
+            {
+                self.logger.emit(
+                    Level::Warn,
+                    log_events::OUTBOX_SAVE_FAILED,
+                    &[
+                        ("server", server_id.as_str().log_value()),
+                        ("code", err.code.as_str().log_value()),
+                    ],
+                );
+            }
+        }
+        *guard = Some(ActiveServer {
+            server,
+            backend: Some(backend),
+            outbox: Mutex::new(outbox),
+            has_entities,
+        });
+        merged
     }
 
     pub(crate) fn connect_saved_server_impl(
@@ -194,6 +218,7 @@ impl DesktopHost {
                 server: saved.clone(),
                 backend: None,
                 outbox: Mutex::new(outbox),
+                has_entities: false,
             });
         }
         let offline_track_count = self.storage.offline_track_count(server_id).unwrap_or(0);
@@ -356,6 +381,10 @@ mod tests {
         ));
         assert!(matches!(
             classify(RecoveryKind::Internal, Some(400)),
+            DeliveryOutcome::Rejected { .. }
+        ));
+        assert!(matches!(
+            classify(RecoveryKind::ProviderAuthRequired, Some(401)),
             DeliveryOutcome::Rejected { .. }
         ));
     }

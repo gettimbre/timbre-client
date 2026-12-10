@@ -1,11 +1,14 @@
 //! Per-domain sync state progression, reset handling, hydration, and pruning.
 
+use super::helpers::{
+    flag_changed_validators, hydrate_missing_remote_entities, next_bootstrap_gen,
+};
 use super::{SyncConfig, SyncReport, failures, log_events};
 use std::collections::BTreeSet;
 use timbre_client_kernel::{
     ActivitySyncPage, Backend, CacheStore, CatalogEntityKind, CatalogSyncPage, ClientFailure,
-    Fallible, Level, LogValue, Logger, PlaylistSyncPage, RecoveryKind, ServerId, SyncCursor,
-    SyncDomain, Track, TrackId,
+    EntitySyncPage, Fallible, Level, LogValue, Logger, PlaylistSyncPage, RecoveryKind, ServerId,
+    SyncCursor, SyncDomain, TrackId,
 };
 
 #[derive(Clone, Copy)]
@@ -19,10 +22,14 @@ pub(super) struct DomainState {
 
 impl DomainState {
     pub(super) fn new(domain: SyncDomain, cursor: SyncCursor) -> Self {
+        Self::new_with_pending(domain, cursor, true)
+    }
+
+    pub(super) fn new_with_pending(domain: SyncDomain, cursor: SyncCursor, pending: bool) -> Self {
         Self {
             domain,
             cursor,
-            pending: true,
+            pending,
             resets: 0,
             pages_applied: 0,
         }
@@ -97,6 +104,8 @@ pub(super) struct SyncRun<'a> {
     cache: &'a dyn CacheStore,
     logger: &'a dyn Logger,
     config: SyncConfig,
+    sync_entities: bool,
+    entities_bootstrap_gen: Option<u64>,
     deleted_tracks: BTreeSet<TrackId>,
     offline_marked_stale: usize,
     domain_resets: u32,
@@ -108,16 +117,23 @@ impl<'a> SyncRun<'a> {
         cache: &'a dyn CacheStore,
         logger: &'a dyn Logger,
         config: SyncConfig,
+        sync_entities: bool,
     ) -> Self {
         Self {
             server,
             cache,
             logger,
             config,
+            sync_entities,
+            entities_bootstrap_gen: None,
             deleted_tracks: BTreeSet::new(),
             offline_marked_stale: 0,
             domain_resets: 0,
         }
+    }
+
+    pub(super) fn begin_entities_bootstrap(&mut self) {
+        self.entities_bootstrap_gen = Some(next_bootstrap_gen());
     }
 
     pub(super) fn emit_started(
@@ -125,11 +141,13 @@ impl<'a> SyncRun<'a> {
         catalog: &DomainState,
         playlists: &DomainState,
         activity: &DomainState,
+        entities: &DomainState,
     ) {
         if self.logger.enabled(Level::Info, log_events::SYNC_STARTED) {
             let cat = catalog.cursor.encode();
             let pl = playlists.cursor.encode();
             let act = activity.cursor.encode();
+            let ent = entities.cursor.encode();
             self.logger.emit(
                 Level::Info,
                 log_events::SYNC_STARTED,
@@ -138,9 +156,38 @@ impl<'a> SyncRun<'a> {
                     ("catalog_since", cat.as_str().log_value()),
                     ("playlists_since", pl.as_str().log_value()),
                     ("activity_since", act.as_str().log_value()),
+                    ("entities_since", ent.as_str().log_value()),
                 ],
             );
         }
+    }
+
+    pub(super) fn apply_entities(
+        &mut self,
+        state: &mut DomainState,
+        page: Option<EntitySyncPage>,
+    ) -> Fallible {
+        if !state.pending {
+            return Ok(());
+        }
+        match page {
+            Some(page) if page.reset_required => {
+                state.reset(self)?;
+                self.begin_entities_bootstrap();
+            }
+            Some(page) => {
+                self.cache
+                    .apply_entities_sync(self.server, &page, self.entities_bootstrap_gen)?;
+                state.advance(page.next_cursor, page.has_more)?;
+                if !page.has_more
+                    && let Some(gen_val) = self.entities_bootstrap_gen.take()
+                {
+                    self.cache.finish_entities_bootstrap(self.server, gen_val)?;
+                }
+            }
+            None => state.pending = false,
+        }
+        Ok(())
     }
 
     pub(super) fn apply_catalog(
@@ -217,6 +264,7 @@ impl<'a> SyncRun<'a> {
         catalog: &DomainState,
         playlists: &DomainState,
         activity: &DomainState,
+        entities: &DomainState,
     ) -> Fallible<SyncReport> {
         let pruned: Vec<TrackId> = self.deleted_tracks.into_iter().collect();
         if !pruned.is_empty() {
@@ -224,9 +272,15 @@ impl<'a> SyncRun<'a> {
         }
         let unhydrated = self.cache.unhydrated_playlists(self.server)?;
         let mut playlists_hydrated = 0usize;
+        let mut remote_refs = BTreeSet::new();
         for playlist_id in unhydrated {
             match backend.playlist(&playlist_id) {
                 Ok(hydrated) => {
+                    for track_id in &hydrated.track_ids {
+                        if track_id.is_remote() {
+                            remote_refs.insert(track_id.as_str().to_owned());
+                        }
+                    }
                     self.cache.save_hydrated_playlist(self.server, &hydrated)?;
                     playlists_hydrated = playlists_hydrated.saturating_add(1);
                 }
@@ -234,10 +288,21 @@ impl<'a> SyncRun<'a> {
                 Err(err) => return Err(err),
             }
         }
+        if self.sync_entities {
+            if let Some(queue) = self.cache.play_queue(self.server)? {
+                for track_id in &queue.track_ids {
+                    if track_id.is_remote() {
+                        remote_refs.insert(track_id.as_str().to_owned());
+                    }
+                }
+            }
+            hydrate_missing_remote_entities(self.server, backend, self.cache, remote_refs)?;
+        }
         let report = SyncReport {
             catalog_pages: catalog.pages_applied,
             playlist_pages: playlists.pages_applied,
             activity_pages: activity.pages_applied,
+            entities_pages: entities.pages_applied,
             domain_resets: self.domain_resets,
             playlists_hydrated,
             tracks_pruned: pruned.len(),
@@ -245,6 +310,7 @@ impl<'a> SyncRun<'a> {
             catalog_cursor: catalog.cursor,
             playlists_cursor: playlists.cursor,
             activity_cursor: activity.cursor,
+            entities_cursor: entities.cursor,
         };
         if self.logger.enabled(Level::Info, log_events::SYNC_COMPLETED) {
             self.logger.emit(
@@ -255,6 +321,7 @@ impl<'a> SyncRun<'a> {
                     ("catalog_pages", report.catalog_pages.log_value()),
                     ("playlist_pages", report.playlist_pages.log_value()),
                     ("activity_pages", report.activity_pages.log_value()),
+                    ("entities_pages", report.entities_pages.log_value()),
                     ("playlists_hydrated", report.playlists_hydrated.log_value()),
                     ("tracks_pruned", report.tracks_pruned.log_value()),
                     (
@@ -266,22 +333,4 @@ impl<'a> SyncRun<'a> {
         }
         Ok(report)
     }
-}
-
-fn flag_changed_validators(
-    server: &ServerId,
-    cache: &dyn CacheStore,
-    tracks: &[Track],
-) -> Fallible<usize> {
-    let mut marked = 0usize;
-    for track in tracks {
-        if let Some(bundle) = cache.offline_bundle(server, &track.id)?
-            && !bundle.stale
-            && bundle.validator != track.validator
-        {
-            cache.mark_offline_stale(server, &track.id)?;
-            marked = marked.saturating_add(1);
-        }
-    }
-    Ok(marked)
 }

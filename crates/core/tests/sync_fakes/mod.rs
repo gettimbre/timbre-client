@@ -1,4 +1,8 @@
 //! In-memory fake `Backend` and fixtures for deterministic `SyncCoordinator` tests.
+#![allow(
+    dead_code,
+    reason = "shared fixture helpers across sync and sync_federation integration test targets"
+)]
 
 mod cache;
 
@@ -9,12 +13,12 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use timbre_client_kernel::{
     Album, AlbumDetail, AlbumId, AlbumListQuery, ArtId, Artist, ArtistDetail, ArtistId,
     ArtworkFetch, AuthMe, Backend, Bookmark, Capabilities, ClientFailure, ClientMediaCaps,
-    FailureCode, Fallible, FavoriteKind, FolderFetch, FolderId, Genre, LibraryRoot, LogoutOutcome,
-    LyricsTrack, NowPlayingReport, Page, PageQuery, PlayQueue, Playlist, PlaylistCreate,
-    PlaylistId, PlaylistSummary, PlaylistUpdate, RecoveryKind, ReplayGain, SaveBookmark,
-    SavePlayQueue, ScanStatus, ScrobbleReport, SearchQuery, SearchResults, StreamDecision,
-    StreamHead, StreamRangeChunk, SyncRequest, SyncResponse, Track, TrackId, TranscodeRequest,
-    TranscodeStreamChunk,
+    EntityKind, FailureCode, Fallible, FavoriteKind, FederatedEntity, FolderFetch, FolderId, Genre,
+    LibraryRoot, LogoutOutcome, LyricsTrack, NowPlayingReport, Page, PageQuery, PlayQueue,
+    Playlist, PlaylistCreate, PlaylistId, PlaylistSummary, PlaylistUpdate, RecoveryKind,
+    ReplayGain, SaveBookmark, SavePlayQueue, ScanStatus, ScrobbleReport, SearchQuery,
+    SearchResults, StreamDecision, StreamHead, StreamRangeChunk, SyncRequest, SyncResponse, Track,
+    TrackId, TranscodeRequest, TranscodeStreamChunk,
 };
 
 const TEST_ERR: FailureCode = FailureCode::new("core.test_stub_err");
@@ -90,20 +94,31 @@ pub(crate) fn playlist_summary(id: &str, name: &str, updated_at_ms: u64) -> Play
 
 #[derive(Default)]
 pub(crate) struct FakeBackend {
+    pub(crate) capabilities: Mutex<Option<Capabilities>>,
     pub(crate) sync_pages: Mutex<VecDeque<SyncResponse>>,
     pub(crate) seen_requests: Mutex<Vec<SyncRequest>>,
     pub(crate) playlists: Mutex<BTreeMap<PlaylistId, Playlist>>,
     pub(crate) playlist_fetches: Mutex<Vec<PlaylistId>>,
     pub(crate) fail_next_playlist_503: Mutex<bool>,
+    pub(crate) batch_entities: Mutex<BTreeMap<String, FederatedEntity>>,
+    pub(crate) batch_fetches: Mutex<Vec<Vec<String>>>,
 }
 
 impl FakeBackend {
+    pub(crate) fn set_capabilities(&self, caps: Capabilities) {
+        *lock(&self.capabilities) = Some(caps);
+    }
+
     pub(crate) fn push_sync(&self, page: SyncResponse) {
         lock(&self.sync_pages).push_back(page);
     }
 
     pub(crate) fn set_playlist(&self, playlist: Playlist) {
         lock(&self.playlists).insert(playlist.summary.id.clone(), playlist);
+    }
+
+    pub(crate) fn set_batch_entity(&self, entity: FederatedEntity) {
+        lock(&self.batch_entities).insert(entity.id.clone(), entity);
     }
 
     pub(crate) fn fail_next_playlist_with_503(&self) {
@@ -121,7 +136,7 @@ fn stub_err() -> Box<ClientFailure> {
 
 impl Backend for FakeBackend {
     fn capabilities(&self) -> Fallible<Capabilities> {
-        Err(stub_err())
+        lock(&self.capabilities).clone().ok_or_else(stub_err)
     }
     fn auth_me(&self) -> Fallible<AuthMe> {
         Err(stub_err())
@@ -267,5 +282,10 @@ impl Backend for FakeBackend {
     }
     fn delete_playlist(&self, _: &PlaylistId) -> Fallible {
         Err(stub_err())
+    }
+    fn entities_batch(&self, _: EntityKind, ids: &[String]) -> Fallible<Vec<FederatedEntity>> {
+        lock(&self.batch_fetches).push(ids.to_vec());
+        let map = lock(&self.batch_entities);
+        Ok(ids.iter().filter_map(|id| map.get(id).cloned()).collect())
     }
 }

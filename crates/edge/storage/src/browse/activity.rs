@@ -5,11 +5,13 @@ use crate::codec::encode_play_queue;
 use crate::codec::track::decode_track;
 use crate::events::{corrupt_err, db_err};
 use crate::store::SqliteStorage;
+use crate::sync_io::entities::federated_entity_in_conn;
 use crate::sync_io::to_i64;
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use std::collections::HashMap;
 use timbre_client_kernel::{
-    Album, AlbumSort, Fallible, FavoriteKind, PlayQueue, ServerId, Track, TrackId,
+    Album, AlbumSort, EntityKind, Fallible, FavoriteKind, PlayQueue, ServerId, Track, TrackId,
+    unavailable_track_stub,
 };
 
 impl SqliteStorage {
@@ -48,18 +50,44 @@ impl SqliteStorage {
         let conn = profile.lock_conn();
         let mut stmt = conn
             .prepare(
-                "SELECT t.payload_json FROM tracks t
-                 INNER JOIN favorites f ON f.kind = 'track' AND f.entity_id = t.id
-                 ORDER BY f.starred_at_ms DESC",
+                "SELECT entity_id FROM favorites
+                 WHERE kind = 'track'
+                 ORDER BY starred_at_ms DESC",
             )
             .map_err(|err| db_err("preparing starred tracks query", &err))?;
         let rows = stmt
             .query_map([], |row| row.get::<_, String>(0))
             .map_err(|err| db_err("querying starred tracks", &err))?;
-        let mut tracks = Vec::new();
+        let mut entity_ids = Vec::new();
         for row in rows {
-            let raw = row.map_err(|err| db_err("reading starred track row", &err))?;
-            tracks.push(decode_track(&raw)?);
+            entity_ids.push(row.map_err(|err| db_err("reading starred track row", &err))?);
+        }
+        let mut tracks = Vec::with_capacity(entity_ids.len());
+        for entity_id in entity_ids {
+            let local_raw: Option<String> = conn
+                .query_row(
+                    "SELECT payload_json FROM tracks WHERE id = ?1",
+                    params![&entity_id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(|err| db_err("reading starred local track", &err))?;
+            if let Some(raw) = local_raw {
+                tracks.push(decode_track(&raw)?);
+                continue;
+            }
+            if let Some(entity) = federated_entity_in_conn(&conn, &entity_id)?
+                && entity.kind == EntityKind::Track
+                && let Some(track) = entity.to_track()
+            {
+                tracks.push(track);
+                continue;
+            }
+            if let Ok(track_id) = TrackId::new(entity_id)
+                && track_id.is_remote()
+            {
+                tracks.push(unavailable_track_stub(&track_id));
+            }
         }
         Ok((albums, tracks))
     }

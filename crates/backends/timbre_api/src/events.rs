@@ -13,8 +13,13 @@ pub mod failures {
     pub const UNAUTHORIZED: FailureCode = FailureCode::new("timbre_api.unauthorized");
     /// Requested resource was not found on the server (`404`).
     pub const NOT_FOUND: FailureCode = FailureCode::new("timbre_api.not_found");
-    /// Optimistic concurrency conflict (`409 playlists.conflict`).
+    /// Optimistic concurrency conflict (`409 playlists.conflict` or `409 playlists.federated`).
     pub const CONFLICT: FailureCode = FailureCode::new("timbre_api.conflict");
+    /// Track requires client-side DRM playback (`409 stream.client_drm`).
+    pub const CLIENT_DRM: FailureCode = FailureCode::new("timbre_api.client_drm");
+    /// External provider account must be linked or re-linked (`401 providers.relink_required`).
+    pub const PROVIDER_AUTH_REQUIRED: FailureCode =
+        FailureCode::new("timbre_api.provider_auth_required");
     /// Server reported unreadable library root permissions.
     pub const LIBRARY_PERMISSION: FailureCode = FailureCode::new("timbre_api.library_permission");
     /// Server returned `408`, `429`, or `5xx`.
@@ -54,6 +59,23 @@ pub(crate) fn classify_http_error(status: u16, body: &[u8]) -> Box<ClientFailure
     let server_msg = parsed.as_ref().map(|e| e.error.message.as_str());
 
     let (code, recovery, default_msg) = match (status, server_code) {
+        // Check provider relink and client DRM codes BEFORE generic 401/4xx so
+        // an unlinked external provider never signs the user out of Timbre.
+        (_, Some("providers.relink_required")) => (
+            failures::PROVIDER_AUTH_REQUIRED,
+            RecoveryKind::ProviderAuthRequired,
+            "Link or reconnect your external provider account to access this item.",
+        ),
+        (_, Some("stream.client_drm")) => (
+            failures::CLIENT_DRM,
+            RecoveryKind::ClientDrm,
+            "This track requires client-side DRM playback and cannot be streamed here.",
+        ),
+        (_, Some("playlists.conflict" | "playlists.federated")) => (
+            failures::CONFLICT,
+            RecoveryKind::Conflict,
+            "Resource was modified on another device.",
+        ),
         (401, _) | (_, Some("api.unauthorized" | "api.auth_conflict" | "api.auth_unsupported")) => {
             (
                 failures::UNAUTHORIZED,
@@ -61,11 +83,6 @@ pub(crate) fn classify_http_error(status: u16, body: &[u8]) -> Box<ClientFailure
                 "Authentication failed or device key was revoked.",
             )
         }
-        (_, Some("playlists.conflict")) => (
-            failures::CONFLICT,
-            RecoveryKind::Conflict,
-            "Resource was modified on another device.",
-        ),
         (_, Some("library.root_invalid")) => (
             failures::LIBRARY_PERMISSION,
             RecoveryKind::LibraryPermission,

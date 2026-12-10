@@ -1,13 +1,17 @@
 //! In-memory per-server fake `CacheStore` for `SyncCoordinator` tests.
+#![allow(
+    dead_code,
+    reason = "shared fixture helpers across sync and sync_federation integration test targets"
+)]
 
 use super::lock;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 use timbre_client_kernel::{
     ActivitySyncPage, Album, AlbumId, ArtId, Artist, ArtistId, CacheStore, CatalogEntityKind,
-    CatalogSyncPage, Fallible, OfflineBundleMeta, OutboxSnapshot, PlayQueue, Playlist, PlaylistId,
-    PlaylistSummary, PlaylistSyncPage, SearchEntry, ServerId, SyncCursor, SyncDomain, Track,
-    TrackId,
+    CatalogSyncPage, EntityKind, EntitySyncPage, Fallible, FederatedEntity, OfflineBundleMeta,
+    OutboxSnapshot, PlayQueue, Playlist, PlaylistId, PlaylistSummary, PlaylistSyncPage,
+    SearchEntry, ServerId, SyncCursor, SyncDomain, Track, TrackId,
 };
 
 #[derive(Default)]
@@ -17,6 +21,8 @@ pub(crate) struct ServerState {
     pub(crate) playlists: BTreeMap<PlaylistId, (PlaylistSummary, Option<u64>, Vec<TrackId>)>,
     pub(crate) play_queue: Option<PlayQueue>,
     pub(crate) offline: BTreeMap<TrackId, OfflineBundleMeta>,
+    pub(crate) entities: BTreeMap<String, (u64, FederatedEntity)>,
+    pub(crate) aliases: BTreeMap<String, String>,
     pub(crate) resets: Vec<SyncDomain>,
 }
 
@@ -70,6 +76,7 @@ impl CacheStore for FakeCache {
             SyncDomain::Catalog => state.tracks.clear(),
             SyncDomain::Playlists => state.playlists.clear(),
             SyncDomain::Activity => state.play_queue = None,
+            SyncDomain::Entities => {}
         }
         Ok(())
     }
@@ -128,6 +135,87 @@ impl CacheStore for FakeCache {
         state
             .cursors
             .insert(SyncDomain::Activity.as_str().to_owned(), page.next_cursor);
+        Ok(())
+    }
+
+    fn apply_entities_sync(
+        &self,
+        server: &ServerId,
+        page: &EntitySyncPage,
+        bootstrap_gen: Option<u64>,
+    ) -> Fallible {
+        let mut guard = lock(&self.servers);
+        let state = guard.entry(server.clone()).or_default();
+        for entity in &page.upserts {
+            let gen_val = bootstrap_gen
+                .or_else(|| state.entities.get(&entity.id).map(|(g, _)| *g))
+                .unwrap_or(0);
+            state
+                .entities
+                .insert(entity.id.clone(), (gen_val, entity.clone()));
+        }
+        for tomb in &page.tombstones {
+            state.entities.remove(&tomb.id);
+        }
+        for alias in &page.aliases {
+            state
+                .aliases
+                .insert(alias.from_id.clone(), alias.to_id.clone());
+        }
+        state
+            .cursors
+            .insert(SyncDomain::Entities.as_str().to_owned(), page.next_cursor);
+        Ok(())
+    }
+
+    fn finish_entities_bootstrap(&self, server: &ServerId, bootstrap_gen: u64) -> Fallible {
+        let mut guard = lock(&self.servers);
+        let state = guard.entry(server.clone()).or_default();
+        state.entities.retain(|_, (g, _)| *g == bootstrap_gen);
+        Ok(())
+    }
+
+    fn federated_entity(&self, server: &ServerId, id: &str) -> Fallible<Option<FederatedEntity>> {
+        let guard = lock(&self.servers);
+        let Some(state) = guard.get(server) else {
+            return Ok(None);
+        };
+        let mut cur = id;
+        for _ in 0..8 {
+            match state.aliases.get(cur) {
+                Some(next) if next != cur => cur = next.as_str(),
+                _ => break,
+            }
+        }
+        Ok(state
+            .entities
+            .get(cur)
+            .or_else(|| state.entities.get(id))
+            .map(|(_, e)| e.clone()))
+    }
+
+    fn list_federated_entities(
+        &self,
+        server: &ServerId,
+        kind: EntityKind,
+    ) -> Fallible<Vec<FederatedEntity>> {
+        let guard = lock(&self.servers);
+        Ok(guard.get(server).map_or_default(|s| {
+            s.entities
+                .values()
+                .filter(|(_, e)| e.kind == kind)
+                .map(|(_, e)| e.clone())
+                .collect()
+        }))
+    }
+
+    fn upsert_federated_entity(&self, server: &ServerId, entity: &FederatedEntity) -> Fallible {
+        let mut guard = lock(&self.servers);
+        let state = guard.entry(server.clone()).or_default();
+        let gen_val = state.entities.get(&entity.id).map_or(0, |(g, _)| *g);
+        state
+            .entities
+            .insert(entity.id.clone(), (gen_val, entity.clone()));
         Ok(())
     }
 

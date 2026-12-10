@@ -151,3 +151,17 @@ CREATE TABLE IF NOT EXISTS tofu_pins (
     sha256_hex TEXT NOT NULL,
     pinned_at_ms INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS federated_entities (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    generation INTEGER NOT NULL DEFAULT 0,
+    payload_json TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_federated_entities_kind ON federated_entities(kind);
+
+CREATE TABLE IF NOT EXISTS entity_aliases (
+    from_id TEXT PRIMARY KEY,
+    to_id TEXT NOT NULL
+);

@@ -218,3 +218,49 @@ fn aligns_with_real_timbre_server_failure_codes_and_scan_banners() {
         other => panic!("expected Internal toast for 409 scan_running, got {other:?}"),
     }
 }
+
+#[test]
+fn provider_relink_and_client_drm_never_trigger_timbre_logout() {
+    assert_eq!(
+        RecoveryRouter::classify_http(401, Some("providers.relink_required")),
+        RecoveryKind::ProviderAuthRequired
+    );
+    assert_eq!(
+        RecoveryRouter::classify_http(409, Some("stream.client_drm")),
+        RecoveryKind::ClientDrm
+    );
+    assert_eq!(
+        RecoveryRouter::classify_http(409, Some("playlists.federated")),
+        RecoveryKind::Conflict
+    );
+
+    let relink = ClientFailure::new(
+        codes::PORT_UNAVAILABLE,
+        RecoveryKind::ProviderAuthRequired,
+        "External source account needs to be reconnected.",
+    )
+    .with_http_status(401)
+    .with_server_code("providers.relink_required");
+    match RecoveryRouter::route(&relink, &RecoveryContext::default()) {
+        RecoverySurface::Toast(toast) => {
+            assert_eq!(toast.sphere_mode, SphereMode::Locked);
+            assert!(toast.title.contains("reconnect"));
+        }
+        other => panic!("401 providers.relink_required must route to Toast, got {other:?}"),
+    }
+
+    let drm = ClientFailure::new(
+        codes::PORT_UNAVAILABLE,
+        RecoveryKind::ClientDrm,
+        "Track requires client-side DRM decryption.",
+    )
+    .with_http_status(409)
+    .with_server_code("stream.client_drm");
+    match RecoveryRouter::route(&drm, &RecoveryContext::default()) {
+        RecoverySurface::Toast(toast) => {
+            assert_eq!(toast.sphere_mode, SphereMode::Drifting);
+            assert!(toast.title.contains("DRM"));
+        }
+        other => panic!("409 stream.client_drm must route to Toast, got {other:?}"),
+    }
+}

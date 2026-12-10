@@ -1,5 +1,6 @@
 //! `CacheStore` trait implementation and read/outbox queries for [`SqliteStorage`].
 
+use super::entities::federated_entity_in_conn;
 use super::{from_i64, to_i64};
 use crate::codec::catalog::{decode_album, decode_artist};
 use crate::codec::outbox::{
@@ -12,8 +13,9 @@ use crate::store::SqliteStorage;
 use rusqlite::{OptionalExtension, params};
 use timbre_client_kernel::{
     ActivitySyncPage, Album, AlbumId, ArtId, Artist, ArtistId, CacheStore, CatalogSyncPage,
-    Fallible, OfflineBundleMeta, OutboxSnapshot, PlayQueue, Playlist, PlaylistId, PlaylistSyncPage,
-    SearchEntry, ServerId, SyncCursor, SyncDomain, Track, TrackId,
+    EntityKind, EntitySyncPage, Fallible, FederatedEntity, OfflineBundleMeta, OutboxSnapshot,
+    PlayQueue, Playlist, PlaylistId, PlaylistSyncPage, SearchEntry, ServerId, SyncCursor,
+    SyncDomain, Track, TrackId,
 };
 
 impl CacheStore for SqliteStorage {
@@ -51,6 +53,35 @@ impl CacheStore for SqliteStorage {
         self.apply_activity_sync_inner(server, page)
     }
 
+    fn apply_entities_sync(
+        &self,
+        server: &ServerId,
+        page: &EntitySyncPage,
+        bootstrap_gen: Option<u64>,
+    ) -> Fallible {
+        self.apply_entities_sync_inner(server, page, bootstrap_gen)
+    }
+
+    fn finish_entities_bootstrap(&self, server: &ServerId, bootstrap_gen: u64) -> Fallible {
+        self.finish_entities_bootstrap_inner(server, bootstrap_gen)
+    }
+
+    fn federated_entity(&self, server: &ServerId, id: &str) -> Fallible<Option<FederatedEntity>> {
+        self.federated_entity_inner(server, id)
+    }
+
+    fn list_federated_entities(
+        &self,
+        server: &ServerId,
+        kind: EntityKind,
+    ) -> Fallible<Vec<FederatedEntity>> {
+        self.list_federated_entities_inner(server, kind)
+    }
+
+    fn upsert_federated_entity(&self, server: &ServerId, entity: &FederatedEntity) -> Fallible {
+        self.upsert_federated_entity_inner(server, entity)
+    }
+
     fn track(&self, server: &ServerId, track_id: &TrackId) -> Fallible<Option<Track>> {
         let profile = self.profile(server)?;
         let conn = profile.lock_conn();
@@ -62,7 +93,15 @@ impl CacheStore for SqliteStorage {
             )
             .optional()
             .map_err(|err| db_err("reading track", &err))?;
-        raw.as_deref().map(decode_track).transpose()
+        if let Some(json) = raw {
+            return decode_track(&json).map(Some);
+        }
+        if let Some(entity) = federated_entity_in_conn(&conn, track_id.as_str())?
+            && entity.kind == EntityKind::Track
+        {
+            return Ok(entity.to_track());
+        }
+        Ok(None)
     }
 
     fn album(&self, server: &ServerId, album_id: &AlbumId) -> Fallible<Option<Album>> {

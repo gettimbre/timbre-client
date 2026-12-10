@@ -1,6 +1,7 @@
 //! JSON payload codecs for local mirror records, lyrics, play queues, and outbox ops.
 
 pub(crate) mod catalog;
+pub(crate) mod federation;
 pub(crate) mod outbox;
 pub(crate) mod track;
 

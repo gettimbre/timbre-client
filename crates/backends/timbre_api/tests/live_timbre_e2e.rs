@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use timbre_backend_api::{TimbreApiBackend, TimbreApiConfig};
 use timbre_client_kernel::{
     AuthCredential, Backend, CacheStore, ClientMediaCaps, PlaylistCreate, PlaylistUpdate,
-    RecoveryKind, ScrobbleReport, Secret, ServerId, StreamDecision, SyncCursor, SyncDomain,
-    SyncRequest, TrackId, TranscodeCodec, TranscodeRequest,
+    RecoveryKind, ScrobbleReport, Secret, ServerId, StreamDecision, StreamHead, SyncCursor,
+    SyncDomain, SyncRequest, TrackId, TranscodeCodec, TranscodeRequest,
 };
 use timbre_edge_http::{HttpClient, HttpClientConfig};
 use timbre_edge_storage::SqliteStorage;
@@ -146,6 +146,7 @@ fn sync_all_pages(backend: &TimbreApiBackend, storage: &SqliteStorage, srv: &Ser
             catalog_since: cat_more.then_some(cat),
             playlists_since: pl_more.then_some(pl),
             activity_since: act_more.then_some(act),
+            entities_since: None,
             limit: 1,
         }) else {
             unreachable!();
@@ -190,22 +191,25 @@ fn verify_stream_and_offline(live: &LiveServer, srv: &ServerId, track_id: &Track
         .ok();
     assert!(matches!(dec, Some(StreamDecision::Direct { .. })));
 
-    let Ok(head) = live.backend.stream_head(track_id) else {
+    let Ok(StreamHead::Bytes {
+        total_size, etag, ..
+    }) = live.backend.stream_head(track_id)
+    else {
         unreachable!();
     };
     let expected_len = u64::try_from(live.flac_bytes.len()).unwrap_or(0);
-    assert_eq!(head.total_size, expected_len);
+    assert_eq!(total_size, expected_len);
     let mid = expected_len / 2;
 
     let Ok(c1) = live
         .backend
-        .stream_range(track_id, 0, mid - 1, head.etag.as_deref())
+        .stream_range(track_id, 0, mid - 1, etag.as_deref())
     else {
         unreachable!();
     };
     let Ok(c2) = live
         .backend
-        .stream_range(track_id, mid, expected_len - 1, head.etag.as_deref())
+        .stream_range(track_id, mid, expected_len - 1, etag.as_deref())
     else {
         unreachable!();
     };
@@ -214,7 +218,7 @@ fn verify_stream_and_offline(live: &LiveServer, srv: &ServerId, track_id: &Track
         "live-job-1",
         track_id,
         Some(expected_len),
-        head.etag.as_deref(),
+        etag.as_deref(),
         None,
         1_000,
     ) else {
@@ -320,6 +324,7 @@ fn live_timbre_server_api_v1_end_to_end() {
             catalog_since: None,
             playlists_since: None,
             activity_since: Some(SyncCursor::START),
+            entities_since: None,
             limit: 50,
         })
         .expect("activity sync");

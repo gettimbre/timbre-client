@@ -1,5 +1,6 @@
 //! Pure headless multi-domain bootstrap and incremental delta sync coordinator.
 
+mod helpers;
 mod runner;
 
 use runner::{DomainState, SyncRun};
@@ -48,6 +49,8 @@ pub struct SyncConfig {
     pub max_resets_per_domain: u32,
     /// Maximum HTTP sync round-trips allowed within one run.
     pub max_pages: usize,
+    /// Whether to drain the `entities` domain first (`None` probes `backend.capabilities()`).
+    pub sync_entities: Option<bool>,
 }
 
 impl Default for SyncConfig {
@@ -56,6 +59,7 @@ impl Default for SyncConfig {
             page_limit: DEFAULT_SYNC_PAGE_LIMIT,
             max_resets_per_domain: DEFAULT_MAX_RESETS_PER_DOMAIN,
             max_pages: DEFAULT_MAX_SYNC_PAGES,
+            sync_entities: None,
         }
     }
 }
@@ -69,6 +73,8 @@ pub struct SyncReport {
     pub playlist_pages: usize,
     /// Number of activity pages applied.
     pub activity_pages: usize,
+    /// Number of federated entity pages applied.
+    pub entities_pages: usize,
     /// Number of `reset_required` domain wipes executed.
     pub domain_resets: u32,
     /// Number of playlists hydrated via `Backend::playlist`.
@@ -83,6 +89,8 @@ pub struct SyncReport {
     pub playlists_cursor: SyncCursor,
     /// Final committed activity cursor.
     pub activity_cursor: SyncCursor,
+    /// Final committed federated entities cursor.
+    pub entities_cursor: SyncCursor,
 }
 
 /// Pure multi-domain sync state machine driving bootstrap, incremental deltas,
@@ -113,6 +121,16 @@ impl SyncCoordinator {
         cache: &dyn CacheStore,
         logger: &dyn Logger,
     ) -> Fallible<SyncReport> {
+        let sync_entities = self.config.sync_entities.unwrap_or_else(|| {
+            backend
+                .capabilities()
+                .is_ok_and(|caps| caps.modules.iter().any(|m| m == "entities"))
+        });
+        let mut entities = DomainState::new_with_pending(
+            SyncDomain::Entities,
+            cache.sync_cursor(server, SyncDomain::Entities)?,
+            sync_entities,
+        );
         let mut catalog = DomainState::new(
             SyncDomain::Catalog,
             cache.sync_cursor(server, SyncDomain::Catalog)?,
@@ -125,11 +143,37 @@ impl SyncCoordinator {
             SyncDomain::Activity,
             cache.sync_cursor(server, SyncDomain::Activity)?,
         );
-        let mut run = SyncRun::new(server, cache, logger, self.config);
-        run.emit_started(&catalog, &playlists, &activity);
+        let mut run = SyncRun::new(server, cache, logger, self.config, sync_entities);
+        run.emit_started(&catalog, &playlists, &activity, &entities);
 
         let limit = self.config.page_limit.max(1);
         let mut rounds = 0usize;
+
+        // Drain federated entities BEFORE playlists and activity so remote track
+        // references resolve locally on Frame 0.
+        if entities.pending && entities.cursor == SyncCursor::START {
+            run.begin_entities_bootstrap();
+        }
+        while entities.pending {
+            rounds = rounds.saturating_add(1);
+            if rounds > self.config.max_pages {
+                return Err(Box::new(ClientFailure::new(
+                    failures::SYNC_PAGE_LIMIT,
+                    RecoveryKind::Internal,
+                    "Sync exceeded the maximum page limit before completing.",
+                )));
+            }
+            let req = SyncRequest {
+                catalog_since: None,
+                playlists_since: None,
+                activity_since: None,
+                entities_since: entities.request_cursor(),
+                limit,
+            };
+            let resp = backend.sync(&req)?;
+            run.apply_entities(&mut entities, resp.entities)?;
+        }
+
         while catalog.pending || playlists.pending || activity.pending {
             rounds = rounds.saturating_add(1);
             if rounds > self.config.max_pages {
@@ -143,6 +187,7 @@ impl SyncCoordinator {
                 catalog_since: catalog.request_cursor(),
                 playlists_since: playlists.request_cursor(),
                 activity_since: activity.request_cursor(),
+                entities_since: None,
                 limit,
             };
             let resp = backend.sync(&req)?;
@@ -150,6 +195,6 @@ impl SyncCoordinator {
             run.apply_playlists(&mut playlists, resp.playlists)?;
             run.apply_activity(&mut activity, resp.activity)?;
         }
-        run.finish(backend, &catalog, &playlists, &activity)
+        run.finish(backend, &catalog, &playlists, &activity, &entities)
     }
 }

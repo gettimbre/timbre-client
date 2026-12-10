@@ -3,7 +3,8 @@
 use crate::events::failures;
 use crate::host::DesktopHost;
 use std::collections::HashSet;
-use timbre_client_core::SyncCoordinator;
+use std::sync::PoisonError;
+use timbre_client_core::{SyncConfig, SyncCoordinator};
 use timbre_client_kernel::{
     Album, AlbumDetail, AlbumId, AlbumListQuery, AlbumSort, Artist, ArtistDetail, ArtistId,
     Backend, CacheStore, ClientFailure, Fallible, Folder, FolderFetch, FolderId, LibraryRoot, Page,
@@ -16,8 +17,18 @@ const MAX_FOLDER_PAGES: usize = 512;
 impl DesktopHost {
     pub(crate) fn sync_now_impl(&self) -> Fallible<SyncSummary> {
         let (server_id, backend) = self.require_online_backend()?;
+        let has_entities = self
+            .session
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|a| a.has_entities);
         self.flush_outbox_best_effort();
-        let report = SyncCoordinator::default().sync_all(
+        let cfg = SyncConfig {
+            sync_entities: Some(has_entities),
+            ..SyncConfig::default()
+        };
+        let report = SyncCoordinator::new(cfg).sync_all(
             &server_id,
             backend.as_ref(),
             self.storage.as_ref(),
@@ -321,26 +332,29 @@ mod tests {
         }
     }
 
+    fn root_page(
+        items: Vec<LibraryRoot>,
+        offset: usize,
+        has_more: bool,
+        cursor: Option<&str>,
+    ) -> Page<LibraryRoot> {
+        Page {
+            limit: items.len(),
+            items,
+            offset,
+            has_more,
+            next_cursor: cursor.map(str::to_owned),
+        }
+    }
+
     #[test]
     fn folder_pagination_collects_all_pages_and_stops_on_cyclic_cursors() {
         let mut root_calls = 0usize;
         let roots = collect_folder_roots(|q: &PageQuery| {
             root_calls += 1;
             match q.cursor.as_deref() {
-                None => Ok(Page {
-                    items: vec![root(1), root(2)],
-                    offset: 0,
-                    limit: 2,
-                    has_more: true,
-                    next_cursor: Some("c1".to_owned()),
-                }),
-                Some("c1") => Ok(Page {
-                    items: vec![root(3)],
-                    offset: 2,
-                    limit: 2,
-                    has_more: false,
-                    next_cursor: None,
-                }),
+                None => Ok(root_page(vec![root(1), root(2)], 0, true, Some("c1"))),
+                Some("c1") => Ok(root_page(vec![root(3)], 2, false, None)),
                 _ => unreachable!("unexpected cursor"),
             }
         })
@@ -375,13 +389,7 @@ mod tests {
         let mut cyclic_calls = 0usize;
         let cyclic = collect_folder_roots(|_| {
             cyclic_calls += 1;
-            Ok(Page {
-                items: vec![root(99)],
-                offset: 0,
-                limit: 1,
-                has_more: true,
-                next_cursor: Some("stuck".to_owned()),
-            })
+            Ok(root_page(vec![root(99)], 0, true, Some("stuck")))
         })
         .expect("cyclic guard");
         assert_eq!(cyclic_calls, 2);

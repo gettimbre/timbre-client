@@ -200,11 +200,30 @@ pub enum StreamDecision {
 
 /// Response metadata from `HEAD /api/v1/stream/{id}`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StreamHead {
-    /// Total source audio asset length in bytes.
-    pub total_size: u64,
-    /// Strong `ETag` validator returned by the server, when present.
-    pub etag: Option<String>,
+pub enum StreamHead {
+    /// Random-access byte stream (`Accept-Ranges: bytes` + `Content-Length`).
+    Bytes {
+        /// Total source audio asset length in bytes.
+        total_size: u64,
+        /// Strong `ETag` validator returned by the server, when present.
+        etag: Option<String>,
+        /// Response MIME `Content-Type`.
+        content_type: String,
+    },
+    /// Time-seekable stream (`Accept-Ranges: none`, no `Content-Length`).
+    Timed {
+        /// Response MIME `Content-Type`.
+        content_type: String,
+    },
+}
+
+/// Buffered time-seekable direct stream response from `GET /api/v1/stream/{id}?offset_ms=...`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TimedStreamChunk {
+    /// Encoded audio bytes.
+    pub data: Vec<u8>,
+    /// Exact start timestamp reported by the server's `X-Timbre-Start-Ms` header.
+    pub actual_start_ms: u64,
     /// Response MIME `Content-Type`.
     pub content_type: String,
 }
