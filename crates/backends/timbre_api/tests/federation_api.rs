@@ -160,11 +160,15 @@ fn route_response(method: &str, path: &str) -> Response<Full<Bytes>> {
             ],
             Bytes::from_static(b"webm-audio-bytes"),
         ),
+        ("HEAD", "/api/v1/stream/alpha~drm") => build_resp(StatusCode::CONFLICT, &[], Bytes::new()),
         ("GET", "/api/v1/stream/alpha~drm") => json_resp(
             StatusCode::CONFLICT,
             r#"{"error":{"code":"stream.client_drm","message":"Track requires client-side DRM decryption."}}"#,
         ),
-        ("GET", "/api/v1/providers/relink/search") => json_resp(
+        ("HEAD", "/api/v1/stream/relink~t1") => {
+            build_resp(StatusCode::UNAUTHORIZED, &[], Bytes::new())
+        }
+        ("GET", "/api/v1/stream/relink~t1" | "/api/v1/providers/relink/search") => json_resp(
             StatusCode::UNAUTHORIZED,
             r#"{"error":{"code":"providers.relink_required","message":"Provider session expired."}}"#,
         ),
@@ -297,6 +301,18 @@ fn federation_streams_artwork_and_error_classifications() {
     let timed_chunk = backend.stream_timed(&timed_id, 42_000).unwrap();
     assert_eq!(timed_chunk.actual_start_ms, 40_000);
     assert_eq!(timed_chunk.data, b"webm-audio-bytes");
+
+    let head_drm_err = backend
+        .stream_head(&TrackId::new("alpha~drm").unwrap())
+        .expect_err("empty-body HEAD 409 must classify as ClientDrm");
+    assert_eq!(head_drm_err.recovery, RecoveryKind::ClientDrm);
+    assert_eq!(head_drm_err.http_status, Some(409));
+
+    let head_relink_err = backend
+        .stream_head(&TrackId::new("relink~t1").unwrap())
+        .expect_err("empty-body remote HEAD 401 must probe relink_required");
+    assert_eq!(head_relink_err.recovery, RecoveryKind::ProviderAuthRequired);
+    assert_eq!(head_relink_err.http_status, Some(401));
 
     let drm_err = backend
         .stream_timed(&TrackId::new("alpha~drm").unwrap(), 0)

@@ -87,14 +87,20 @@ impl TimbreApiBackend {
         let path = url.path().to_owned();
         let resp = self.send_raw(
             Method::HEAD,
-            url,
+            url.clone(),
             Vec::new(),
             Vec::new(),
             true,
             TransferOpts::default(),
         )?;
         if !(200..300).contains(&resp.status) {
-            return Err(self.log_and_classify(&path, resp.status, &resp.body));
+            return Err(self.classify_stream_head_error(
+                track_id,
+                url,
+                &path,
+                resp.status,
+                &resp.body,
+            ));
         }
         let content_type = resp
             .header("content-type")

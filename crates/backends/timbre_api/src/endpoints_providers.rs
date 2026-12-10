@@ -123,4 +123,42 @@ impl TimbreApiBackend {
         }
         Ok(out)
     }
+
+    /// Classify non-2xx `HEAD /api/v1/stream/{track_id}` responses where HTTP
+    /// strips the JSON error envelope (`409` -> `ClientDrm`; `401` on remote
+    /// tracks probes the JSON error body so `providers.relink_required` never
+    /// masquerades as a Timbre session sign-out).
+    pub(crate) fn classify_stream_head_error(
+        &self,
+        track_id: &timbre_client_kernel::TrackId,
+        url: url::Url,
+        path: &str,
+        status: u16,
+        body: &[u8],
+    ) -> Box<timbre_client_kernel::ClientFailure> {
+        if status == 409 && body.is_empty() {
+            return self.log_and_classify(
+                path,
+                409,
+                br#"{"error":{"code":"stream.client_drm","message":"This track requires client-side DRM playback and cannot be streamed here."}}"#,
+            );
+        }
+        if status == 401
+            && body.is_empty()
+            && track_id.is_remote()
+            && let Ok(probe) = self.send_raw(
+                Method::GET,
+                url,
+                vec![("Range".to_owned(), "bytes=0-0".to_owned())],
+                Vec::new(),
+                true,
+                crate::client::TransferOpts::default(),
+            )
+            && !(200..300).contains(&probe.status)
+            && !probe.body.is_empty()
+        {
+            return self.log_and_classify(path, probe.status, &probe.body);
+        }
+        self.log_and_classify(path, status, body)
+    }
 }
