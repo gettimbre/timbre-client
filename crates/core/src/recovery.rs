@@ -155,6 +155,9 @@ impl RecoveryRouter {
             if code == "library.root_invalid" {
                 return RecoveryKind::LibraryPermission;
             }
+            if code == PROVIDER_NOT_SUPPORTED {
+                return RecoveryKind::Internal;
+            }
         }
         match status {
             401 => RecoveryKind::AuthRevoked,
@@ -304,7 +307,13 @@ fn route_tls_dialog(failure: &ClientFailure, ctx: &RecoveryContext) -> RecoveryS
     })
 }
 
-const fn effective_recovery_kind(failure: &ClientFailure) -> RecoveryKind {
+/// A provider answers `501` for a capability it lacks; that is not an outage.
+const PROVIDER_NOT_SUPPORTED: &str = "providers.not_supported";
+
+fn effective_recovery_kind(failure: &ClientFailure) -> RecoveryKind {
+    if failure.server_code.as_deref() == Some(PROVIDER_NOT_SUPPORTED) {
+        return failure.recovery;
+    }
     match failure.http_status {
         Some(401) if !matches!(failure.recovery, RecoveryKind::ProviderAuthRequired) => {
             RecoveryKind::AuthRevoked

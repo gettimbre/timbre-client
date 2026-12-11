@@ -264,3 +264,31 @@ fn provider_relink_and_client_drm_never_trigger_timbre_logout() {
         other => panic!("409 stream.client_drm must route to Toast, got {other:?}"),
     }
 }
+
+#[test]
+fn provider_feature_501_is_a_toast_not_a_server_outage() {
+    assert_eq!(
+        RecoveryRouter::classify_http(501, Some("providers.not_supported")),
+        RecoveryKind::Internal
+    );
+    let err = ClientFailure::new(
+        codes::PORT_UNAVAILABLE,
+        RecoveryKind::Internal,
+        "Stations are not available for this source.",
+    )
+    .with_http_status(501)
+    .with_server_code("providers.not_supported");
+    match RecoveryRouter::route(&err, &RecoveryContext::default()) {
+        RecoverySurface::Toast(toast) => {
+            assert_eq!(toast.detail, "Stations are not available for this source.");
+        }
+        other => panic!("expected toast, got {other:?}"),
+    }
+
+    let outage = ClientFailure::new(codes::PORT_UNAVAILABLE, RecoveryKind::Internal, "down")
+        .with_http_status(501);
+    assert!(matches!(
+        RecoveryRouter::route(&outage, &RecoveryContext::default()),
+        RecoverySurface::FullPage(_)
+    ));
+}

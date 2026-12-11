@@ -1,6 +1,6 @@
 //! Provider album, artist, station, and typed collection browse models.
 
-use super::ProviderItem;
+use super::{EntityKind, ProviderItem};
 
 /// Which personal collection `GET /api/v1/providers/{p}/collections` lists.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -105,8 +105,10 @@ impl StationEvent {
 pub struct StationRequest {
     /// Request verb.
     pub action: StationAction,
-    /// Seed item id for [`StationAction::Start`].
+    /// Seed item id for [`StationAction::Start`]; `None` starts the personal wave.
     pub seed: Option<String>,
+    /// Kind of [`Self::seed`].
+    pub seed_kind: Option<EntityKind>,
     /// Session token returned by an earlier call.
     pub session: Option<String>,
     /// Feedback event.
@@ -124,4 +126,41 @@ pub struct StationBatch {
     pub session: String,
     /// Next items to play.
     pub items: Vec<ProviderItem>,
+}
+
+impl StationRequest {
+    /// Start a station seeded by `(id, kind)`, or the personal wave for `None`.
+    pub fn start(seed: Option<(String, EntityKind)>) -> Self {
+        let (seed, seed_kind) = seed.map_or((None, None), |(id, kind)| (Some(id), Some(kind)));
+        Self {
+            action: StationAction::Start,
+            seed,
+            seed_kind,
+            session: None,
+            event: None,
+            track: None,
+            position_ms: None,
+        }
+    }
+
+    /// Fetch the next batch of `session`.
+    pub fn next(session: &str) -> Self {
+        Self {
+            action: StationAction::Next,
+            session: Some(session.to_owned()),
+            ..Self::start(None)
+        }
+    }
+
+    /// Report `event` for `track` at `position_ms` within `session`.
+    pub fn feedback(session: &str, event: StationEvent, track: &str, position_ms: u64) -> Self {
+        Self {
+            action: StationAction::Feedback,
+            session: Some(session.to_owned()),
+            event: Some(event),
+            track: Some(track.to_owned()),
+            position_ms: Some(position_ms),
+            ..Self::start(None)
+        }
+    }
 }

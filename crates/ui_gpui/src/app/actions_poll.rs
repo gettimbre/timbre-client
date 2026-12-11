@@ -238,6 +238,7 @@ impl TimbreApp {
         let _ = self.cover_image(art_id.as_ref(), ArtSize::Hero, cx);
         let dur_ms = promoted.duration_ms.max(engine_duration_ms);
         self.sync_clock_labels(0, dur_ms, cx);
+        self.station_on_track_started(&promoted.id, cx);
         self.load_lyrics_for_track(promoted.id.clone(), track_key, cx);
         self.sync_play_queue_remote(cx);
         self.persist_ui_prefs();

@@ -31,8 +31,6 @@ impl TimbreApp {
     pub fn new(host: Arc<dyn AppHost>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let ui_prefs = host.load_ui_prefs();
         let theme = ui_prefs.session.theme;
-        let resume_ms = ui_prefs.session.position_ms;
-
         let mut playback = PlaybackSession::new();
         playback.restore_session(&ui_prefs.session, 1);
         host.set_volume(playback.volume());
@@ -54,7 +52,7 @@ impl TimbreApp {
             &host,
             theme,
             state.active_sphere_mode(false),
-            resume_ms / 1_000,
+            ui_prefs.session.position_ms / 1_000,
             playback.volume(),
             state.reduce_motion,
             cx,
@@ -119,6 +117,7 @@ impl TimbreApp {
             artist_detail_scroll: ScrollHandle::new(),
             search_scroll: ScrollHandle::new(),
             sources_scroll: ScrollHandle::new(),
+            remote_scroll: ScrollHandle::new(),
             favorites_scroll: ScrollHandle::new(),
             playlists_list_scroll: ScrollHandle::new(),
             settings_devices_scroll: ScrollHandle::new(),

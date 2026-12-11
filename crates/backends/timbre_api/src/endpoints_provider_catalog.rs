@@ -98,13 +98,13 @@ impl ProviderCatalog for TimbreApiBackend {
         &self,
         provider: &str,
         item_id: &str,
-        limit: usize,
-        offset: usize,
-    ) -> Fallible<ProviderSearchPage> {
+        page: &PageQuery,
+    ) -> Fallible<Page<ProviderItem>> {
         let mut url = self.url(&["providers", provider, "related", item_id])?;
-        push_window(&mut url, limit, offset);
-        let wire: ProviderSearchWire = self.send_json(Method::GET, url, Vec::new(), true)?;
-        convert_provider_search(wire)
+        push_page_query(&mut url, page);
+        let wire: PageWire<ProviderItemWire> =
+            self.send_json(Method::GET, url, Vec::new(), true)?;
+        convert_page(wire, convert_provider_item)
     }
 
     fn provider_station(&self, provider: &str, request: &StationRequest) -> Fallible<StationBatch> {
@@ -114,8 +114,15 @@ impl ProviderCatalog for TimbreApiBackend {
         convert_station(wire)
     }
 
-    fn provider_set_like(&self, provider: &str, item_id: &str, liked: bool) -> Fallible {
-        let url = self.url(&["providers", provider, "likes", item_id])?;
+    fn provider_set_like(
+        &self,
+        provider: &str,
+        item_id: &str,
+        kind: EntityKind,
+        liked: bool,
+    ) -> Fallible {
+        let mut url = self.url(&["providers", provider, "likes", item_id])?;
+        url.query_pairs_mut().append_pair("kind", kind.as_str());
         let method = if liked { Method::PUT } else { Method::DELETE };
         self.send_empty(method, url, Vec::new(), true)
     }

@@ -15,7 +15,7 @@ use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, ElementId, FontWeight, div, prelude::*, px};
 use timbre_client_kernel::{Album, PlaybackState, Track, TrackId, Unavailability};
 
-const TRACK_ROW_GROUP: &str = "track-row-grp";
+pub(crate) const TRACK_ROW_GROUP: &str = "track-row-grp";
 
 impl TimbreApp {
     pub(crate) fn render_album_track_list(
@@ -175,7 +175,7 @@ pub(crate) fn render_secondary_track_row(
         .into_any_element()
 }
 
-fn track_row_shell(
+pub(crate) fn track_row_shell(
     id: impl Into<ElementId>,
     is_active: bool,
     tokens: &ThemeTokens,
@@ -201,7 +201,12 @@ fn track_row_shell(
         .cursor_pointer()
 }
 
-fn track_row_leading(is_active: bool, playing: bool, num: u32, tokens: &ThemeTokens) -> AnyElement {
+pub(crate) fn track_row_leading(
+    is_active: bool,
+    playing: bool,
+    num: u32,
+    tokens: &ThemeTokens,
+) -> AnyElement {
     let leading = if is_active {
         render_equalizer_bars(playing, tokens).into_any_element()
     } else {
@@ -297,7 +302,11 @@ fn track_queue_add_btn(
         .into_any_element()
 }
 
-fn track_row_duration(duration_ms: u64, font_px: f32, tokens: &ThemeTokens) -> AnyElement {
+pub(crate) fn track_row_duration(
+    duration_ms: u64,
+    font_px: f32,
+    tokens: &ThemeTokens,
+) -> AnyElement {
     with_tnum(
         div()
             .w(px(48.0))

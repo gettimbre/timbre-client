@@ -1,6 +1,7 @@
 //! Federated provider, remote search, collection browse, and live
 //! track-availability UI state (`SourcesUiState`).
 
+use super::remote::RemoteBrowseState;
 use crate::app::motion::MotionSlot;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -93,6 +94,8 @@ pub struct SourcesUiState {
     pub last_relink_toast_at: Option<Instant>,
     /// Consecutive automatic `ClientDrm` skips since the last manual action or started track.
     pub consecutive_drm_skips: usize,
+    /// Provider album, artist, related, station, and write state.
+    pub remote: RemoteBrowseState,
 }
 
 impl SourcesUiState {
@@ -233,6 +236,15 @@ impl SourcesUiState {
             self.loading_collections = false;
             self.loading_collections_since = None;
             self.collections_motion.clear();
+        }
+        if let Some(station) = &self.remote.station
+            && !self.supports(
+                &station.provider,
+                timbre_client_kernel::model_federation::capability::STATION,
+            )
+        {
+            self.remote.station = None;
+            self.remote.station_motion.clear();
         }
         if let Some(link) = &self.active_link
             && !self.providers.iter().any(|p| p.id == link.provider_id)

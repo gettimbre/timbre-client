@@ -6,7 +6,7 @@ use crate::app::actions_playback::unix_now_ms;
 use crate::app::expand_sheet::ExpandSheetView;
 use crate::failures::STREAM_FALLBACK;
 use crate::log_events::STREAM_FALLBACK_STATE;
-use crate::views::empty_lyrics_engine;
+use crate::views::{empty_lyrics_engine, pick_lyrics_track};
 use gpui::{Context, ScrollStrategy, Window, point, px};
 use std::sync::Arc;
 use std::time::Instant;
@@ -31,24 +31,30 @@ impl TimbreApp {
         track_key: u64,
         cx: &mut Context<Self>,
     ) {
+        if self.state.sources.lyrics_known_absent(track_id.as_str()) {
+            return;
+        }
         self.spawn_scoped(
             move |host| host.track_lyrics(&track_id).unwrap_or_default(),
             move |app, tracks, cx| {
                 if app.playback.active_track_key() != track_key {
                     return;
                 }
-                let chosen = tracks
-                    .iter()
-                    .find(|t| t.synced && !t.lines.is_empty())
-                    .or_else(|| tracks.iter().find(|t| !t.lines.is_empty()))
-                    .cloned();
+                let chosen = pick_lyrics_track(&tracks);
                 app.state.playback.has_lyrics = chosen.is_some();
+                let arrived = chosen.is_some();
                 let engine =
                     chosen.map_or_else(empty_lyrics_engine, |tr| Arc::new(LyricsEngine::new(tr)));
                 app.drawer_lyrics
                     .update(cx, |v, cx| v.set_lyrics(track_key, Arc::clone(&engine), cx));
                 app.expand_lyrics
                     .update(cx, |v, cx| v.set_lyrics(track_key, engine, cx));
+                if arrived {
+                    // Remote lyrics land well after the track starts; fade them in.
+                    let now = Instant::now();
+                    app.drawer_lyrics.update(cx, |v, cx| v.begin_intro(now, cx));
+                    app.expand_lyrics.update(cx, |v, cx| v.begin_intro(now, cx));
+                }
                 cx.notify();
             },
             cx,

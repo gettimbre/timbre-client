@@ -39,6 +39,9 @@ impl TimbreApp {
         item: ProviderItem,
         cx: &mut Context<Self>,
     ) {
+        if let Some(provider) = item.id.split_once('~').map(|(p, _)| p.to_owned()) {
+            self.ensure_provider_playlist_targets(provider, cx);
+        }
         self.state.sources.playlist_picker_item = Some(item);
         let reduce = self.state.reduce_motion;
         self.state

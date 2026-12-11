@@ -1,6 +1,7 @@
 //! Pure navigation enums (`Route`, `NavSection`), filter/sort enums, and
 //! keyboard shortcut dispatch.
 
+use super::remote::RemotePage;
 use timbre_client_kernel::AlbumId;
 
 /// Left sidebar navigation sections.
@@ -87,6 +88,8 @@ pub enum Route {
     Sources,
     /// Dedicated local instant search (`Ctrl/Cmd+K`).
     Search,
+    /// Provider album, artist, or related page.
+    Remote(RemotePage),
 }
 
 impl Default for Route {
@@ -119,7 +122,7 @@ impl Route {
             Self::Folders => NavSection::Folders,
             Self::Favorites => NavSection::Favorites,
             Self::Playlists => NavSection::Playlists,
-            Self::Sources => NavSection::Sources,
+            Self::Sources | Self::Remote(_) => NavSection::Sources,
             Self::Search => NavSection::Search,
         }
     }
@@ -135,6 +138,19 @@ impl Route {
     /// `true` when viewing an Album Detail page.
     pub const fn is_album_detail(&self) -> bool {
         matches!(self, Self::Albums { detail: Some(_) })
+    }
+
+    /// `true` for drill-in pages that slide in like Album Detail.
+    pub const fn is_detail_page(&self) -> bool {
+        matches!(self, Self::Albums { detail: Some(_) } | Self::Remote(_))
+    }
+
+    /// Remote page shown on the stage, if any.
+    pub const fn remote_page(&self) -> Option<&RemotePage> {
+        match self {
+            Self::Remote(page) => Some(page),
+            _ => None,
+        }
     }
 }
 

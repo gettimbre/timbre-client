@@ -68,7 +68,7 @@ pub trait ProviderCatalog {
         Err(unsupported())
     }
 
-    /// Fetch items related to `item_id` (`GET .../related/{id}`).
+    /// Fetch items related to `item_id` (`GET .../related/{id}?limit&cursor`).
     ///
     /// # Errors
     /// Returns a classified failure when the provider lacks the capability or the call fails.
@@ -76,9 +76,8 @@ pub trait ProviderCatalog {
         &self,
         _provider: &str,
         _item_id: &str,
-        _limit: usize,
-        _offset: usize,
-    ) -> Fallible<ProviderSearchPage> {
+        _page: &PageQuery,
+    ) -> Fallible<Page<ProviderItem>> {
         Err(unsupported())
     }
 
@@ -94,11 +93,18 @@ pub trait ProviderCatalog {
         Err(unsupported())
     }
 
-    /// Like or unlike an item on the provider account (`PUT`/`DELETE .../likes/{id}`).
+    /// Like or unlike an item of `kind` on the provider account
+    /// (`PUT`/`DELETE .../likes/{id}?kind=`).
     ///
     /// # Errors
     /// Returns a classified failure when the write is rejected.
-    fn provider_set_like(&self, _provider: &str, _item_id: &str, _liked: bool) -> Fallible {
+    fn provider_set_like(
+        &self,
+        _provider: &str,
+        _item_id: &str,
+        _kind: EntityKind,
+        _liked: bool,
+    ) -> Fallible {
         Err(unsupported())
     }
 

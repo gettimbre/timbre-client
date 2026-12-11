@@ -360,7 +360,12 @@ impl SpringLyricsElement {
     }
 }
 
-fn lyrics_intro_alpha(started: Option<Instant>, reduce_motion: bool, now: Instant) -> (f32, bool) {
+/// Glyph alpha of the lyrics fade-in at `now` and whether it is still running.
+pub fn lyrics_intro_alpha(
+    started: Option<Instant>,
+    reduce_motion: bool,
+    now: Instant,
+) -> (f32, bool) {
     if reduce_motion {
         return (1.0, false);
     }

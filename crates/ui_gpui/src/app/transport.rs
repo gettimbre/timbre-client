@@ -7,7 +7,7 @@ use crate::app::TimbreApp;
 use crate::app::art_cache::ArtSize;
 use crate::app::cover_art::render_cover_box;
 use crate::app::ellipsis::EllipsisExt;
-use crate::app::state::Route;
+use crate::app::state::SourcesUiState;
 use crate::app::tooltip::TipExt;
 use crate::app::transport_controls::{
     render_idle_transport_meta, render_mode_dot_button, render_volume_group,
@@ -61,7 +61,7 @@ impl TimbreApp {
         let fav = self.state.catalog.is_track_favorite(&track.id);
         let tid = track.id.clone();
         let preview = self.state.sources.is_preview_only(&track.id);
-        let subtitle_row = render_transport_subtitle(track, tokens, cx);
+        let subtitle_row = render_transport_subtitle(track, &self.state.sources, tokens, cx);
         let expand_tip = if self.state.expand_open {
             "Close Expand (F)"
         } else {
@@ -338,18 +338,13 @@ impl TimbreApp {
 
 fn render_transport_subtitle(
     track: &Track,
+    sources: &SourcesUiState,
     tokens: &ThemeTokens,
     cx: &mut Context<TimbreApp>,
 ) -> AnyElement {
     let artist_name = track.display_artist.trim().to_owned();
     let album_name = track.album.trim().to_owned();
-    let album_id = track.known_album_id().cloned();
-    let artist_id = track
-        .credits
-        .iter()
-        .find(|c| c.role.eq_ignore_ascii_case("artist"))
-        .or_else(|| track.credits.first())
-        .map(|c| c.artist_id.clone());
+    let (artist_id, album_id) = sources.track_links(track);
 
     let mut row = div()
         .w_full()
@@ -370,8 +365,7 @@ fn render_transport_subtitle(
                 .cursor_pointer()
                 .hover(|s| s.text_color(tokens.ink_primary).underline())
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.navigate(Route::Artists, Some(window), cx);
-                    this.action_select_artist(ar_id.clone(), cx);
+                    this.open_artist_link(&ar_id, Some(window), cx);
                 }));
         }
         row = row.child(ar);
@@ -390,7 +384,7 @@ fn render_transport_subtitle(
                 .cursor_pointer()
                 .hover(|s| s.text_color(tokens.ink_primary).underline())
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.open_album(al_id.clone(), Some(window), cx);
+                    this.open_album_link(&al_id, Some(window), cx);
                 }));
         }
         row = row.child(al);

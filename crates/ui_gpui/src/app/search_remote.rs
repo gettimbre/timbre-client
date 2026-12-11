@@ -186,7 +186,8 @@ impl TimbreApp {
 
         let mut rows = div().w_full().flex().flex_col().gap(px(2.0));
         for (idx, item) in self.state.sources.remote_search_items.iter().enumerate() {
-            rows = rows.child(self.render_remote_item_row("srch-rem", idx, item, tokens, cx));
+            rows =
+                rows.child(self.render_remote_item_row("srch-rem", idx, item, false, tokens, cx));
         }
         col.child(rows).into_any_element()
     }

@@ -138,6 +138,8 @@ pub(crate) struct StationRequestWire<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     seed: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    seed_kind: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     session: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     event: Option<&'a str>,
@@ -152,6 +154,7 @@ impl<'a> StationRequestWire<'a> {
         Self {
             action: req.action.as_str(),
             seed: req.seed.as_deref(),
+            seed_kind: req.seed_kind.map(timbre_client_kernel::EntityKind::as_str),
             session: req.session.as_deref(),
             event: req.event.map(timbre_client_kernel::StationEvent::as_str),
             track: req.track.as_deref(),

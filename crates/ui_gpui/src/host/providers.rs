@@ -3,9 +3,9 @@
 
 use crate::failures::PROVIDERS_UNSUPPORTED;
 use timbre_client_kernel::{
-    ClientFailure, Fallible, FederatedEntity, LinkCompletion, LinkStart, Page, PageQuery,
-    PlaylistId, PlaylistSummary, ProviderItem, ProviderSearchPage, ProviderStatus, RecoveryKind,
-    TrackId,
+    ClientFailure, EntityKind, Fallible, FederatedEntity, LinkCompletion, LinkStart, Page,
+    PageQuery, PlaylistId, PlaylistSummary, ProviderAlbumPage, ProviderArtistPage, ProviderItem,
+    ProviderSearchPage, ProviderStatus, RecoveryKind, StationBatch, StationRequest, TrackId,
 };
 
 fn providers_unsupported() -> Box<ClientFailure> {
@@ -123,6 +123,75 @@ pub trait ProviderHost: Send + Sync {
         _playlist_id: &PlaylistId,
         _track_id: &TrackId,
     ) -> Fallible<PlaylistSummary> {
+        Err(providers_unsupported())
+    }
+
+    /// Fetch a provider album with its tracklist.
+    ///
+    /// # Errors
+    /// Returns a backend, offline, or provider failure.
+    fn provider_album(&self, _provider: &str, _album_id: &str) -> Fallible<ProviderAlbumPage> {
+        Err(providers_unsupported())
+    }
+
+    /// Fetch a provider artist page (top tracks, releases, similar artists).
+    ///
+    /// # Errors
+    /// Returns a backend, offline, or provider failure.
+    fn provider_artist(&self, _provider: &str, _artist_id: &str) -> Fallible<ProviderArtistPage> {
+        Err(providers_unsupported())
+    }
+
+    /// Fetch one page of items related to `item_id`.
+    ///
+    /// # Errors
+    /// Returns a backend, offline, or provider failure.
+    fn provider_related(
+        &self,
+        _provider: &str,
+        _item_id: &str,
+        _page: &PageQuery,
+    ) -> Fallible<Page<ProviderItem>> {
+        Err(providers_unsupported())
+    }
+
+    /// Start, continue, or send feedback to a provider station.
+    ///
+    /// # Errors
+    /// Returns a backend, offline, or provider failure.
+    fn provider_station(
+        &self,
+        _provider: &str,
+        _request: &StationRequest,
+    ) -> Fallible<StationBatch> {
+        Err(providers_unsupported())
+    }
+
+    /// Like or unlike an item on the linked provider account.
+    ///
+    /// # Errors
+    /// Returns a backend, offline, relink, or provider failure.
+    fn provider_set_like(
+        &self,
+        _provider: &str,
+        _item_id: &str,
+        _kind: EntityKind,
+        _liked: bool,
+    ) -> Fallible {
+        Err(providers_unsupported())
+    }
+
+    /// Add or remove tracks of a playlist owned by the provider account.
+    ///
+    /// # Errors
+    /// Returns a backend, offline, relink, or provider failure.
+    fn provider_playlist_tracks(
+        &self,
+        _provider: &str,
+        _playlist_id: &str,
+        _track_ids: &[String],
+        _add: bool,
+    ) -> Fallible {
         Err(providers_unsupported())
     }
 }

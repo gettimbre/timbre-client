@@ -51,7 +51,7 @@ pub(crate) fn expand_backdrop(theme: ThemeMode, pal: Option<SmokedPalette>) -> B
 
 impl TimbreApp {
     pub(crate) fn render_expand_overlay(
-        &self,
+        &mut self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -69,7 +69,9 @@ impl TimbreApp {
         let cover_side = (vp_h * 0.46).min(max_by_w).clamp(180.0, 520.0);
 
         let top_left = render_expand_close_btn(expand_theme, &tokens, cx);
-        let stage = self.render_expand_stage(cover_side, vp_w < 860.0, expand_theme, &tokens, cx);
+        let extras = self.render_expand_remote_extras(&tokens, cx);
+        let stage =
+            self.render_expand_stage(cover_side, vp_w < 860.0, expand_theme, extras, &tokens, cx);
 
         div()
             .id("expand-overlay")
@@ -101,26 +103,24 @@ impl TimbreApp {
         cover_side: f32,
         compact: bool,
         expand_theme: ThemeMode,
+        extras: Option<AnyElement>,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let active_track = self.playback.active_track();
         let fallback = self.playback.is_fallback_active();
-        let audio_tag = active_track.and_then(|t| format_album_footer_audio(t, fallback));
+        let audio_tag = active_track
+            .filter(|t| !t.id.is_remote())
+            .and_then(|t| format_album_footer_audio(t, fallback));
         let focal_cover =
             self.render_expand_cover_box(active_track, cover_side, expand_theme, tokens, cx);
         let title = active_track.map_or_else(|| "Nothing playing".to_owned(), |t| t.title.clone());
         let artist = active_track.map_or_default(|t| t.display_artist.clone());
+        let (artist_id, album_id) =
+            active_track.map_or((None, None), |t| self.state.sources.track_links(t));
         let album_link = active_track
             .filter(|t| !t.album.trim().is_empty())
-            .and_then(|t| Some((t.known_album_id()?.clone(), t.album.clone())));
-        let artist_id = active_track.and_then(|t| {
-            t.credits
-                .iter()
-                .find(|c| c.role.eq_ignore_ascii_case("artist"))
-                .or_else(|| t.credits.first())
-                .map(|c| c.artist_id.clone())
-        });
+            .and_then(|t| Some((album_id?, t.album.clone())));
 
         if !self.state.playback.has_lyrics {
             return div()
@@ -140,6 +140,7 @@ impl TimbreApp {
                     tokens,
                     cx,
                 ))
+                .when_some(extras, gpui::ParentElement::child)
                 .into_any_element();
         }
 
@@ -155,7 +156,8 @@ impl TimbreApp {
             .child(focal_cover)
             .child(render_centered_meta(
                 &title, &artist, artist_id, album_link, None, cover_side, tokens, cx,
-            ));
+            ))
+            .when_some(extras, gpui::ParentElement::child);
 
         div()
             .w_full()
@@ -251,8 +253,7 @@ fn render_centered_meta(
             .cursor_pointer()
             .hover(gpui::Styled::underline)
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.navigate(crate::app::state::Route::Artists, Some(window), cx);
-                this.action_select_artist(ar_id.clone(), cx);
+                this.open_artist_link(&ar_id, Some(window), cx);
             }));
     }
 
@@ -287,7 +288,7 @@ fn render_centered_meta(
                     .cursor_pointer()
                     .hover(|s| s.text_color(tokens.ink_secondary).underline())
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_album(aid.clone(), Some(window), cx);
+                        this.open_album_link(&aid, Some(window), cx);
                     }))
                     .child_ellipsis(album_name),
             )

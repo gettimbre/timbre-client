@@ -7,8 +7,9 @@ use std::sync::PoisonError;
 use timbre_backend_api::TimbreApiBackend;
 use timbre_client_kernel::{
     Backend, CacheStore, EntityKind, Fallible, FederatedEntity, LinkCompletion, LinkStart, Page,
-    PageQuery, PlaylistId, PlaylistSummary, PlaylistUpdate, ProviderItem, ProviderSearchPage,
-    ProviderStatus, ServerId, Track, TrackId, unavailable_track_stub,
+    PageQuery, PlaylistId, PlaylistSummary, PlaylistUpdate, ProviderAlbumPage, ProviderArtistPage,
+    ProviderCatalog, ProviderItem, ProviderSearchPage, ProviderStatus, ServerId, StationBatch,
+    StationRequest, Track, TrackId, unavailable_track_stub,
 };
 use timbre_ui_gpui::host::ProviderHost;
 
@@ -154,6 +155,53 @@ impl ProviderHost for DesktopHost {
             let _ = self.storage.save_hydrated_playlist(&server_id, &hydrated);
         }
         Ok(summary)
+    }
+
+    fn provider_album(&self, provider: &str, album_id: &str) -> Fallible<ProviderAlbumPage> {
+        let (_, backend) = self.require_online_backend()?;
+        backend.provider_album(provider, album_id)
+    }
+
+    fn provider_artist(&self, provider: &str, artist_id: &str) -> Fallible<ProviderArtistPage> {
+        let (_, backend) = self.require_online_backend()?;
+        backend.provider_artist(provider, artist_id)
+    }
+
+    fn provider_related(
+        &self,
+        provider: &str,
+        item_id: &str,
+        page: &PageQuery,
+    ) -> Fallible<Page<ProviderItem>> {
+        let (_, backend) = self.require_online_backend()?;
+        backend.provider_related(provider, item_id, page)
+    }
+
+    fn provider_station(&self, provider: &str, request: &StationRequest) -> Fallible<StationBatch> {
+        let (_, backend) = self.require_online_backend()?;
+        backend.provider_station(provider, request)
+    }
+
+    fn provider_set_like(
+        &self,
+        provider: &str,
+        item_id: &str,
+        kind: EntityKind,
+        liked: bool,
+    ) -> Fallible {
+        let (_, backend) = self.require_online_backend()?;
+        backend.provider_set_like(provider, item_id, kind, liked)
+    }
+
+    fn provider_playlist_tracks(
+        &self,
+        provider: &str,
+        playlist_id: &str,
+        track_ids: &[String],
+        add: bool,
+    ) -> Fallible {
+        let (_, backend) = self.require_online_backend()?;
+        backend.provider_playlist_tracks(provider, playlist_id, track_ids, add)
     }
 }
 

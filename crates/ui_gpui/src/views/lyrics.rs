@@ -21,6 +21,16 @@ pub fn empty_lyrics_engine() -> Arc<LyricsEngine> {
     }))
 }
 
+/// Pick the lyrics to show: the first synced track with lines, else the
+/// first plain one; empty tracks never win.
+pub fn pick_lyrics_track(tracks: &[LyricsTrack]) -> Option<LyricsTrack> {
+    tracks
+        .iter()
+        .find(|t| t.synced && t.lines.iter().any(|l| l.start_ms.is_some()))
+        .or_else(|| tracks.iter().find(|t| !t.lines.is_empty()))
+        .cloned()
+}
+
 /// Dedicated leaf view hosting `SpringLyricsElement`.
 pub struct LyricsView {
     id: SharedString,

@@ -15,10 +15,13 @@ mod actions_nav;
 mod actions_playback;
 mod actions_playback_load;
 mod actions_poll;
+mod actions_provider_writes;
 mod actions_queue;
 mod actions_recovery;
+mod actions_remote;
 mod actions_sources;
 mod actions_sources_items;
+mod actions_station;
 mod actions_stream;
 mod album_detail;
 mod album_tracks;
@@ -50,7 +53,16 @@ mod playlists;
 mod playlists_header;
 mod recovery;
 mod recovery_tls;
+mod remote_album;
+mod remote_artist;
+mod remote_artist_parts;
+mod remote_facts;
 mod remote_item_row;
+mod remote_picker;
+mod remote_related;
+mod remote_row_parts;
+mod remote_stage;
+mod remote_tracks;
 mod search;
 mod search_remote;
 pub mod search_results;
@@ -61,8 +73,10 @@ mod sidebar;
 mod sidebar_nav;
 mod sidebar_pinned;
 mod sources;
+mod sources_collections;
 mod sources_link;
 pub mod state;
+mod station_panel;
 mod surface;
 pub mod text_input;
 mod tooltip;
@@ -152,6 +166,7 @@ pub struct TimbreApp {
     pub(crate) artist_detail_scroll: ScrollHandle,
     pub(crate) search_scroll: ScrollHandle,
     pub(crate) sources_scroll: ScrollHandle,
+    pub(crate) remote_scroll: ScrollHandle,
     pub(crate) favorites_scroll: ScrollHandle,
     pub(crate) playlists_list_scroll: ScrollHandle,
     pub(crate) settings_devices_scroll: ScrollHandle,
@@ -270,6 +285,10 @@ impl TimbreApp {
                 .render_playlists_view(window, tokens, cx)
                 .into_any_element(),
             Route::Sources => self.render_sources_view(tokens, cx).into_any_element(),
+            Route::Remote(page) => {
+                let page = page.clone();
+                self.render_remote_stage(&page, window, tokens, cx)
+            }
             Route::Search => self
                 .render_search_view(window, tokens, cx)
                 .into_any_element(),

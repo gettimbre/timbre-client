@@ -13,7 +13,7 @@ pub use pages::{
 };
 pub use providers::{
     LinkCompletion, LinkStart, ProviderArtist, ProviderAuthKind, ProviderHealth, ProviderItem,
-    ProviderSearchPage, ProviderStatus,
+    ProviderSearchPage, ProviderStatus, capability,
 };
 
 use crate::sync::SyncCursor;

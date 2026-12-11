@@ -26,6 +26,7 @@ impl TimbreApp {
             return render_empty_queue_panel(tokens);
         }
 
+        let station_card = self.render_station_card(tokens, cx);
         let rows = self.ensure_cached_queue_rows();
         let current_idx = self.playback.queue().current_index();
         let playing = self.state.playback.playback_state == PlaybackState::Playing;
@@ -50,6 +51,9 @@ impl TimbreApp {
             .flex()
             .flex_col()
             .gap(px(4.0))
+            .when_some(station_card, |col, card| {
+                col.child(div().pt(px(4.0)).child(card))
+            })
             .when_some(now_row, |col, active_row| {
                 col.child(queue_section_heading("Now playing", tokens))
                     .child(render_now_playing_card(

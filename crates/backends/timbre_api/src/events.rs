@@ -89,6 +89,12 @@ pub(crate) fn classify_error_code(
             RecoveryKind::TrackUnavailable,
             "This track cannot be played from its source with your account.",
         ),
+        // 501 would otherwise read as an outage and take over the whole window.
+        (_, Some("providers.not_supported")) => (
+            failures::REQUEST_REJECTED,
+            RecoveryKind::Internal,
+            "This source does not support that feature.",
+        ),
         (_, Some("playlists.conflict" | "playlists.federated")) => (
             failures::CONFLICT,
             RecoveryKind::Conflict,

@@ -94,11 +94,12 @@ impl TimbreApp {
         }
         if changed {
             let reduce = self.state.reduce_motion;
-            if self.state.route.is_album_detail() {
+            if self.state.route.is_detail_page() && (record_history || !prev_route.is_detail_page())
+            {
                 self.state
                     .stage_motion
                     .trigger(16.0, 0.42, STAGE_ALBUM_OPEN_OMEGA, reduce);
-            } else if prev_route.is_album_detail() {
+            } else if prev_route.is_detail_page() {
                 self.state
                     .stage_motion
                     .trigger(-12.0, 0.35, STAGE_ALBUM_BACK_OMEGA, reduce);
@@ -111,6 +112,9 @@ impl TimbreApp {
                     .stage_motion
                     .trigger(dy, 0.36, STAGE_TAB_OMEGA, reduce);
             }
+        }
+        if let Some(page) = self.state.route.remote_page().cloned() {
+            self.ensure_remote_page(&page, cx);
         }
         self.expand_lyrics.update(cx, |v, _| v.clear_intro());
         if let Some(win) = window {

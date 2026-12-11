@@ -106,6 +106,22 @@ pub struct ProviderStatus {
     pub account_optional: bool,
 }
 
+/// Capability names advertised in [`ProviderStatus::capabilities`].
+pub mod capability {
+    /// Album pages (`GET .../albums/{id}`).
+    pub const ALBUM: &str = "album";
+    /// Artist pages (`GET .../artists/{id}`).
+    pub const ARTIST: &str = "artist";
+    /// Related items (`GET .../related/{id}`).
+    pub const RELATED: &str = "related";
+    /// Stations and personal waves (`POST .../station`).
+    pub const STATION: &str = "station";
+    /// Provider likes and playlist edits.
+    pub const LIBRARY_WRITE: &str = "library_write";
+    /// Lyrics for provider tracks.
+    pub const LYRICS: &str = "lyrics";
+}
+
 impl ProviderStatus {
     /// Whether the provider advertises capability `name`.
     pub fn has_capability(&self, name: &str) -> bool {
