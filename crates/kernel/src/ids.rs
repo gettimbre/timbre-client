@@ -147,11 +147,20 @@ impl TrackId {
             .map(|(provider, _)| provider)
             .filter(|provider| !provider.is_empty())
     }
+}
 
-    /// Re-wrap this already validated track id as an [`AlbumId`] fallback for
-    /// single-track federated snapshots that carry no separate `album_ref`.
-    pub fn as_fallback_album_id(&self) -> AlbumId {
-        AlbumId(self.0.clone())
+// An empty provider prefix never names a real remote id, so this cannot collide.
+const UNKNOWN_ALBUM: &str = "~none";
+
+impl AlbumId {
+    /// Placeholder for tracks with no known album; never sent to a server.
+    pub fn unknown() -> Self {
+        Self(UNKNOWN_ALBUM.to_owned())
+    }
+
+    /// Whether this is the [`AlbumId::unknown`] placeholder.
+    pub fn is_unknown(&self) -> bool {
+        self.0 == UNKNOWN_ALBUM
     }
 }
 

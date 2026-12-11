@@ -12,7 +12,7 @@ use crate::app::tooltip::TipExt;
 use crate::app::transport_controls::{
     render_idle_transport_meta, render_mode_dot_button, render_volume_group,
 };
-use crate::app::widgets::{borderless_icon_button, favorite_icon_button};
+use crate::app::widgets::{borderless_icon_button, favorite_icon_button, render_meta_chip};
 use crate::icons::{Icon, icon};
 use crate::theme::ThemeTokens;
 use crate::views::{cached_fixed, cached_flex_h};
@@ -60,6 +60,7 @@ impl TimbreApp {
         let cover_img = self.cover_image(track.cover_art_id.as_ref(), ArtSize::Mini, cx);
         let fav = self.state.catalog.is_track_favorite(&track.id);
         let tid = track.id.clone();
+        let preview = self.state.sources.is_preview_only(&track.id);
         let subtitle_row = render_transport_subtitle(track, tokens, cx);
         let expand_tip = if self.state.expand_open {
             "Close Expand (F)"
@@ -85,7 +86,7 @@ impl TimbreApp {
                     }))
                     .child(render_cover_box(
                         cover_img,
-                        track.album_id.as_str(),
+                        track.art_seed(),
                         &track.album,
                         48.0,
                         6.0,
@@ -103,23 +104,30 @@ impl TimbreApp {
                     .flex_col()
                     .gap(px(1.0))
                     .child(
-                        div().w_full().min_w(px(0.0)).flex().child(
-                            div()
-                                .id("bar-title-expand")
-                                .max_w_full()
-                                .min_w(px(0.0))
-                                .flex_shrink()
-                                .text_size(px(13.5))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(tokens.ink_primary)
-                                .cursor_pointer()
-                                .hover(gpui::Styled::underline)
-                                .tip(expand_tip, theme)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.toggle_expand(None, window, cx);
-                                }))
-                                .child_ellipsis(track.title.clone()),
-                        ),
+                        div()
+                            .w_full()
+                            .min_w(px(0.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .id("bar-title-expand")
+                                    .max_w_full()
+                                    .min_w(px(0.0))
+                                    .flex_shrink()
+                                    .text_size(px(13.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(tokens.ink_primary)
+                                    .cursor_pointer()
+                                    .hover(gpui::Styled::underline)
+                                    .tip(expand_tip, theme)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.toggle_expand(None, window, cx);
+                                    }))
+                                    .child_ellipsis(track.title.clone()),
+                            )
+                            .children(preview.then(|| render_meta_chip("Preview", false, tokens))),
                     )
                     .child(subtitle_row),
             )
@@ -335,7 +343,7 @@ fn render_transport_subtitle(
 ) -> AnyElement {
     let artist_name = track.display_artist.trim().to_owned();
     let album_name = track.album.trim().to_owned();
-    let album_id = track.album_id.clone();
+    let album_id = track.known_album_id().cloned();
     let artist_id = track
         .credits
         .iter()
@@ -372,18 +380,20 @@ fn render_transport_subtitle(
         row = row.child(div().flex_shrink_0().child("\u{00b7}"));
     }
     if !album_name.is_empty() {
-        row = row.child(
-            div()
-                .id("bar-album-link")
-                .min_w(px(0.0))
-                .flex_shrink()
+        let mut al = div()
+            .id("bar-album-link")
+            .min_w(px(0.0))
+            .flex_shrink()
+            .child_ellipsis(album_name);
+        if let Some(al_id) = album_id {
+            al = al
                 .cursor_pointer()
                 .hover(|s| s.text_color(tokens.ink_primary).underline())
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.open_album(album_id.clone(), Some(window), cx);
-                }))
-                .child_ellipsis(album_name),
-        );
+                    this.open_album(al_id.clone(), Some(window), cx);
+                }));
+        }
+        row = row.child(al);
     }
     row.into_any_element()
 }

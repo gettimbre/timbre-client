@@ -140,6 +140,9 @@ impl RecoveryRouter {
             if code == "stream.client_drm" {
                 return RecoveryKind::ClientDrm;
             }
+            if code == "providers.track_unavailable" {
+                return RecoveryKind::TrackUnavailable;
+            }
             if matches!(
                 code,
                 "api.unauthorized" | "api.auth_conflict" | "api.auth_unsupported"
@@ -246,6 +249,12 @@ impl RecoveryRouter {
             RecoveryKind::ClientDrm => RecoverySurface::Toast(ToastRecovery {
                 sphere_mode: SphereMode::Drifting,
                 title: "DRM playback not supported".to_owned(),
+                detail: failure.public_message.clone(),
+                actions: vec![RecoveryAction::Dismiss],
+            }),
+            RecoveryKind::TrackUnavailable => RecoverySurface::Toast(ToastRecovery {
+                sphere_mode: SphereMode::Drifting,
+                title: "Track unavailable from its source".to_owned(),
                 detail: failure.public_message.clone(),
                 actions: vec![RecoveryAction::Dismiss],
             }),

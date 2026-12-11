@@ -8,7 +8,7 @@ targets: validated strong IDs, `Secret<T>`, typed logging (`LogEvent`, `Level`,
 `ClientFailure`, `TlsMismatch`), lock-free `PlaybackClock`, wire-compatible
 `SyncCursor`, Timbre `/api/v1` catalog/browsing/sync/offline/outbox/media
 models, compact search projection (`SearchEntry`, `fold_text`), Round 5 visual
-enums/palettes, and Tier-1 port traits (`Backend`, `AudioDsp`, `CacheStore`,
+enums/palettes, and Tier-1 port traits (`Backend` with its `ProviderCatalog` supertrait, `AudioDsp`, `CacheStore`,
 `CredentialStore`, `TofuPinStore`, `OsMedia`).
 
 ## Dependencies

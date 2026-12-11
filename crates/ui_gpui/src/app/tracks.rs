@@ -6,7 +6,7 @@ use crate::app::art_cache::ArtSize;
 use crate::app::layout::content_card_width;
 use crate::app::state::{TrackSort, format_track_count};
 use crate::app::surface::card_page_header;
-use crate::app::tracks_row::{TrackRowCtx, render_track_list_row};
+use crate::app::tracks_row::{RemoteBadges, TrackRowCtx, render_track_list_row};
 use crate::app::widgets::{empty_stage, flex_grow_weight, text_tab};
 use crate::icons::{Icon, icon};
 use crate::smooth_scroll::smooth_scroll_list;
@@ -75,8 +75,11 @@ impl TimbreApp {
                     let art = app.cover_image(track.cover_art_id.as_ref(), ArtSize::Mini, cx);
                     let is_active = active_id.as_ref() == Some(&track.id);
                     let is_fav = app.state.catalog.is_track_favorite(&track.id);
-                    let provider_badge = app.state.sources.provider_badge_label(&track.id);
-                    let unavailability = app.state.sources.track_availability(&track.id);
+                    let badges = RemoteBadges {
+                        provider: app.state.sources.provider_badge_label(&track.id),
+                        unavailability: app.state.sources.track_availability(&track.id),
+                        is_preview: app.state.sources.is_preview_only(&track.id),
+                    };
                     rows.push(render_track_list_row(
                         idx,
                         track,
@@ -87,8 +90,7 @@ impl TimbreApp {
                             show_album,
                             is_fav,
                             theme,
-                            provider_badge,
-                            unavailability,
+                            badges,
                         },
                         &tok,
                         &view_list,

@@ -1,6 +1,7 @@
 //! `/api/v1/providers` and `/api/v1/entities` endpoint helpers for [`TimbreApiBackend`].
 
 use crate::client::{TimbreApiBackend, encode_json_body, push_page_query};
+use crate::events::classify_error_code;
 use crate::wire::federation::{
     BeginLinkRequestWire, CompleteLinkRequestWire, EntitiesBatchWire, LinkStartWire,
     ProviderItemWire, ProviderSearchWire, ProviderStatusWire, ProvidersListWire, convert_entity,
@@ -124,28 +125,25 @@ impl TimbreApiBackend {
         Ok(out)
     }
 
-    /// Classify non-2xx `HEAD /api/v1/stream/{track_id}` responses where HTTP
-    /// strips the JSON error envelope (`409` -> `ClientDrm`; `401` on remote
-    /// tracks probes the JSON error body so `providers.relink_required` never
-    /// masquerades as a Timbre session sign-out).
+    /// Classify non-2xx `HEAD /api/v1/stream/{track_id}`, which carries no JSON
+    /// envelope: `X-Timbre-Error-Code` names the code on current servers; older
+    /// servers get a `GET` probe for `409` and for `401` on remote tracks, so
+    /// neither a preview-only track reads as DRM nor a provider relink as a
+    /// Timbre sign-out.
     pub(crate) fn classify_stream_head_error(
         &self,
         track_id: &timbre_client_kernel::TrackId,
         url: url::Url,
         path: &str,
-        status: u16,
-        body: &[u8],
+        resp: &timbre_edge_http::HttpResponse,
     ) -> Box<timbre_client_kernel::ClientFailure> {
-        if status == 409 && body.is_empty() {
-            return self.log_and_classify(
-                path,
-                409,
-                br#"{"error":{"code":"stream.client_drm","message":"This track requires client-side DRM playback and cannot be streamed here."}}"#,
-            );
+        let status = resp.status;
+        if let Some(code) = resp.header(ERROR_CODE_HEADER).filter(|c| !c.is_empty()) {
+            return self.log_failure(path, status, classify_error_code(status, Some(code), None));
         }
-        if status == 401
-            && body.is_empty()
-            && track_id.is_remote()
+        let probe_worthy = status == 409 || (status == 401 && track_id.is_remote());
+        if resp.body.is_empty()
+            && probe_worthy
             && let Ok(probe) = self.send_raw(
                 Method::GET,
                 url,
@@ -159,6 +157,8 @@ impl TimbreApiBackend {
         {
             return self.log_and_classify(path, probe.status, &probe.body);
         }
-        self.log_and_classify(path, status, body)
+        self.log_and_classify(path, status, &resp.body)
     }
 }
+
+const ERROR_CODE_HEADER: &str = "x-timbre-error-code";

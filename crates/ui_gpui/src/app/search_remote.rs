@@ -10,7 +10,7 @@ use crate::theme::ThemeTokens;
 use crate::views::cached_fixed;
 use gpui::{AnyElement, AnyView, Context, FontWeight, div, hsla, prelude::*, px};
 use std::time::Instant;
-use timbre_client_kernel::ProviderHealth;
+use timbre_client_kernel::{ProviderHealth, ProviderStatus};
 
 impl TimbreApp {
     /// Render the Library / Provider segmented scope control in `Route::Search`
@@ -32,7 +32,7 @@ impl TimbreApp {
                     p.id.clone(),
                     p.display_name.clone(),
                     p.health,
-                    !p.auth_kind.requires_account() || p.account_linked,
+                    !p.needs_link(),
                 )
             })
             .collect();
@@ -96,8 +96,7 @@ impl TimbreApp {
         let provider = self.state.sources.provider(provider_id);
         let display_name =
             provider.map_or_else(|| provider_id.to_owned(), |p| p.display_name.clone());
-        let needs_link =
-            provider.is_some_and(|p| p.auth_kind.requires_account() && !p.account_linked);
+        let needs_link = provider.is_some_and(ProviderStatus::needs_link);
         let col = self.render_remote_search_banners(&display_name, needs_link, tokens, cx);
 
         if trimmed.is_empty() {

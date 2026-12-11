@@ -234,6 +234,20 @@ pub struct Track {
     pub created_at_ms: u64,
 }
 
+impl Track {
+    /// Containing album, or `None` for tracks without one.
+    pub fn known_album_id(&self) -> Option<&AlbumId> {
+        Some(&self.album_id).filter(|id| !id.is_unknown())
+    }
+
+    /// Stable seed for placeholder cover art: the album, or the track itself
+    /// when it has none so album-less tracks do not share one sleeve.
+    pub fn art_seed(&self) -> &str {
+        self.known_album_id()
+            .map_or_else(|| self.id.as_str(), AlbumId::as_str)
+    }
+}
+
 /// One direct child inside a scanned music folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FolderEntry {

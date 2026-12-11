@@ -113,7 +113,7 @@ impl TimbreApp {
         let artist = active_track.map_or_default(|t| t.display_artist.clone());
         let album_link = active_track
             .filter(|t| !t.album.trim().is_empty())
-            .map(|t| (t.album_id.clone(), t.album.clone()));
+            .and_then(|t| Some((t.known_album_id()?.clone(), t.album.clone())));
         let artist_id = active_track.and_then(|t| {
             t.credits
                 .iter()
@@ -186,7 +186,7 @@ impl TimbreApp {
         let hero_img = active_track
             .and_then(|t| t.cover_art_id.as_ref())
             .and_then(|art_id| self.cover_image(Some(art_id), ArtSize::Hero, cx));
-        let album_id = active_track.map_or("none", |t| t.album_id.as_str());
+        let album_id = active_track.map_or("none", Track::art_seed);
         let album_title = active_track.map_or("Timbre", |t| t.album.as_str());
 
         render_cover_box_with_shadow(

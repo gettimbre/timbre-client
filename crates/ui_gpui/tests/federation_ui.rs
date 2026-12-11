@@ -28,6 +28,8 @@ fn sample_provider(id: &str, health: ProviderHealth, linked: bool) -> ProviderSt
         health,
         account_linked: linked,
         account_display: linked.then(|| "listener@example".to_owned()),
+        capabilities: Vec::new(),
+        account_optional: false,
     }
 }
 
@@ -48,6 +50,9 @@ fn sample_item(id: &str, delivery: Delivery) -> ProviderItem {
         year: None,
         delivery,
         playable_formats: Vec::new(),
+        provider_liked: None,
+        region: None,
+        meta: timbre_client_kernel::EntityMetadata::default(),
     }
 }
 

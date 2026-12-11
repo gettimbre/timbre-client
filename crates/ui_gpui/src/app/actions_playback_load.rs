@@ -114,7 +114,10 @@ impl TimbreApp {
                         app.state.playback.playback_state = PlaybackState::Stopped;
                         app.route_failure(&err, cx);
                         if auto_advance
-                            && err.recovery == RecoveryKind::ClientDrm
+                            && matches!(
+                                err.recovery,
+                                RecoveryKind::ClientDrm | RecoveryKind::TrackUnavailable
+                            )
                             && app
                                 .state
                                 .sources

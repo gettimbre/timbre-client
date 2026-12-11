@@ -29,9 +29,9 @@ impl ProviderItem {
             track_number: self.track_number,
             disc_number: self.disc_number,
             year: self.year,
-            region: None,
+            region: self.region.clone(),
             playable_formats: self.playable_formats.clone(),
-            provider_liked: None,
+            provider_liked: self.provider_liked,
             rev: 0,
             seq: 0,
             sources: vec![EntitySourceLink {
@@ -43,6 +43,7 @@ impl ProviderItem {
                 quality_hint: None,
             }],
             unavailable: None,
+            meta: self.meta.clone(),
         }
     }
 
@@ -57,80 +58,84 @@ impl FederatedEntity {
     /// favorites, search, and playback queues render uniformly at Frame 0.
     pub fn to_track(&self) -> Option<Track> {
         let id = TrackId::new(self.id.clone()).ok()?;
-        let album_id = self
+        let mut track = unavailable_track_stub(&id);
+        if let Some(album_id) = self
             .album_ref
             .as_deref()
             .and_then(|raw| AlbumId::new(raw).ok())
-            .unwrap_or_else(|| id.as_fallback_album_id());
-        let display_artist = if self.artists.is_empty() {
-            String::new()
-        } else {
+        {
+            track.album_id = album_id;
+        }
+        let names = |keep: fn(&str) -> bool| {
             self.artists
                 .iter()
+                .filter(|a| keep(a.role.as_deref().unwrap_or("main")))
                 .map(|a| a.name.as_str())
                 .collect::<Vec<_>>()
                 .join(", ")
         };
-        let credits = self
+        let mut display_artist = names(|role| matches!(role, "main" | "featured"));
+        if display_artist.is_empty() {
+            display_artist = names(|_| true);
+        }
+        track.credits = self
             .artists
             .iter()
             .filter_map(|a| {
                 Some(Credit {
                     artist_id: ArtistId::new(a.id.clone()).ok()?,
                     artist_name: a.name.clone(),
-                    role: "artist".to_owned(),
+                    role: match a.role.as_deref() {
+                        None | Some("main") => "artist".to_owned(),
+                        Some(other) => other.to_owned(),
+                    },
                     sub_role: None,
                     join_phrase: String::new(),
                 })
             })
             .collect();
-        let explicit_status = self.explicit.map(|e| {
+        track.display_composer = names(|role| role == "composer");
+        track.display_album_artist.clone_from(&display_artist);
+        track.display_artist = display_artist;
+        track.title.clone_from(&self.title);
+        track.album = self.album_name.clone().unwrap_or_default();
+        track.track_number = self.track_number;
+        track.disc_number = self.disc_number;
+        track.year = self.year.or_else(|| self.meta.release_year());
+        track.isrc = self.isrc.iter().cloned().collect();
+        track.explicit_status = self.explicit.map(|e| {
             if e {
                 ExplicitStatus::Explicit
             } else {
                 ExplicitStatus::None
             }
         });
-        let cover_art_id = self.art_id.as_deref().and_then(|raw| ArtId::new(raw).ok());
-        Some(Track {
-            id,
-            title: self.title.clone(),
-            sort_name: None,
-            album_id,
-            album: self.album_name.clone().unwrap_or_default(),
-            display_artist: display_artist.clone(),
-            display_album_artist: display_artist,
-            display_composer: String::new(),
-            credits,
-            track_number: self.track_number,
-            disc_number: self.disc_number,
-            year: self.year,
-            genres: Vec::new(),
-            musicbrainz_id: None,
-            isrc: self.isrc.iter().cloned().collect(),
-            moods: Vec::new(),
-            bpm: None,
-            comment: None,
-            media_type: None,
-            explicit_status,
-            movements: Vec::new(),
-            groupings: Vec::new(),
-            works: Vec::new(),
-            show_movement: None,
-            replay_gain: ReplayGain::default(),
-            cover_art_id,
-            duration_ms: self.duration_ms.unwrap_or(0),
-            size: 0,
-            bitrate_kbps: None,
-            sample_rate: None,
-            channels: None,
-            bit_depth: None,
-            suffix: String::new(),
-            container: None,
-            codec: None,
-            validator: None,
-            created_at_ms: 0,
-        })
+        track.cover_art_id = self.art_id.as_deref().and_then(|raw| ArtId::new(raw).ok());
+        track.duration_ms = self.duration_ms.unwrap_or(0);
+        self.apply_meta(&mut track);
+        Some(track)
+    }
+
+    fn apply_meta(&self, track: &mut Track) {
+        let meta = &self.meta;
+        track.genres.clone_from(&meta.genres);
+        track.moods.clone_from(&meta.tags);
+        track.bpm = meta.bpm;
+        track.musicbrainz_id.clone_from(&meta.mbid);
+        track.comment.clone_from(&meta.description);
+        if let Some(loudness) = meta.loudness {
+            track.replay_gain = ReplayGain {
+                track_gain: loudness.replay_gain_db,
+                track_peak: loudness.peak,
+                ..ReplayGain::default()
+            };
+        }
+        if let Some(format) = meta.best_format() {
+            track.codec = Some(format.codec.to_ascii_lowercase());
+            track.bitrate_kbps = format.bitrate_kbps;
+            track.sample_rate = format.sample_rate_hz;
+            track.bit_depth = format.bit_depth;
+        }
     }
 }
 
@@ -142,7 +147,7 @@ pub fn unavailable_track_stub(track_id: &TrackId) -> Track {
         id: track_id.clone(),
         title: format!("Unavailable track ({provider})"),
         sort_name: None,
-        album_id: track_id.as_fallback_album_id(),
+        album_id: AlbumId::unknown(),
         album: String::new(),
         display_artist: String::new(),
         display_album_artist: String::new(),
@@ -221,7 +226,7 @@ pub fn effective_entity_delivery(
             saw_degraded = true;
             continue;
         }
-        if status.auth_kind.requires_account() && !status.account_linked {
+        if status.needs_link() {
             saw_no_account = true;
             continue;
         }
@@ -270,6 +275,8 @@ mod tests {
             health,
             account_linked: linked,
             account_display: None,
+            capabilities: Vec::new(),
+            account_optional: false,
         }
     }
 
@@ -291,6 +298,9 @@ mod tests {
             year: None,
             delivery: Delivery::Timed,
             playable_formats: Vec::new(),
+            provider_liked: None,
+            region: None,
+            meta: crate::model_federation::EntityMetadata::default(),
         }
         .to_federated_entity();
         // Stale persisted NoAccount must clear once provider is linked and Ready.

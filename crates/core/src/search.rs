@@ -134,7 +134,7 @@ pub fn suggest_tracks(tracks: &[Track], seed: u64, limit: usize) -> Vec<TrackId>
     let mut groups: Vec<Vec<usize>> = Vec::new();
 
     for (idx, track) in tracks.iter().enumerate() {
-        let key = track.album_id.as_str();
+        let key = track.art_seed();
         let group_idx = if let Some(&existing) = album_map.get(key) {
             existing
         } else {

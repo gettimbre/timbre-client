@@ -148,12 +148,18 @@ impl SourcesUiState {
         }
         if let Some(pid) = track_id.provider_id()
             && let Some(status) = self.provider(pid)
-            && status.auth_kind.requires_account()
-            && !status.account_linked
+            && status.needs_link()
         {
             return Some(Unavailability::NoAccount);
         }
         Some(Unavailability::NotFound)
+    }
+
+    /// Whether only a truncated preview of this remote track is playable.
+    pub fn is_preview_only(&self, track_id: &TrackId) -> bool {
+        self.entities_by_id
+            .get(track_id.as_str())
+            .is_some_and(|entity| entity.meta.is_preview())
     }
 
     /// Resolve a quiet human-readable provider label for remote tracks only.

@@ -41,6 +41,7 @@ fn entity(id: &str, title: &str, seq: u64) -> FederatedEntity {
             quality_hint: None,
         }],
         unavailable: None,
+        meta: timbre_client_kernel::EntityMetadata::default(),
     }
 }
 

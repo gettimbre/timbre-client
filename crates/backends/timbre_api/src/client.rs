@@ -268,7 +268,15 @@ impl TimbreApiBackend {
         status: u16,
         body: &[u8],
     ) -> Box<ClientFailure> {
-        let failure = classify_http_error(status, body);
+        self.log_failure(path, status, classify_http_error(status, body))
+    }
+
+    pub(crate) fn log_failure(
+        &self,
+        path: &str,
+        status: u16,
+        failure: Box<ClientFailure>,
+    ) -> Box<ClientFailure> {
         if self.logger.enabled(Level::Warn, log_events::REQUEST_ERROR) {
             let server_code = failure.server_code.as_deref().unwrap_or("");
             self.logger.emit(

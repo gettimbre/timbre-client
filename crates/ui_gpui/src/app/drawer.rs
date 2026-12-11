@@ -221,7 +221,7 @@ impl TimbreApp {
                 }))
                 .child(render_cover_box(
                     cover_img,
-                    track.album_id.as_str(),
+                    track.art_seed(),
                     &track.album,
                     40.0,
                     5.0,

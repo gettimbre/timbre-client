@@ -65,6 +65,9 @@ pub enum RecoveryKind {
     ClientDrm,
     /// External provider account must be linked or re-linked (`401 providers.relink_required`).
     ProviderAuthRequired,
+    /// Provider will not stream this item for the account, for example a
+    /// preview-only track (`providers.track_unavailable`).
+    TrackUnavailable,
     /// Operation requires connectivity while offline.
     Offline,
     /// Unexpected client-side failure.

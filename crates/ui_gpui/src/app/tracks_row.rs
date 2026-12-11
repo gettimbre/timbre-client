@@ -26,8 +26,15 @@ pub(crate) struct TrackRowCtx {
     pub(crate) show_album: bool,
     pub(crate) is_fav: bool,
     pub(crate) theme: ThemeMode,
-    pub(crate) provider_badge: Option<String>,
+    pub(crate) badges: RemoteBadges,
+}
+
+/// Source chips shown next to the title of remote tracks.
+#[derive(Clone)]
+pub(crate) struct RemoteBadges {
+    pub(crate) provider: Option<String>,
     pub(crate) unavailability: Option<Unavailability>,
+    pub(crate) is_preview: bool,
 }
 
 pub(crate) fn render_track_list_row(
@@ -50,8 +57,9 @@ pub(crate) fn render_track_list_row(
     let title_stack = render_title_stack(
         track,
         ctx.is_active,
-        ctx.provider_badge.as_deref(),
-        ctx.unavailability,
+        ctx.badges.provider.as_deref(),
+        ctx.badges.unavailability,
+        ctx.badges.is_preview,
         tokens,
     );
     let actions = render_track_list_actions(idx, track, ctx.is_fav, ctx.theme, tokens, view);
@@ -69,7 +77,7 @@ pub(crate) fn render_track_list_row(
         .h(px(56.0))
         .px(px(12.0))
         .rounded(px(8.0))
-        .when(ctx.unavailability.is_some(), |row| row.opacity(0.55))
+        .when(ctx.badges.unavailability.is_some(), |row| row.opacity(0.55))
         .bg(title_color_bg)
         .hover(|s| {
             s.bg(if ctx.is_active {
@@ -122,7 +130,7 @@ fn render_row_cover(
 ) -> AnyElement {
     let base = render_cover_box(
         art,
-        track.album_id.as_str(),
+        track.art_seed(),
         &track.album,
         40.0,
         5.0,
@@ -175,6 +183,7 @@ fn render_title_stack(
     is_active: bool,
     provider_badge: Option<&str>,
     unavailability: Option<Unavailability>,
+    is_preview: bool,
     tokens: &ThemeTokens,
 ) -> AnyElement {
     let artist = track.display_artist.trim();
@@ -220,6 +229,9 @@ fn render_title_stack(
                 )
                 .when_some(provider_badge, |row, label| {
                     row.child(render_meta_chip(label.to_owned(), false, tokens))
+                })
+                .when(is_preview, |row| {
+                    row.child(render_meta_chip("Preview", false, tokens))
                 })
                 .when_some(unavailability, |row, reason| {
                     row.child(render_meta_chip(reason.badge_label(), true, tokens))

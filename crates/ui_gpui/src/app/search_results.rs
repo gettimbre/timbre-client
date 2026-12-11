@@ -18,7 +18,7 @@ use gpui::{AnyElement, Bounds, Context, FontWeight, Pixels, canvas, div, prelude
 use std::cell::Cell;
 use std::rc::Rc;
 use timbre_client_core::fold_text;
-use timbre_client_kernel::{Album, PlaybackState, SearchEntry};
+use timbre_client_kernel::{Album, PlaybackState, SearchEntry, Track};
 
 /// Ensure `state.catalog.cached_search` holds up-to-date results for
 /// `(trimmed, state.search_filter, state.catalog.library_epoch)`.
@@ -210,7 +210,7 @@ impl TimbreApp {
         for (idx, hit) in hits.iter().take(limit).enumerate() {
             let tid = hit.id.clone();
             let tr_meta = self.state.catalog.track_by_id(&hit.id);
-            let alb_id = tr_meta.map_or(hit.album.as_str(), |tr| tr.album_id.as_str());
+            let alb_id = tr_meta.map_or(hit.album.as_str(), Track::art_seed);
             let art_id = tr_meta.and_then(|tr| tr.cover_art_id.as_ref());
             let dur_ms = tr_meta.map_or(0, |tr| tr.duration_ms);
             let art = self.cover_image(art_id, ArtSize::Mini, cx);
@@ -310,7 +310,7 @@ impl TimbreApp {
         let theme = self.state.theme;
         let tid = top.id.clone();
         let tr_meta = self.state.catalog.track_by_id(&top.id);
-        let alb_id = tr_meta.map_or(top.album.as_str(), |t| t.album_id.as_str());
+        let alb_id = tr_meta.map_or(top.album.as_str(), Track::art_seed);
         let art_id = tr_meta.and_then(|t| t.cover_art_id.as_ref());
         let dur_ms = tr_meta.map_or(0, |t| t.duration_ms);
         let art = self.cover_image(art_id, ArtSize::Thumb, cx);

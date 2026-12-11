@@ -96,13 +96,7 @@ impl TimbreApiBackend {
             TransferOpts::default(),
         )?;
         if !(200..300).contains(&resp.status) {
-            return Err(self.classify_stream_head_error(
-                track_id,
-                url,
-                &path,
-                resp.status,
-                &resp.body,
-            ));
+            return Err(self.classify_stream_head_error(track_id, url, &path, &resp));
         }
         let content_type = resp
             .header("content-type")

@@ -134,6 +134,8 @@ fn stub_err() -> Box<ClientFailure> {
     ))
 }
 
+impl timbre_client_kernel::ProviderCatalog for FakeBackend {}
+
 impl Backend for FakeBackend {
     fn capabilities(&self) -> Fallible<Capabilities> {
         lock(&self.capabilities).clone().ok_or_else(stub_err)

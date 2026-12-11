@@ -141,7 +141,14 @@ impl TimbreApp {
         let cover = render_remote_cover(
             art, &item.id, album_str, is_active, is_playing, is_drm, theme, tokens,
         );
-        let title_stack = render_remote_title_stack(&item.title, &sub, is_active, is_drm, tokens);
+        let title_stack = render_remote_title_stack(
+            &item.title,
+            &sub,
+            is_active,
+            is_drm,
+            item.meta.is_preview(),
+            tokens,
+        );
 
         let mut row = div()
             .id((id_prefix, idx))
@@ -264,6 +271,7 @@ fn render_remote_title_stack(
     sub: &str,
     is_active: bool,
     is_drm: bool,
+    is_preview: bool,
     tokens: &ThemeTokens,
 ) -> AnyElement {
     let title_color = if is_active {
@@ -296,6 +304,9 @@ fn render_remote_title_stack(
                         .text_color(title_color)
                         .child_ellipsis(title.to_owned()),
                 )
+                .when(is_preview, |r| {
+                    r.child(render_meta_chip("Preview", false, tokens))
+                })
                 .when(is_drm, |r| r.child(render_meta_chip("DRM", true, tokens))),
         )
         .when(!sub.is_empty(), |col| {

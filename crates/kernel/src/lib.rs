@@ -41,10 +41,12 @@ pub use model_browse::{
     SaveBookmark, SavePlayQueue, ScrobbleReport, SearchQuery, SearchResults,
 };
 pub use model_federation::{
-    Delivery, EntityAlias, EntityKind, EntitySourceLink, EntitySyncPage, EntityTombstone,
-    FederatedEntity, LinkCompletion, LinkStart, ProviderArtist, ProviderAuthKind, ProviderHealth,
-    ProviderItem, ProviderSearchPage, ProviderStatus, Unavailability, effective_entity_delivery,
-    unavailable_track_stub,
+    AudioFormat, Delivery, EntityAlias, EntityKind, EntityMetadata, EntitySourceLink,
+    EntitySyncPage, EntityTombstone, FederatedEntity, LinkCompletion, LinkStart, Loudness,
+    PreviewInfo, ProviderAlbumPage, ProviderArtist, ProviderArtistPage, ProviderAuthKind,
+    ProviderCollectionKind, ProviderHealth, ProviderItem, ProviderSearchPage, ProviderStatus,
+    StationAction, StationBatch, StationEvent, StationRequest, Unavailability,
+    effective_entity_delivery, unavailable_track_stub,
 };
 pub use model_media::{
     ArtworkFetch, AuthCredential, AuthMe, AuthMode, Capabilities, DeviceInfo, LogoutOutcome,
@@ -60,7 +62,7 @@ pub use model_sync::{
 };
 pub use ports::{
     AudioDsp, Backend, CacheStore, ClientMediaCaps, CredentialStore, OsMedia, OsMediaMetadata,
-    TofuPinStore,
+    ProviderCatalog, TofuPinStore,
 };
 pub use search::{SearchEntry, fold_text};
 pub use secret::{REDACTED, Secret};

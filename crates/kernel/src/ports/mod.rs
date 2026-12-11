@@ -1,9 +1,11 @@
 //! Pure Rust port traits implemented by Tier-1 edge and backend crates.
 
 mod backend;
+mod provider_catalog;
 mod storage;
 
 pub use backend::{Backend, ClientMediaCaps};
+pub use provider_catalog::ProviderCatalog;
 pub use storage::CacheStore;
 
 use crate::clock::PlaybackState;

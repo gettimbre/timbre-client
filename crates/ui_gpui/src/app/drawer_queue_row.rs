@@ -32,7 +32,7 @@ pub(crate) fn build_queue_row_data(
             } else {
                 tr.display_artist.clone()
             },
-            album_id: tr.album_id.as_str().to_owned(),
+            album_id: tr.art_seed().to_owned(),
             album_title: tr.album.clone(),
             art_id: tr.cover_art_id.clone(),
             dur_ms: tr.duration_ms,

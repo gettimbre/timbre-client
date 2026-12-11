@@ -4,6 +4,7 @@ pub mod client;
 mod endpoints;
 mod endpoints_activity;
 mod endpoints_media;
+mod endpoints_provider_catalog;
 mod endpoints_providers;
 mod events;
 mod wire;

@@ -249,7 +249,7 @@ fn render_suggested_cover(
 ) -> AnyElement {
     let base = render_cover_box(
         art,
-        track.album_id.as_str(),
+        track.art_seed(),
         &track.album,
         36.0,
         5.0,

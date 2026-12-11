@@ -5,9 +5,10 @@ use rusqlite::Connection;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use timbre_client_kernel::{
-    ArtId, CacheStore, Delivery, EntityAlias, EntityKind, EntitySourceLink, EntitySyncPage,
-    EntityTombstone, FavoriteKind, FederatedEntity, PlayQueue, Playlist, PlaylistId,
-    PlaylistSummary, ProviderArtist, ServerId, SyncCursor, SyncDomain, TrackId,
+    ArtId, AudioFormat, CacheStore, Delivery, EntityAlias, EntityKind, EntityMetadata,
+    EntitySourceLink, EntitySyncPage, EntityTombstone, FavoriteKind, FederatedEntity, Loudness,
+    PlayQueue, Playlist, PlaylistId, PlaylistSummary, PreviewInfo, ProviderArtist, ServerId,
+    SyncCursor, SyncDomain, TrackId,
 };
 use timbre_edge_storage::{ArtCacheLookup, CURRENT_SCHEMA_VERSION, SqliteStorage};
 
@@ -33,6 +34,7 @@ fn remote_entity(id: &str, title: &str, rev: u64, seq: u64) -> FederatedEntity {
         artists: vec![ProviderArtist {
             id: format!("{source}~ar1"),
             name: "Signal Artist".to_owned(),
+            role: Some("featured".to_owned()),
         }],
         album_ref: Some(format!("{source}~al1")),
         album_name: Some("Signal Album".to_owned()),
@@ -57,6 +59,30 @@ fn remote_entity(id: &str, title: &str, rev: u64, seq: u64) -> FederatedEntity {
             quality_hint: Some("opus 160".to_owned()),
         }],
         unavailable: None,
+        meta: EntityMetadata {
+            release_date: Some("2025-03-14".to_owned()),
+            genres: vec!["Ambient".to_owned()],
+            bpm: Some(122),
+            loudness: Some(Loudness {
+                replay_gain_db: Some(-7.25),
+                peak: Some(0.98),
+                lufs: None,
+            }),
+            preview: Some(PreviewInfo {
+                is_preview: true,
+                full_duration_ms: Some(215_000),
+            }),
+            formats: vec![AudioFormat {
+                codec: "opus".to_owned(),
+                bitrate_kbps: Some(160),
+                sample_rate_hz: Some(48_000),
+                bit_depth: None,
+                lossless: Some(false),
+            }],
+            has_lyrics: Some(true),
+            ext_json: Some(r#"{"waveform":"w1"}"#.to_owned()),
+            ..EntityMetadata::default()
+        },
     }
 }
 

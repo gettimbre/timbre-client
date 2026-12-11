@@ -148,6 +148,9 @@ impl TimbreApp {
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
+        if album_id.is_unknown() {
+            return;
+        }
         self.navigate(
             Route::Albums {
                 detail: Some(album_id.clone()),

@@ -4,6 +4,7 @@ pub(crate) mod activity;
 pub(crate) mod browse;
 pub(crate) mod catalog;
 pub(crate) mod federation;
+pub(crate) mod federation_meta;
 pub(crate) mod sync;
 
 use crate::events::invalid_response;

@@ -1,6 +1,6 @@
 //! External provider status, linking, and ephemeral search/browse models.
 
-use super::{Delivery, EntityKind};
+use super::{Delivery, EntityKind, EntityMetadata};
 use crate::secret::Secret;
 
 /// Authentication mechanism supported by a configured external provider.
@@ -75,6 +75,10 @@ impl ProviderHealth {
 
 /// Status of one configured external provider returned by `GET /api/v1/providers`.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent wire flags of the provider status; no two of them form a state"
+)]
 pub struct ProviderStatus {
     /// Validated lowercase provider id.
     pub id: String,
@@ -96,6 +100,22 @@ pub struct ProviderStatus {
     pub account_linked: bool,
     /// Non-secret linked account display label, when present.
     pub account_display: Option<String>,
+    /// Advertised capability names (`search`, `lyrics`, `album`, `station`, ...).
+    pub capabilities: Vec<String>,
+    /// Browsing and playback work without a linked account.
+    pub account_optional: bool,
+}
+
+impl ProviderStatus {
+    /// Whether the provider advertises capability `name`.
+    pub fn has_capability(&self, name: &str) -> bool {
+        self.capabilities.iter().any(|c| c == name)
+    }
+
+    /// Whether playback is blocked until the user links an account.
+    pub const fn needs_link(&self) -> bool {
+        self.auth_kind.requires_account() && !self.account_optional && !self.account_linked
+    }
 }
 
 /// First step returned by `POST /api/v1/providers/{p}/link`.
@@ -144,10 +164,12 @@ pub struct ProviderArtist {
     pub id: String,
     /// Display name.
     pub name: String,
+    /// Credit role (`"main"`, `"featured"`, `"remixer"`, ...) when known.
+    pub role: Option<String>,
 }
 
 /// One ephemeral item returned by provider search or collection browsing.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ProviderItem {
     /// Wire entity reference (`<provider>~<native>`).
     pub id: String,
@@ -179,10 +201,16 @@ pub struct ProviderItem {
     pub delivery: Delivery,
     /// Playable format hints when reported.
     pub playable_formats: Vec<String>,
+    /// Account-scoped upstream liked flag when known.
+    pub provider_liked: Option<bool>,
+    /// Account-scoped storefront/region when known.
+    pub region: Option<String>,
+    /// Optional descriptive metadata.
+    pub meta: EntityMetadata,
 }
 
 /// Paginated results from `GET /api/v1/providers/{p}/search`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ProviderSearchPage {
     /// Matching ephemeral items.
     pub items: Vec<ProviderItem>,

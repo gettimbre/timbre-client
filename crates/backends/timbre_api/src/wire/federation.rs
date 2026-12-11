@@ -2,6 +2,7 @@
 //! and the `entities` delta sync domain.
 
 use crate::events::invalid_response;
+use crate::wire::federation_meta::EntityMetaWire;
 use serde::{Deserialize, Serialize};
 use timbre_client_kernel::{
     Delivery, EntityAlias, EntityKind, EntitySourceLink, EntitySyncPage, EntityTombstone, Fallible,
@@ -15,6 +16,10 @@ pub(crate) struct ProvidersListWire {
 }
 
 #[derive(Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "mirrors the independent boolean fields of the provider status JSON"
+)]
 pub(crate) struct ProviderStatusWire {
     pub(crate) id: String,
     pub(crate) display_name: String,
@@ -31,6 +36,10 @@ pub(crate) struct ProviderStatusWire {
     pub(crate) account_linked: bool,
     #[serde(default)]
     pub(crate) account_display: Option<String>,
+    #[serde(default)]
+    pub(crate) capabilities: Vec<String>,
+    #[serde(default)]
+    pub(crate) account_optional: bool,
 }
 
 #[derive(Serialize)]
@@ -69,6 +78,8 @@ pub(crate) struct CompleteLinkRequestWire<'a> {
 pub(crate) struct ProviderArtistWire {
     pub(crate) id: String,
     pub(crate) name: String,
+    #[serde(default)]
+    pub(crate) role: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -99,6 +110,12 @@ pub(crate) struct ProviderItemWire {
     pub(crate) delivery: String,
     #[serde(default)]
     pub(crate) playable_formats: Vec<String>,
+    #[serde(default)]
+    pub(crate) provider_liked: Option<bool>,
+    #[serde(default)]
+    pub(crate) region: Option<String>,
+    #[serde(flatten)]
+    pub(crate) meta: EntityMetaWire,
 }
 
 #[derive(Deserialize)]
@@ -163,6 +180,8 @@ pub(crate) struct EntityWire {
     pub(crate) sources: Vec<EntitySourceLinkWire>,
     #[serde(default)]
     pub(crate) unavailable: Option<String>,
+    #[serde(flatten)]
+    pub(crate) meta: EntityMetaWire,
 }
 
 #[derive(Deserialize)]
@@ -220,6 +239,8 @@ pub(crate) fn convert_provider_status(wire: ProviderStatusWire) -> Fallible<Prov
         health,
         account_linked: wire.account_linked,
         account_display: wire.account_display,
+        capabilities: wire.capabilities,
+        account_optional: wire.account_optional,
     })
 }
 
@@ -241,6 +262,17 @@ pub(crate) fn convert_link_start(wire: LinkStartWire) -> LinkStart {
     }
 }
 
+fn convert_artists(artists: Vec<ProviderArtistWire>) -> Vec<ProviderArtist> {
+    artists
+        .into_iter()
+        .map(|a| ProviderArtist {
+            id: a.id,
+            name: a.name,
+            role: a.role,
+        })
+        .collect()
+}
+
 pub(crate) fn convert_provider_item(wire: ProviderItemWire) -> Fallible<ProviderItem> {
     let kind = EntityKind::parse(&wire.kind)
         .ok_or_else(|| invalid_response(format!("unknown provider item kind {}", wire.kind)))?;
@@ -250,14 +282,7 @@ pub(crate) fn convert_provider_item(wire: ProviderItemWire) -> Fallible<Provider
         id: wire.id,
         kind,
         title: wire.title,
-        artists: wire
-            .artists
-            .into_iter()
-            .map(|a| ProviderArtist {
-                id: a.id,
-                name: a.name,
-            })
-            .collect(),
+        artists: convert_artists(wire.artists),
         album_ref: wire.album_ref,
         album_name: wire.album_name,
         duration_ms: wire.duration_ms,
@@ -269,6 +294,9 @@ pub(crate) fn convert_provider_item(wire: ProviderItemWire) -> Fallible<Provider
         year: wire.year,
         delivery,
         playable_formats: wire.playable_formats,
+        provider_liked: wire.provider_liked,
+        region: wire.region,
+        meta: wire.meta.into_domain(),
     })
 }
 
@@ -308,14 +336,7 @@ pub(crate) fn convert_entity(wire: EntityWire) -> Fallible<FederatedEntity> {
         id: wire.id,
         kind,
         title: wire.title,
-        artists: wire
-            .artists
-            .into_iter()
-            .map(|a| ProviderArtist {
-                id: a.id,
-                name: a.name,
-            })
-            .collect(),
+        artists: convert_artists(wire.artists),
         album_ref: wire.album_ref,
         album_name: wire.album_name,
         duration_ms: wire.duration_ms,
@@ -332,6 +353,7 @@ pub(crate) fn convert_entity(wire: EntityWire) -> Fallible<FederatedEntity> {
         seq: wire.seq,
         sources,
         unavailable: wire.unavailable.as_deref().and_then(Unavailability::parse),
+        meta: wire.meta.into_domain(),
     })
 }
 

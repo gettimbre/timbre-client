@@ -1,9 +1,16 @@
 //! Federated canonical entity, delivery, availability, and sync domain models.
 
+mod metadata;
 mod ops;
+mod pages;
 mod providers;
 
+pub use metadata::{AudioFormat, EntityMetadata, Loudness, PreviewInfo};
 pub use ops::{effective_entity_delivery, unavailable_track_stub};
+pub use pages::{
+    ProviderAlbumPage, ProviderArtistPage, ProviderCollectionKind, StationAction, StationBatch,
+    StationEvent, StationRequest,
+};
 pub use providers::{
     LinkCompletion, LinkStart, ProviderArtist, ProviderAuthKind, ProviderHealth, ProviderItem,
     ProviderSearchPage, ProviderStatus,
@@ -171,7 +178,7 @@ impl EntitySourceLink {
 }
 
 /// Stored canonical remote entity mirrored via `entities` delta sync or `/api/v1/entities`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FederatedEntity {
     /// Permanent canonical wire id (`<provider>~<native>`).
     pub id: String,
@@ -213,6 +220,8 @@ pub struct FederatedEntity {
     pub sources: Vec<EntitySourceLink>,
     /// Persisted upstream content unavailability (`NotFound`/`GeoRestricted`).
     pub unavailable: Option<Unavailability>,
+    /// Optional descriptive metadata.
+    pub meta: EntityMetadata,
 }
 
 /// Entity dropped from the user's sync set (never cascades into playlists/favorites/queue).
@@ -236,7 +245,7 @@ pub struct EntityAlias {
 }
 
 /// One keyset-paginated page from the per-user `entities` sync domain.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct EntitySyncPage {
     /// Highest committed per-user entity sequence number.
     pub latest_seq: u64,
