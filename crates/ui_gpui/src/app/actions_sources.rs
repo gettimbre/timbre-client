@@ -7,6 +7,7 @@ use crate::app::motion::{
     LOADING_HINT_DELAY, SEARCH_BODY_OMEGA, STAGE_ALBUM_BACK_OMEGA, STAGE_ALBUM_OPEN_OMEGA,
     STAGE_TAB_OMEGA,
 };
+use crate::app::state::sources_library::LibraryTab;
 use crate::app::state::{ActiveLinkFlow, Route};
 use gpui::{ClipboardItem, Context, Timer};
 use std::time::{Duration, Instant};
@@ -257,22 +258,23 @@ impl TimbreApp {
         );
     }
 
-    /// Load remote collections (playlists/libraries) for `provider_id`.
+    /// Load remote collections for `provider_id`; typed libraries load the
+    /// visible tab, which resets to Playlists when the provider changes.
     pub(crate) fn action_browse_provider_collections(
         &mut self,
         provider_id: String,
         cx: &mut Context<Self>,
     ) {
-        let backing_out = self.state.sources.selected_provider.as_deref() == Some(&provider_id)
-            && self.state.sources.selected_collection.is_some();
-        self.state.sources.collections_seq = self.state.sources.collections_seq.wrapping_add(1);
-        let req_seq = self.state.sources.collections_seq;
+        let same_provider = self.state.sources.selected_provider.as_deref() == Some(&provider_id);
+        let backing_out = same_provider && self.state.sources.selected_collection.is_some();
         self.state.sources.selected_provider = Some(provider_id.clone());
+        if !same_provider {
+            self.state.sources.library_tab = LibraryTab::default();
+        }
         self.state.sources.selected_collection = None;
-        self.state.sources.collections.clear();
+        self.state.sources.reset_library_list();
         self.state.sources.collection_items.clear();
-        self.state.sources.loading_collections = true;
-        self.state.sources.loading_collections_since = Some(Instant::now());
+        let req_seq = self.state.sources.begin_collections_load(Instant::now());
         self.state.sources.playlist_picker_item = None;
         self.state.sources.picker_motion.clear();
         let (dy, omega) = if backing_out {
@@ -287,23 +289,8 @@ impl TimbreApp {
             .trigger(dy, 0.30, omega, reduce);
         self.schedule_sources_loading_hint(req_seq, cx);
         cx.notify();
-
-        self.spawn_scoped(
-            move |host| host.provider_collections(&provider_id, &PageQuery::default()),
-            move |app, res, cx| {
-                if app.state.sources.collections_seq != req_seq {
-                    return;
-                }
-                app.state.sources.loading_collections = false;
-                app.state.sources.loading_collections_since = None;
-                match res {
-                    Ok(page) => app.state.sources.collections = page.items,
-                    Err(err) => app.route_failure(&err, cx),
-                }
-                cx.notify();
-            },
-            cx,
-        );
+        let first = self.first_collections_page();
+        self.fetch_collections_page(provider_id, req_seq, first, false, cx);
     }
 
     /// Load tracks inside one remote collection on `provider_id`.
@@ -350,7 +337,7 @@ impl TimbreApp {
         );
     }
 
-    fn schedule_sources_loading_hint(&self, req_seq: u64, cx: &mut Context<Self>) {
+    pub(crate) fn schedule_sources_loading_hint(&self, req_seq: u64, cx: &mut Context<Self>) {
         let epoch = self.state.session_epoch;
         cx.spawn(async move |this, cx| {
             Timer::after(LOADING_HINT_DELAY).await;

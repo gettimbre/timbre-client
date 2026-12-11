@@ -8,6 +8,7 @@ mod helpers;
 pub mod remote;
 pub mod selection;
 pub mod sources;
+pub mod sources_library;
 pub mod station;
 mod substates;
 

@@ -4,8 +4,9 @@
 use crate::failures::PROVIDERS_UNSUPPORTED;
 use timbre_client_kernel::{
     ClientFailure, EntityKind, Fallible, FederatedEntity, LinkCompletion, LinkStart, Page,
-    PageQuery, PlaylistId, PlaylistSummary, ProviderAlbumPage, ProviderArtistPage, ProviderItem,
-    ProviderSearchPage, ProviderStatus, RecoveryKind, StationBatch, StationRequest, TrackId,
+    PageQuery, PlaylistId, PlaylistSummary, ProviderAlbumPage, ProviderArtistPage,
+    ProviderCollectionKind, ProviderItem, ProviderSearchPage, ProviderStatus, RecoveryKind,
+    StationBatch, StationRequest, TrackId,
 };
 
 fn providers_unsupported() -> Box<ClientFailure> {
@@ -78,6 +79,19 @@ pub trait ProviderHost: Send + Sync {
     fn provider_collections(
         &self,
         _provider: &str,
+        _page: &PageQuery,
+    ) -> Fallible<Page<ProviderItem>> {
+        Err(providers_unsupported())
+    }
+
+    /// Browse one kind of personal collection on a `typed_collections` provider.
+    ///
+    /// # Errors
+    /// Returns a backend, offline, or provider failure.
+    fn provider_collections_of(
+        &self,
+        _provider: &str,
+        _kind: ProviderCollectionKind,
         _page: &PageQuery,
     ) -> Fallible<Page<ProviderItem>> {
         Err(providers_unsupported())

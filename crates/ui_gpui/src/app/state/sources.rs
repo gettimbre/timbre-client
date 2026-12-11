@@ -2,6 +2,7 @@
 //! track-availability UI state (`SourcesUiState`).
 
 use super::remote::RemoteBrowseState;
+use super::sources_library::{LibraryPaging, LibraryTab};
 use crate::app::motion::MotionSlot;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -64,6 +65,10 @@ pub struct SourcesUiState {
     pub loading_collections_since: Option<Instant>,
     /// Latest-wins monotonic sequence for collection/item fetches.
     pub collections_seq: u64,
+    /// Visible tab of a typed provider library.
+    pub library_tab: LibraryTab,
+    /// "Load more" paging of the loaded collections list.
+    pub library_paging: LibraryPaging,
     /// Spring entrance for the inline provider link form card.
     pub link_flow_motion: MotionSlot,
     /// Spring drill-in/back transition for the Sources collections panel.
@@ -230,7 +235,8 @@ impl SourcesUiState {
             && !self.providers.iter().any(|p| p.id == *sel)
         {
             self.selected_provider = None;
-            self.collections.clear();
+            self.library_tab = LibraryTab::default();
+            self.reset_library_list();
             self.selected_collection = None;
             self.collection_items.clear();
             self.loading_collections = false;

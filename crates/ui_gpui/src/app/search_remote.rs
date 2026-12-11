@@ -266,7 +266,7 @@ impl TimbreApp {
     }
 }
 
-fn scope_segment(
+pub(crate) fn scope_segment(
     id: impl Into<gpui::ElementId>,
     label: impl Into<gpui::SharedString>,
     active: bool,

@@ -291,6 +291,7 @@ impl TimbreApp {
             |(_, alpha)| tokens.surface.opacity(alpha).into(),
         );
 
+        let typed = self.state.sources.has_typed_library(&provider_id);
         let section = if let Some((_, title)) = &self.state.sources.selected_collection {
             self.render_collection_detail(
                 &provider_id,
@@ -300,9 +301,24 @@ impl TimbreApp {
                 tokens,
                 cx,
             )
+        } else if typed {
+            self.render_library_body(&provider_id, show_loading_hint, tokens, cx)
         } else {
             self.render_collection_list(&provider_id, show_loading_hint, tokens, cx)
         };
-        Some(motion_wrap_flow(section, sample, veil_bg, 8.0))
+        let body = motion_wrap_flow(section, sample, veil_bg, 8.0);
+        if !typed {
+            return Some(body);
+        }
+        Some(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .child(self.render_library_tabs(tokens, cx))
+                .child(body)
+                .into_any_element(),
+        )
     }
 }

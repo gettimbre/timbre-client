@@ -8,8 +8,8 @@ use timbre_backend_api::TimbreApiBackend;
 use timbre_client_kernel::{
     Backend, CacheStore, EntityKind, Fallible, FederatedEntity, LinkCompletion, LinkStart, Page,
     PageQuery, PlaylistId, PlaylistSummary, PlaylistUpdate, ProviderAlbumPage, ProviderArtistPage,
-    ProviderCatalog, ProviderItem, ProviderSearchPage, ProviderStatus, ServerId, StationBatch,
-    StationRequest, Track, TrackId, unavailable_track_stub,
+    ProviderCatalog, ProviderCollectionKind, ProviderItem, ProviderSearchPage, ProviderStatus,
+    ServerId, StationBatch, StationRequest, Track, TrackId, unavailable_track_stub,
 };
 use timbre_ui_gpui::host::ProviderHost;
 
@@ -103,6 +103,16 @@ impl ProviderHost for DesktopHost {
     ) -> Fallible<Page<ProviderItem>> {
         let (_, backend) = self.require_online_backend()?;
         backend.provider_collections(provider, page)
+    }
+
+    fn provider_collections_of(
+        &self,
+        provider: &str,
+        kind: ProviderCollectionKind,
+        page: &PageQuery,
+    ) -> Fallible<Page<ProviderItem>> {
+        let (_, backend) = self.require_online_backend()?;
+        backend.provider_collections_of(provider, kind, page)
     }
 
     fn provider_collection_items(

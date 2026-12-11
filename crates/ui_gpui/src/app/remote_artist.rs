@@ -220,7 +220,7 @@ impl TimbreApp {
         row.into_any_element()
     }
 
-    fn remote_avatar(
+    pub(crate) fn remote_avatar(
         &self,
         artist: &ProviderItem,
         side: f32,

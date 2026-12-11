@@ -120,6 +120,8 @@ pub mod capability {
     pub const LIBRARY_WRITE: &str = "library_write";
     /// Lyrics for provider tracks.
     pub const LYRICS: &str = "lyrics";
+    /// Typed personal collections (`GET .../collections?kind=`).
+    pub const TYPED_COLLECTIONS: &str = "typed_collections";
 }
 
 impl ProviderStatus {
