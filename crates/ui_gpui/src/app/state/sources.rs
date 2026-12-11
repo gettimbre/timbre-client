@@ -1,6 +1,7 @@
 //! Federated provider, remote search, collection browse, and live
 //! track-availability UI state (`SourcesUiState`).
 
+use crate::app::motion::MotionSlot;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use timbre_client_kernel::{
@@ -34,6 +35,8 @@ pub struct ActiveLinkFlow {
     pub submitting: bool,
     /// Non-blocking inline error message if completion failed.
     pub error: Option<String>,
+    /// Deadline until which the inline Copy button displays a `"Copied"` confirmation.
+    pub copied_until: Option<Instant>,
 }
 
 /// Pure headless-testable UI state for federated providers, remote browsing,
@@ -56,14 +59,26 @@ pub struct SourcesUiState {
     pub collection_items: Vec<ProviderItem>,
     /// `true` while loading collections or collection items.
     pub loading_collections: bool,
+    /// Timestamp when the active collections/items load began (gates quiet loading text).
+    pub loading_collections_since: Option<Instant>,
     /// Latest-wins monotonic sequence for collection/item fetches.
     pub collections_seq: u64,
+    /// Spring entrance for the inline provider link form card.
+    pub link_flow_motion: MotionSlot,
+    /// Spring drill-in/back transition for the Sources collections panel.
+    pub collections_motion: MotionSlot,
+    /// Spring entrance for the inline remote playlist picker strip.
+    pub picker_motion: MotionSlot,
+    /// Signals `TimbreApp::render` to focus `provider_link_input` when a link form opens.
+    pub needs_link_focus: bool,
     /// Active search scope in `Route::Search`.
     pub search_scope: SearchScope,
     /// Ephemeral items returned by the active remote provider search.
     pub remote_search_items: Vec<ProviderItem>,
     /// `true` while a remote provider search request is in flight.
     pub remote_search_loading: bool,
+    /// Timestamp when the active remote search request began (gates quiet loading hint).
+    pub remote_search_started_at: Option<Instant>,
     /// Optional non-fatal degradation notice from the provider search response.
     pub remote_search_degraded: Option<String>,
     /// Optional non-blocking error banner for remote search.
@@ -183,10 +198,12 @@ impl SourcesUiState {
         self.remote_search_seq = self.remote_search_seq.wrapping_add(1);
         self.remote_search_items.clear();
         self.remote_search_loading = false;
+        self.remote_search_started_at = None;
         self.remote_search_degraded = None;
         self.remote_search_error = None;
         self.remote_search_query.clear();
         self.playlist_picker_item = None;
+        self.picker_motion.clear();
     }
 
     /// Prune active selections if the referenced provider disappeared.
@@ -208,11 +225,15 @@ impl SourcesUiState {
             self.selected_collection = None;
             self.collection_items.clear();
             self.loading_collections = false;
+            self.loading_collections_since = None;
+            self.collections_motion.clear();
         }
         if let Some(link) = &self.active_link
             && !self.providers.iter().any(|p| p.id == link.provider_id)
         {
             self.active_link = None;
+            self.link_flow_motion.clear();
+            self.needs_link_focus = false;
         }
     }
 }

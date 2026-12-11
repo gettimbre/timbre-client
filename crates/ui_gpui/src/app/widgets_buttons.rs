@@ -18,6 +18,7 @@ pub(crate) fn primary_button(
         .rounded(px(8.0))
         .bg(tokens.accent)
         .hover(|s| s.opacity(0.90))
+        .active(|s| s.opacity(0.78))
         .flex()
         .items_center()
         .justify_center()
@@ -43,6 +44,7 @@ pub(crate) fn primary_icon_button(
         .rounded(px(8.0))
         .bg(tokens.accent)
         .hover(|s| s.opacity(0.90))
+        .active(|s| s.opacity(0.78))
         .flex()
         .items_center()
         .justify_center()
@@ -85,6 +87,7 @@ pub(crate) fn secondary_button(
         })
         .cursor_pointer()
         .hover(|s| s.bg(tokens.active_fill).text_color(tokens.ink_primary))
+        .active(|s| s.opacity(0.82))
         .child(label.into())
 }
 
@@ -120,6 +123,7 @@ pub(crate) fn secondary_icon_button(
         .text_color(fg)
         .cursor_pointer()
         .hover(|s| s.bg(tokens.active_fill).text_color(tokens.ink_primary))
+        .active(|s| s.opacity(0.82))
         .child(icon(which, 14.0, fg))
         .child(label.into())
 }
@@ -155,6 +159,7 @@ pub(crate) fn square_icon_button(
         .justify_center()
         .cursor_pointer()
         .hover(|s| s.bg(tokens.active_fill))
+        .active(|s| s.opacity(0.82))
         .child(icon(which, 15.0, fg))
 }
 
@@ -215,5 +220,6 @@ fn borderless_icon_button_colored(
         .justify_center()
         .cursor_pointer()
         .hover(|s| s.bg(tokens.control_fill))
+        .active(|s| s.bg(tokens.active_fill).opacity(0.85))
         .child(icon(which, icon_px, fg))
 }

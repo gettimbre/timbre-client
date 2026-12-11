@@ -205,8 +205,8 @@ impl Render for OverlayHostView {
             if app.state.settings_open && connected {
                 layer = layer.child(app.render_settings_popover(&tokens, cx));
             }
-            if let Some(toast) = app.state.recovery.toast.as_ref() {
-                layer = layer.child(app.render_toast_recovery(toast, &tokens, cx));
+            if let Some(toast) = app.state.recovery.toast.clone() {
+                layer = layer.child(app.render_toast_recovery(&toast, &tokens, cx));
             }
             if let Some(tls) = app.state.recovery.tls_prompt.as_ref() {
                 layer = layer.child(app.render_tls_dialog(tls, &tokens, cx));

@@ -2,6 +2,7 @@
 //! provider-link input focus hygiene, relink toast deduplication, and DRM auto-skip bounds.
 
 use std::time::{Duration, Instant};
+use timbre_client_core::RecoveryAction;
 use timbre_client_kernel::{
     AuthMode, ClientFailure, Delivery, EntityKind, FailureCode, LinkStart, ProviderAuthKind,
     ProviderHealth, ProviderItem, ProviderStatus, RecoveryKind, ServerId, TrackId, Unavailability,
@@ -138,6 +139,7 @@ fn stranded_link_input_focus_tracks_sources_route_and_link_kind() {
         },
         submitting: false,
         error: None,
+        copied_until: None,
     });
     assert!(!state.has_stranded_link_input_focus(true));
 
@@ -161,6 +163,7 @@ fn stranded_link_input_focus_tracks_sources_route_and_link_kind() {
         },
         submitting: false,
         error: None,
+        copied_until: None,
     });
     assert!(state.has_stranded_link_input_focus(true));
 }
@@ -202,8 +205,19 @@ fn relink_toast_dedupes_bursts_and_provider_auth_never_drops_timbre_session() {
     state.apply_failure(&auth_err, "https://127.0.0.1:4533");
     assert!(state.connection.connected_server.is_some());
     assert!(state.recovery.full_page.is_none());
-    assert!(state.recovery.toast.is_some());
+    let toast = state
+        .recovery
+        .toast
+        .as_ref()
+        .expect("relink failure shows toast");
+    assert!(toast.actions.contains(&RecoveryAction::OpenSources));
+    assert!(toast.actions.contains(&RecoveryAction::Dismiss));
+    assert!(state.recovery.toast_motion.is_active());
 
+    state.clear_toast();
+    assert!(!state.recovery.toast_motion.is_active());
+
+    state.reduce_motion = true;
     let drm_err = ClientFailure::new(
         TEST_CLIENT_DRM,
         RecoveryKind::ClientDrm,
@@ -212,6 +226,7 @@ fn relink_toast_dedupes_bursts_and_provider_auth_never_drops_timbre_session() {
     state.apply_failure(&drm_err, "https://127.0.0.1:4533");
     assert!(state.recovery.full_page.is_none());
     assert!(state.recovery.toast.is_some());
+    assert!(!state.recovery.toast_motion.is_active());
 }
 
 #[test]

@@ -34,6 +34,8 @@ pub enum RecoveryAction {
     RetryScan,
     /// Pin and trust the displayed SHA-256 certificate fingerprint.
     TrustServer,
+    /// Navigate to Sources to reconnect an external provider account.
+    OpenSources,
     /// Abort connecting to the untrusted server.
     Cancel,
 }
@@ -251,7 +253,7 @@ impl RecoveryRouter {
                 sphere_mode: SphereMode::Locked,
                 title: "Source account needs reconnect".to_owned(),
                 detail: failure.public_message.clone(),
-                actions: vec![RecoveryAction::Dismiss],
+                actions: vec![RecoveryAction::OpenSources, RecoveryAction::Dismiss],
             }),
             RecoveryKind::Internal => RecoverySurface::Toast(ToastRecovery {
                 sphere_mode: SphereMode::Drifting,

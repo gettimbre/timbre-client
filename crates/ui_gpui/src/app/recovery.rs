@@ -10,7 +10,8 @@ use crate::app::widgets::{
 use crate::icons::Icon;
 use crate::theme::ThemeTokens;
 use crate::views::cached_fixed;
-use gpui::{AnyView, Context, ElementId, FontWeight, div, prelude::*, px};
+use gpui::{AnyView, Context, ElementId, FontWeight, canvas, div, prelude::*, px};
+use std::time::Instant;
 use timbre_client_core::{BannerRecovery, FullPageRecovery, RecoveryAction, ToastRecovery};
 
 fn action_label(action: &RecoveryAction) -> String {
@@ -30,6 +31,7 @@ fn action_label(action: &RecoveryAction) -> String {
         RecoveryAction::InspectSkipped => "Inspect skipped".to_owned(),
         RecoveryAction::RetryScan => "Retry scan".to_owned(),
         RecoveryAction::TrustServer => "Trust this server".to_owned(),
+        RecoveryAction::OpenSources => "Open Sources".to_owned(),
         RecoveryAction::Cancel => "Cancel".to_owned(),
     }
 }
@@ -43,6 +45,7 @@ fn action_icon(action: &RecoveryAction) -> Option<Icon> {
         RecoveryAction::PlayOffline { .. } => Some(Icon::Download),
         RecoveryAction::ReconnectDevice | RecoveryAction::TrustServer => Some(Icon::Shield),
         RecoveryAction::InspectSkipped => Some(Icon::Folders),
+        RecoveryAction::OpenSources => Some(Icon::Sources),
         RecoveryAction::SwitchServer
         | RecoveryAction::SwitchAccount
         | RecoveryAction::BackToAlbums
@@ -127,12 +130,14 @@ impl TimbreApp {
     }
 
     pub(crate) fn render_toast_recovery(
-        &self,
+        &mut self,
         toast: &ToastRecovery,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let mut actions = div().flex().items_center().gap(px(6.0));
+        let sample = self.state.recovery.toast_motion.sample(Instant::now());
+        let (dy, veil_alpha) = sample.unwrap_or((0.0, 0.0));
+        let mut actions = div().flex_shrink_0().flex().items_center().gap(px(6.0));
         for (idx, action) in toast.actions.iter().enumerate() {
             let act = action.clone();
             if *action == RecoveryAction::Dismiss {
@@ -141,7 +146,7 @@ impl TimbreApp {
                         ("rec-toast", idx),
                         Icon::Close,
                         13.0,
-                        26.0,
+                        28.0,
                         false,
                         tokens,
                     )
@@ -151,23 +156,25 @@ impl TimbreApp {
                 );
             } else {
                 let btn = recovery_action_button(("rec-toast", idx), action, idx == 0, tokens)
-                    .h(px(30.0));
+                    .h(px(30.0))
+                    .px(px(12.0));
                 actions = actions.child(btn.on_click(cx.listener(move |this, _, window, cx| {
                     this.action_handle_recovery(&act, window, cx);
                 })));
             }
         }
 
-        div()
+        let mut card = div()
             .id("recovery-toast")
             .occlude()
             .absolute()
-            .bottom(px(84.0))
+            .bottom(px(84.0 - dy))
             .right(px(20.0))
             .max_w(px(520.0))
             .px(px(14.0))
             .py(px(10.0))
-            .rounded(px(10.0))
+            .rounded(px(12.0))
+            .overflow_hidden()
             .border_1()
             .border_color(tokens.surface_line)
             .bg(tokens.pane_popover)
@@ -187,7 +194,8 @@ impl TimbreApp {
                     .gap(px(2.0))
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(tokens.ink_primary)
                             .child(toast.title.clone()),
                     )
@@ -198,7 +206,30 @@ impl TimbreApp {
                             .child(toast.detail.clone()),
                     ),
             )
-            .child(actions)
+            .child(actions);
+
+        if veil_alpha > 0.005 {
+            card = card.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(12.0))
+                    .bg(tokens.pane_popover.opacity(veil_alpha)),
+            );
+        }
+        if sample.is_some() {
+            card = card.child(
+                canvas(
+                    |_, _, _| {},
+                    |_, (), window, _| {
+                        window.request_animation_frame();
+                    },
+                )
+                .absolute()
+                .size_0(),
+            );
+        }
+        card
     }
 
     pub(crate) fn render_banner_recovery(

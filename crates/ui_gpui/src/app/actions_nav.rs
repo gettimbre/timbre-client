@@ -31,9 +31,14 @@ impl TimbreApp {
     /// Arm a short spring-slide + surface veil for the Search body (filter tab
     /// switches, suggested/results phase flips, and Refresh, never per keystroke).
     pub(crate) fn trigger_search_motion(&mut self) {
+        self.trigger_search_motion_dir(10.0);
+    }
+
+    /// Arm a directional spring-slide + surface veil for the Search body.
+    pub(crate) fn trigger_search_motion_dir(&mut self, dy_px: f32) {
         self.state
             .search_motion
-            .trigger(10.0, 0.34, SEARCH_BODY_OMEGA, self.state.reduce_motion);
+            .trigger(dy_px, 0.34, SEARCH_BODY_OMEGA, self.state.reduce_motion);
     }
 
     /// Transition the main workspace stage to `next`, recording history,
@@ -74,6 +79,9 @@ impl TimbreApp {
         }
         self.smooth_scrolls.cancel_all();
         self.state.search_motion.clear();
+        self.state.sources.link_flow_motion.clear();
+        self.state.sources.collections_motion.clear();
+        self.state.sources.picker_motion.clear();
         if self.state.expand_mounted {
             let reduce = self.state.reduce_motion;
             self.state.expand_mounted = self

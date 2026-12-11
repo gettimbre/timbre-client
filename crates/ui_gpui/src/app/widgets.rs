@@ -185,17 +185,23 @@ pub(crate) fn render_meta_chip(
     muted_warn: bool,
     tokens: &ThemeTokens,
 ) -> AnyElement {
-    let fg = if muted_warn {
-        tokens.ink_secondary
+    let (bg, border, fg) = if muted_warn {
+        (
+            tokens.heart_active.opacity(0.13),
+            tokens.heart_active.opacity(0.28),
+            tokens.heart_active,
+        )
     } else {
-        tokens.ink_faint
+        (tokens.control_fill, tokens.surface_line, tokens.ink_faint)
     };
     div()
         .flex_shrink_0()
         .px(px(6.0))
         .py(px(1.5))
-        .rounded(px(4.0))
-        .bg(tokens.control_fill)
+        .rounded(px(5.0))
+        .bg(bg)
+        .border_1()
+        .border_color(border)
         .text_size(px(10.5))
         .font_weight(FontWeight::MEDIUM)
         .text_color(fg)

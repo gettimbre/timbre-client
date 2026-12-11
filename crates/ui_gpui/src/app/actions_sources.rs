@@ -3,9 +3,13 @@
 //! `actions_sources_items.rs`.
 
 use crate::app::TimbreApp;
+use crate::app::motion::{
+    LOADING_HINT_DELAY, SEARCH_BODY_OMEGA, STAGE_ALBUM_BACK_OMEGA, STAGE_ALBUM_OPEN_OMEGA,
+    STAGE_TAB_OMEGA,
+};
 use crate::app::state::{ActiveLinkFlow, Route};
-use gpui::Context;
-use std::time::Instant;
+use gpui::{ClipboardItem, Context, Timer};
+use std::time::{Duration, Instant};
 use timbre_client_kernel::{LinkCompletion, LinkStart, PageQuery, RecoveryKind, Secret};
 
 impl TimbreApp {
@@ -78,7 +82,17 @@ impl TimbreApp {
                         start,
                         submitting: false,
                         error: None,
+                        copied_until: None,
                     });
+                    app.state.sources.needs_link_focus =
+                        app.state.sources.active_link_needs_input();
+                    let reduce = app.state.reduce_motion;
+                    app.state.sources.link_flow_motion.trigger(
+                        8.0,
+                        0.28,
+                        SEARCH_BODY_OMEGA,
+                        reduce,
+                    );
                     cx.notify();
                 }
                 Err(err) => app.route_failure(&err, cx),
@@ -137,6 +151,8 @@ impl TimbreApp {
             move |app, res, cx| match res {
                 Ok(updated) => {
                     app.state.sources.active_link = None;
+                    app.state.sources.link_flow_motion.clear();
+                    app.state.sources.needs_link_focus = false;
                     app.provider_link_input
                         .update(cx, |input, cx| input.set_value("", cx));
                     app.state.needs_root_focus = true;
@@ -171,10 +187,38 @@ impl TimbreApp {
     /// Dismiss the inline provider link form and restore root keyboard focus.
     pub(crate) fn action_cancel_provider_link(&mut self, cx: &mut Context<Self>) {
         self.state.sources.active_link = None;
+        self.state.sources.link_flow_motion.clear();
+        self.state.sources.needs_link_focus = false;
         self.provider_link_input
             .update(cx, |input, cx| input.set_value("", cx));
         self.state.needs_root_focus = true;
         cx.notify();
+    }
+
+    /// Copy an OAuth URL or device code to the clipboard with a 1.5 s `"Copied"` cue.
+    pub(crate) fn action_copy_link_value(&mut self, value: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(value));
+        let until = Instant::now() + Duration::from_millis(1_500);
+        if let Some(flow) = self.state.sources.active_link.as_mut() {
+            flow.copied_until = Some(until);
+        }
+        cx.notify();
+        let epoch = self.state.session_epoch;
+        cx.spawn(async move |this, cx| {
+            Timer::after(Duration::from_millis(1_550)).await;
+            let _ = this.update(cx, |app, cx| {
+                if app.state.session_epoch != epoch {
+                    return;
+                }
+                if let Some(flow) = app.state.sources.active_link.as_mut()
+                    && flow.copied_until == Some(until)
+                {
+                    flow.copied_until = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Unlink the active user's account for `provider_id` and re-sync entities.
@@ -190,6 +234,8 @@ impl TimbreApp {
                         app.state.sources.selected_collection = None;
                         app.state.sources.collection_items.clear();
                         app.state.sources.loading_collections = false;
+                        app.state.sources.loading_collections_since = None;
+                        app.state.sources.collections_motion.clear();
                     }
                     if let Some(slot) = app
                         .state
@@ -217,6 +263,8 @@ impl TimbreApp {
         provider_id: String,
         cx: &mut Context<Self>,
     ) {
+        let backing_out = self.state.sources.selected_provider.as_deref() == Some(&provider_id)
+            && self.state.sources.selected_collection.is_some();
         self.state.sources.collections_seq = self.state.sources.collections_seq.wrapping_add(1);
         let req_seq = self.state.sources.collections_seq;
         self.state.sources.selected_provider = Some(provider_id.clone());
@@ -224,7 +272,20 @@ impl TimbreApp {
         self.state.sources.collections.clear();
         self.state.sources.collection_items.clear();
         self.state.sources.loading_collections = true;
+        self.state.sources.loading_collections_since = Some(Instant::now());
         self.state.sources.playlist_picker_item = None;
+        self.state.sources.picker_motion.clear();
+        let (dy, omega) = if backing_out {
+            (-10.0, STAGE_ALBUM_BACK_OMEGA)
+        } else {
+            (10.0, STAGE_TAB_OMEGA)
+        };
+        let reduce = self.state.reduce_motion;
+        self.state
+            .sources
+            .collections_motion
+            .trigger(dy, 0.30, omega, reduce);
+        self.schedule_sources_loading_hint(req_seq, cx);
         cx.notify();
 
         self.spawn_scoped(
@@ -234,6 +295,7 @@ impl TimbreApp {
                     return;
                 }
                 app.state.sources.loading_collections = false;
+                app.state.sources.loading_collections_since = None;
                 match res {
                     Ok(page) => app.state.sources.collections = page.items,
                     Err(err) => app.route_failure(&err, cx),
@@ -257,7 +319,15 @@ impl TimbreApp {
         self.state.sources.selected_collection = Some((collection_id.clone(), title));
         self.state.sources.collection_items.clear();
         self.state.sources.loading_collections = true;
+        self.state.sources.loading_collections_since = Some(Instant::now());
         self.state.sources.playlist_picker_item = None;
+        self.state.sources.picker_motion.clear();
+        let reduce = self.state.reduce_motion;
+        self.state
+            .sources
+            .collections_motion
+            .trigger(12.0, 0.32, STAGE_ALBUM_OPEN_OMEGA, reduce);
+        self.schedule_sources_loading_hint(req_seq, cx);
         cx.notify();
 
         self.spawn_scoped(
@@ -269,6 +339,7 @@ impl TimbreApp {
                     return;
                 }
                 app.state.sources.loading_collections = false;
+                app.state.sources.loading_collections_since = None;
                 match res {
                     Ok(page) => app.state.sources.collection_items = page.items,
                     Err(err) => app.route_failure(&err, cx),
@@ -277,5 +348,21 @@ impl TimbreApp {
             },
             cx,
         );
+    }
+
+    fn schedule_sources_loading_hint(&self, req_seq: u64, cx: &mut Context<Self>) {
+        let epoch = self.state.session_epoch;
+        cx.spawn(async move |this, cx| {
+            Timer::after(LOADING_HINT_DELAY).await;
+            let _ = this.update(cx, |app, cx| {
+                if app.state.session_epoch == epoch
+                    && app.state.sources.collections_seq == req_seq
+                    && app.state.sources.loading_collections
+                {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 }

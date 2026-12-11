@@ -279,6 +279,13 @@ impl TimbreApp {
 
 impl Render for TimbreApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.state.sources.needs_link_focus {
+            self.state.sources.needs_link_focus = false;
+            if self.state.sources.active_link_needs_input() && self.state.route == Route::Sources {
+                let handle = self.provider_link_input.read(cx).focus_handle().clone();
+                handle.focus(window);
+            }
+        }
         if self.state.needs_root_focus || self.has_stranded_input_focus(window, cx) {
             self.state.needs_root_focus = false;
             self.focus.focus(window);

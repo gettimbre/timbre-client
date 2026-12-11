@@ -25,7 +25,7 @@ pub(crate) use substates::SmoothScrollStates;
 pub use substates::{ConnectionState, PendingTlsPrompt, PlaybackUiState, RecoveryUiState};
 
 use crate::app::hero_flight::HeroFlightState;
-use crate::app::motion::MotionSlot;
+use crate::app::motion::{MotionSlot, STAGE_ALBUM_BACK_OMEGA};
 use crate::host::derive_server_id;
 use timbre_client_core::{
     RecoveryContext, RecoveryRouter, RecoverySurface, RightTab, ToastRecovery,
@@ -186,14 +186,18 @@ impl AppViewState {
         changed
     }
 
-    /// Show a recovery toast.
+    /// Show a recovery toast and arm its spring entrance.
     pub fn show_toast(&mut self, toast: ToastRecovery) {
         self.recovery.toast = Some(toast);
+        self.recovery
+            .toast_motion
+            .trigger(12.0, 0.28, STAGE_ALBUM_BACK_OMEGA, self.reduce_motion);
     }
 
     /// Dismiss any visible recovery toast.
     pub fn clear_toast(&mut self) {
         self.recovery.toast = None;
+        self.recovery.toast_motion.clear();
     }
 
     /// Advance [`Self::session_epoch`] to invalidate all in-flight session tasks
@@ -319,17 +323,12 @@ impl AppViewState {
         } else {
             self.catalog.offline_track_ids.len()
         };
+        let tls = failure.tls_mismatch.as_ref();
         let ctx = RecoveryContext {
             downloaded_tracks,
             in_search: self.route == Route::Search,
-            tls_fingerprint: failure
-                .tls_mismatch
-                .as_ref()
-                .map(|m| m.observed_sha256.clone()),
-            tls_cert_rotated: failure
-                .tls_mismatch
-                .as_ref()
-                .is_some_and(|m| m.previous_sha256.is_some()),
+            tls_fingerprint: tls.map(|m| m.observed_sha256.clone()),
+            tls_cert_rotated: tls.is_some_and(|m| m.previous_sha256.is_some()),
         };
         match RecoveryRouter::route(failure, &ctx) {
             RecoverySurface::FullPage(full) => {

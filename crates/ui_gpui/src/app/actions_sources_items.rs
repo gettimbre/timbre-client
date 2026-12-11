@@ -2,10 +2,11 @@
 //! playlist mutations for ephemeral `ProviderItem` results.
 
 use crate::app::TimbreApp;
+use crate::app::motion::{LOADING_HINT_DELAY, SEARCH_BODY_OMEGA};
 use crate::app::state::SearchScope;
 use gpui::{Context, Timer, point, px};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use timbre_client_core::{RecoveryAction, ToastRecovery};
 use timbre_client_kernel::{FavoriteKind, PlaylistId, ProviderItem, SphereMode, TrackId};
 
@@ -18,13 +19,32 @@ impl TimbreApp {
         if self.state.sources.search_scope == scope {
             return;
         }
+        let dy = match (&self.state.sources.search_scope, &scope) {
+            (SearchScope::Provider(_), SearchScope::Library) => -10.0,
+            _ => 10.0,
+        };
         self.state.sources.search_scope = scope;
         self.state.sources.clear_remote_search();
         self.search_scroll.set_offset(point(px(0.0), px(0.0)));
-        self.trigger_search_motion();
+        self.trigger_search_motion_dir(dy);
         if matches!(self.state.sources.search_scope, SearchScope::Provider(_)) {
             self.schedule_remote_search(cx);
         }
+        cx.notify();
+    }
+
+    /// Open the inline playlist picker strip for `item` with a gentle spring reveal.
+    pub(crate) fn action_open_remote_playlist_picker(
+        &mut self,
+        item: ProviderItem,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.sources.playlist_picker_item = Some(item);
+        let reduce = self.state.reduce_motion;
+        self.state
+            .sources
+            .picker_motion
+            .trigger(8.0, 0.24, SEARCH_BODY_OMEGA, reduce);
         cx.notify();
     }
 
@@ -42,12 +62,27 @@ impl TimbreApp {
         if query.is_empty() {
             self.state.sources.remote_search_items.clear();
             self.state.sources.remote_search_loading = false;
+            self.state.sources.remote_search_started_at = None;
             self.state.sources.remote_search_query.clear();
             return;
         }
         self.state.sources.remote_search_loading = true;
+        self.state.sources.remote_search_started_at = Some(Instant::now());
         self.state.sources.remote_search_query.clone_from(&query);
         let epoch = self.state.session_epoch;
+
+        cx.spawn(async move |this, cx| {
+            Timer::after(LOADING_HINT_DELAY).await;
+            let _ = this.update(cx, |app, cx| {
+                if app.state.session_epoch == epoch
+                    && app.state.sources.remote_search_seq == req_seq
+                    && app.state.sources.remote_search_loading
+                {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
 
         cx.spawn(async move |this, cx| {
             Timer::after(REMOTE_SEARCH_DEBOUNCE).await;
@@ -65,12 +100,23 @@ impl TimbreApp {
                         if app.state.sources.remote_search_seq != req_seq {
                             return;
                         }
+                        let had_items = !app.state.sources.remote_search_items.is_empty();
                         app.state.sources.remote_search_loading = false;
+                        app.state.sources.remote_search_started_at = None;
                         match res {
                             Ok(page) => {
+                                let has_new = !page.items.is_empty();
                                 app.state.sources.remote_search_items = page.items;
                                 app.state.sources.remote_search_degraded = page.degraded;
                                 app.state.sources.remote_search_error = None;
+                                if !had_items && has_new {
+                                    app.state.search_motion.trigger(
+                                        6.0,
+                                        0.22,
+                                        SEARCH_BODY_OMEGA,
+                                        app.state.reduce_motion,
+                                    );
+                                }
                             }
                             Err(err) => {
                                 app.state.sources.remote_search_items.clear();

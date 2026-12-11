@@ -227,6 +227,10 @@ impl TimbreApp {
                 }
             }
             RecoveryAction::TrustServer => self.action_trust_tls_pin(cx),
+            RecoveryAction::OpenSources => {
+                self.state.clear_toast();
+                self.navigate(Route::Sources, Some(window), cx);
+            }
             RecoveryAction::Cancel => {
                 self.state.recovery.tls_prompt = None;
                 self.state.needs_root_focus = true;

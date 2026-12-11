@@ -1,5 +1,6 @@
 //! Grouped sub-state containers owned by [`super::AppViewState`].
 
+use crate::app::motion::MotionSlot;
 use crate::host::{SavedServer, SyncSummary};
 use std::collections::HashSet;
 use std::time::Instant;
@@ -201,6 +202,8 @@ pub struct RecoveryUiState {
     pub full_page: Option<FullPageRecovery>,
     /// Active non-blocking floating recovery toast (`StreamFallbackToast`, etc.).
     pub toast: Option<ToastRecovery>,
+    /// Entrance spring transition for the floating recovery toast.
+    pub toast_motion: MotionSlot,
     /// Inline folder permission banner (`ScanStatus.unreadable > 0`).
     pub folder_banner: Option<BannerRecovery>,
     /// Focused TLS certificate trust dialog.
