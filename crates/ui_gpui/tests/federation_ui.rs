@@ -123,7 +123,7 @@ fn stranded_link_input_focus_tracks_sources_route_and_link_kind() {
                 name: "Home".to_owned(),
                 base_url: "https://127.0.0.1:4533".to_owned(),
                 auth_mode: AuthMode::ApiKey,
-                username: Some("anek".to_owned()),
+                username: Some("listener".to_owned()),
             }),
             ..ConnectionState::default()
         },
@@ -183,7 +183,7 @@ fn relink_toast_dedupes_bursts_and_provider_auth_never_drops_timbre_session() {
                 name: "Home".to_owned(),
                 base_url: "https://127.0.0.1:4533".to_owned(),
                 auth_mode: AuthMode::ApiKey,
-                username: Some("anek".to_owned()),
+                username: Some("listener".to_owned()),
             }),
             ..ConnectionState::default()
         },
