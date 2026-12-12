@@ -9,27 +9,13 @@
   Built in Rust with GPUI, post-quantum TLS, and a real-time-safe gapless audio engine.
 </p>
 
-<p align="center">
-  <img src="docs/screenshots/timbre-demo.webp" alt="Timbre desktop live demo" width="100%" />
-</p>
-
-<p align="center">
-  <sub>Pure Dark · smooth scroll · spring navigation · instant Album Detail · live Aura palette · Expand · Queue &amp; Lyrics · Light</sub>
-</p>
-
 ---
 
 ## Interface
 
-Three visual surfaces share one layout: obsidian monochrome **Pure**, artwork-derived **Aura** (deterministic 3-stop smoked palette extracted from the active cover), and porcelain **Light**.
+Three themes share one layout: obsidian monochrome **Pure**, artwork-derived **Aura** (a deterministic 3-stop smoked palette extracted from the active cover), and porcelain **Light**.
 
-| Pure — Album Library | Aura — Album Detail |
-| :---: | :---: |
-| ![Pure album library](docs/screenshots/pure-albums.png) | ![Aura album detail](docs/screenshots/aura-album-detail.png) |
-| **Expand — Now Playing** | **Queue Drawer** |
-| ![Expand now playing](docs/screenshots/aura-expand.png) | ![Queue drawer](docs/screenshots/aura-queue.png) |
-| **Lyrics Drawer** | **Light Mode** |
-| ![Lyrics drawer](docs/screenshots/aura-lyrics.png) | ![Light theme album library](docs/screenshots/light-albums.png) |
+The shell is Obsidian Glass: a slate-violet gradient with drifting tint blobs behind a translucent content card and a floating player bar, each edged by a single hairline and a 1px specular top highlight. On Windows the shell sits over acrylic blur on a console session and turns opaque over remote desktop. When the server plays a track from a different source than the one requested, a pill next to Now Playing says which one.
 
 ---
 
@@ -120,4 +106,4 @@ just ci
 
 ## License
 
-Licensed under [MIT](LICENSE). The Timbre server it talks to is a separate project under AGPL-3.0-only.
+Licensed under [MIT](LICENSE). The [Timbre server](https://github.com/gettimbre/timbre) it talks to is a separate project under AGPL-3.0-only.
