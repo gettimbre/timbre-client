@@ -16,7 +16,10 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use support::{encode_flac_pcm16, encode_ogg_opus, encode_wav_pcm16, pull_audio_frames, sine_wave};
+use support::{
+    encode_flac_pcm16, encode_ogg_opus, encode_wav_pcm16, frames_outlasting_ring, frames_to_ms,
+    pull_audio_frames, sine_wave,
+};
 use timbre_client_kernel::{AudioDsp, NoopLogger, PlaybackClock, ReplayGain};
 use timbre_edge_audio_dsp::{
     AudioEngine, AudioEvent, AudioSource, FallbackSplice, GainConfig, LoadTrack, PreloadTrack,
@@ -145,10 +148,13 @@ fn replay_gain_minus_6db_peak_clamp_and_24db_soft_clip() {
 #[test]
 fn seek_generation_bump_fades_drains_stale_frames_and_aligns_clock() {
     let rate = 48_000u32;
-    // First 1.0 s is 220 Hz, second 1.0 s is 1760 Hz so stale vs post-seek audio
+    // First 1.0 s is 220 Hz, the rest is 1760 Hz so stale vs post-seek audio
     // is unmistakably distinguishable by zero-crossing frequency!
+    // A track that fits the PCM ring can be fully decoded before the seek
+    // arrives, and a seek after decoder EOF aborts the track instead.
+    let track_frames = 48_000 + frames_outlasting_ring(rate);
     let mut pcm = sine_wave(rate, 2, 220.0, 0.5, 0, 48_000);
-    pcm.extend_from_slice(&sine_wave(rate, 2, 1_760.0, 0.5, 0, 48_000));
+    pcm.extend_from_slice(&sine_wave(rate, 2, 1_760.0, 0.5, 0, track_frames - 48_000));
     let flac = encode_flac_pcm16(rate, 2, &pcm);
 
     let clock = Arc::new(PlaybackClock::new());
@@ -159,7 +165,7 @@ fn seek_generation_bump_fades_drains_stale_frames_and_aligns_clock() {
             track_key: 77,
             source: AudioSource::from_bytes(flac, Some("flac".to_owned())),
             replay_gain: ReplayGain::default(),
-            duration_ms: 2_000,
+            duration_ms: frames_to_ms(track_frames, rate),
             start_offset_ms: 0,
         })
         .unwrap();

@@ -16,7 +16,10 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use support::{encode_flac_pcm16, encode_wav_pcm16, pull_audio_frames, sine_wave};
+use support::{
+    encode_flac_pcm16, encode_wav_pcm16, frames_outlasting_ring, frames_to_ms, pull_audio_frames,
+    sine_wave,
+};
 use timbre_client_kernel::{AudioDsp, NoopLogger, PlaybackClock, PlaybackState, ReplayGain};
 use timbre_edge_audio_dsp::{
     AudioEngine, AudioEvent, AudioSource, LoadTrack, PreloadTrack, ReplayGainMode, SeekResult,
@@ -188,12 +191,11 @@ fn set_queue_generation_cancels_pre_stitched_track_b_but_preserves_audible_track
 #[test]
 fn seeking_to_eof_while_paused_stays_paused_and_does_not_emit_track_ended() {
     let rate = 48_000u32;
-    // Short 200 ms track (<= 250 ms margin) AND 3000 ms track (> 250 ms margin).
-    let long_wav = encode_wav_pcm16(
-        rate,
-        2,
-        &sine_wave(rate, 2, 440.0, 0.5, 0, 3 * rate as usize),
-    );
+    // Short 200 ms track (<= 250 ms margin) AND a long track (> 250 ms margin)
+    // that outlasts the PCM ring, so the paused seek reaches a live decoder.
+    let long_frames = frames_outlasting_ring(rate);
+    let long_ms = frames_to_ms(long_frames, rate);
+    let long_wav = encode_wav_pcm16(rate, 2, &sine_wave(rate, 2, 440.0, 0.5, 0, long_frames));
     let short_wav = encode_wav_pcm16(rate, 2, &sine_wave(rate, 2, 440.0, 0.5, 0, 9_600));
 
     let clock = Arc::new(PlaybackClock::new());
@@ -201,13 +203,13 @@ fn seeking_to_eof_while_paused_stays_paused_and_does_not_emit_track_ended() {
         AudioEngine::new(rate, Arc::clone(&clock), Arc::new(NoopLogger)).expect("engine");
     engine.set_replay_gain_mode(ReplayGainMode::Off).unwrap();
 
-    // Case 1: 3000 ms track paused -> seek to exact 3000 ms EOF.
+    // Case 1: long track paused -> seek to exact EOF.
     engine
         .load(LoadTrack {
             track_key: 100,
             source: AudioSource::from_bytes(long_wav, Some("wav".to_owned())),
             replay_gain: ReplayGain::default(),
-            duration_ms: 3_000,
+            duration_ms: long_ms,
             start_offset_ms: 0,
         })
         .unwrap();
@@ -221,7 +223,8 @@ fn seeking_to_eof_while_paused_stays_paused_and_does_not_emit_track_ended() {
     assert_eq!(clock.state(), PlaybackState::Paused);
     let _ = engine.drain_events();
 
-    let _ = engine.seek_ms_for_track(100, 3_000).unwrap();
+    let outcome = engine.seek_ms_for_track(100, long_ms).unwrap();
+    assert!(matches!(outcome, SeekResult::Applied(_)), "{outcome:?}");
     for _ in 0..30 {
         let _ = sink.render_pcm(&mut block);
         assert!(block.iter().all(|s| s.abs() < 1e-6));

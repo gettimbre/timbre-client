@@ -14,7 +14,10 @@ use std::io;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use support::{encode_ogg_opus, encode_wav_pcm16, pull_audio_frames, sine_wave};
+use support::{
+    encode_ogg_opus, encode_wav_pcm16, frames_outlasting_ring, frames_to_ms, pull_audio_frames,
+    sine_wave,
+};
 use timbre_client_kernel::{AudioDsp, NoopLogger, PlaybackClock, ReplayGain};
 use timbre_edge_audio_dsp::{
     AbortToken, AudioEngine, AudioEvent, AudioSource, FallbackSplice, LoadTrack, RandomAccessMedia,
@@ -45,7 +48,9 @@ impl RandomAccessMedia for MemRangeMedia {
 #[test]
 fn random_access_media_survives_seek_and_live_sample_rate_switch() {
     let rate = 48_000u32;
-    let wav = encode_wav_pcm16(rate, 2, &sine_wave(rate, 2, 440.0, 0.5, 0, 96_000));
+    // Outlasts the PCM ring so the seek and the rate switch reach a live decoder.
+    let track_frames = frames_outlasting_ring(rate);
+    let wav = encode_wav_pcm16(rate, 2, &sine_wave(rate, 2, 440.0, 0.5, 0, track_frames));
     let clock = Arc::new(PlaybackClock::new());
     let (mut engine, mut sink) =
         AudioEngine::new(rate, Arc::clone(&clock), Arc::new(NoopLogger)).expect("engine start");
@@ -57,7 +62,7 @@ fn random_access_media_survives_seek_and_live_sample_rate_switch() {
             track_key: 1,
             source: AudioSource::from_random_access(media, Some("wav".to_owned())),
             replay_gain: ReplayGain::default(),
-            duration_ms: 2_000,
+            duration_ms: frames_to_ms(track_frames, rate),
             start_offset_ms: 0,
         })
         .unwrap();

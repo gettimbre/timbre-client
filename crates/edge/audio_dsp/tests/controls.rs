@@ -16,7 +16,10 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use support::{encode_flac_pcm16, encode_ogg_opus, encode_wav_pcm16, pull_audio_frames, sine_wave};
+use support::{
+    encode_flac_pcm16, encode_ogg_opus, encode_wav_pcm16, frames_outlasting_ring, frames_to_ms,
+    pull_audio_frames, sine_wave,
+};
 use timbre_client_kernel::{AudioDsp, NoopLogger, PlaybackClock, PlaybackState, ReplayGain};
 use timbre_edge_audio_dsp::{
     AudioEngine, AudioEvent, AudioSource, FallbackSplice, LoadTrack, PreloadTrack, ReplayGainMode,
@@ -304,8 +307,9 @@ fn tight_fallback_splice_and_live_output_rate_switch_stay_aligned() {
 #[test]
 fn seek_handle_returns_without_deadlock_on_parked_sink_and_preload_checked_filters_stale() {
     let rate = 48_000u32;
-    // 4 s track exceeds the 2 s PCM ring so track 700 stays active while sink is parked.
-    let flac_long = encode_flac_pcm16(rate, 2, &sine_wave(rate, 2, 440.0, 0.4, 0, 4 * 48_000));
+    // Outlasts the PCM ring so track 700 stays active while sink is parked.
+    let long_frames = frames_outlasting_ring(rate);
+    let flac_long = encode_flac_pcm16(rate, 2, &sine_wave(rate, 2, 440.0, 0.4, 0, long_frames));
     let flac_short = encode_flac_pcm16(rate, 2, &sine_wave(rate, 2, 660.0, 0.4, 0, 12_000));
     let clock = Arc::new(PlaybackClock::new());
     let (engine, _parked_sink) =
@@ -315,7 +319,7 @@ fn seek_handle_returns_without_deadlock_on_parked_sink_and_preload_checked_filte
             track_key: 700,
             source: AudioSource::from_bytes(flac_long, Some("flac".to_owned())),
             replay_gain: ReplayGain::default(),
-            duration_ms: 4_000,
+            duration_ms: frames_to_ms(long_frames, rate),
             start_offset_ms: 0,
         })
         .unwrap();

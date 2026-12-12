@@ -15,7 +15,10 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use support::{encode_flac_pcm16, encode_ogg_opus, encode_wav_pcm16, pull_audio_frames, sine_wave};
+use support::{
+    encode_flac_pcm16, encode_ogg_opus, encode_wav_pcm16, frames_outlasting_ring, frames_to_ms,
+    pull_audio_frames, sine_wave,
+};
 use timbre_client_kernel::{AudioDsp, NoopLogger, PlaybackClock, PlaybackState, ReplayGain};
 use timbre_edge_audio_dsp::{
     AudioEngine, AudioEvent, AudioSource, FallbackSplice, LoadTrack, ReplayGainMode, StreamSource,
@@ -95,13 +98,10 @@ fn failed_splice_fallback_clears_active_emits_error_and_shuts_down_cleanly() {
 #[test]
 fn failed_seek_clears_active_emits_error_and_stops_clock() {
     let rate = 48_000u32;
-    // 3.0 s stream (> 2.0 s PCM ring) so the decoder stays active when seek arrives.
-    let opus = encode_ogg_opus(
-        2,
-        128_000,
-        &sine_wave(rate, 2, 440.0, 0.5, 0, 3 * rate as usize),
-        None,
-    );
+    // Outlasts the PCM ring so the decoder stays active when seek arrives.
+    let track_frames = frames_outlasting_ring(rate);
+    let pcm = sine_wave(rate, 2, 440.0, 0.5, 0, track_frames);
+    let opus = encode_ogg_opus(2, 128_000, &pcm, None);
     let (writer, stream) = StreamSource::channel(Some(opus.len() as u64), false);
     writer.push_chunk(&opus);
     writer.finish();
@@ -115,7 +115,7 @@ fn failed_seek_clears_active_emits_error_and_stops_clock() {
             track_key: 99,
             source: AudioSource::from_stream(stream, Some("opus".to_owned())),
             replay_gain: ReplayGain::default(),
-            duration_ms: 3_000,
+            duration_ms: frames_to_ms(track_frames, rate),
             start_offset_ms: 0,
         })
         .unwrap();

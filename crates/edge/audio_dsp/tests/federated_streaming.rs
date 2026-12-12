@@ -16,7 +16,7 @@ use opus_pure::{Application, MAX_PACKET_BYTES, OpusEncoder};
 use std::io::Read;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use support::{encode_wav_pcm16, sine_wave};
+use support::{encode_wav_pcm16, frames_outlasting_ring, frames_to_ms, sine_wave};
 use timbre_client_kernel::{AudioDsp, NoopLogger, PlaybackClock, PlaybackState, ReplayGain};
 use timbre_edge_audio_dsp::{AudioEngine, AudioSource, LoadTrack, StreamSource};
 
@@ -213,7 +213,10 @@ fn bounded_stream_source_enforces_ram_cap_and_unblocks_producer_on_drop() {
 
 #[test]
 fn webm_opus_decodes_seeks_and_rejects_family_255() {
-    let webm = build_webm_opus(800, 312, 0);
+    // Outlasts the PCM ring so the seek reaches a live decoder instead of one
+    // that already hit EOF.
+    let webm_ms = frames_to_ms(frames_outlasting_ring(48_000), 48_000);
+    let webm = build_webm_opus(webm_ms, 312, 0);
     let clock = Arc::new(PlaybackClock::new());
     let (mut engine, mut sink) =
         AudioEngine::new(48_000, Arc::clone(&clock), Arc::new(NoopLogger)).expect("engine");
@@ -236,7 +239,7 @@ fn webm_opus_decodes_seeks_and_rejects_family_255() {
         for &s in &pcm {
             max_abs = max_abs.max(s.abs());
         }
-        if max_abs > 0.05 && clock.snapshot().duration_ms >= 780 {
+        if max_abs > 0.05 && clock.snapshot().duration_ms >= webm_ms - 20 {
             break;
         }
         std::thread::sleep(Duration::from_millis(5));
@@ -247,8 +250,8 @@ fn webm_opus_decodes_seeks_and_rejects_family_255() {
     );
     let dur_ms = clock.snapshot().duration_ms;
     assert!(
-        dur_ms >= 780,
-        "expected duration from SegmentInfo (~794ms), got {dur_ms}"
+        dur_ms >= webm_ms - 20,
+        "expected duration from SegmentInfo (~{webm_ms} ms), got {dur_ms}"
     );
 
     // Seeking to 400 ms on WebM Opus succeeds via Cues + 80 ms preroll.

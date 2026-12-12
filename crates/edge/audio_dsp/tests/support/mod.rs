@@ -18,7 +18,19 @@ use std::time::{Duration, Instant};
 
 use opus_pure::{Application, MAX_PACKET_BYTES, OggOpusWriter, OpusEncoder, OpusHead};
 use timbre_client_kernel::AudioDsp;
-use timbre_edge_audio_dsp::AudioSink;
+use timbre_edge_audio_dsp::{AudioSink, PCM_RING_SECONDS};
+
+/// Track length at `rate` that outlasts the PCM ring by 2 s. A shorter track can
+/// be decoded completely before the test's next command reaches the worker; a
+/// longer one keeps the worker blocked on backpressure mid-track.
+pub(crate) fn frames_outlasting_ring(rate: u32) -> usize {
+    let rate = usize::try_from(rate).unwrap();
+    rate.max(96_000) * PCM_RING_SECONDS + 2 * rate
+}
+
+pub(crate) fn frames_to_ms(frames: usize, rate: u32) -> u64 {
+    u64::try_from(frames * 1_000 / usize::try_from(rate).unwrap()).unwrap()
+}
 
 /// Generate interleaved PCM sine wave frames starting at exact sample index `start_frame`.
 pub(crate) fn sine_wave(

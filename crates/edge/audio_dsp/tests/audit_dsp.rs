@@ -17,11 +17,13 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use support::{encode_ogg_opus, encode_wav_pcm16, pull_audio_frames, sine_wave};
+use support::{
+    encode_ogg_opus, encode_wav_pcm16, frames_outlasting_ring, frames_to_ms, pull_audio_frames,
+    sine_wave,
+};
 use timbre_client_kernel::{AudioDsp, NoopLogger, PlaybackClock, ReplayGain};
 use timbre_edge_audio_dsp::{
-    AudioEngine, AudioEvent, AudioSource, GainConfig, LoadTrack, PCM_RING_SECONDS, ReplayGainMode,
-    StreamSource,
+    AudioEngine, AudioEvent, AudioSource, GainConfig, LoadTrack, ReplayGainMode, StreamSource,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -178,10 +180,8 @@ fn mid_track_gain_change_ramps_smoothly_without_step_click() {
     // -18 dB gain step would cause a huge >0.65 single-sample jump, whereas a
     // 4 ms ramp limits single-sample deltas cleanly.
     // ReplayGain is applied before the PCM ring, so audio already buffered keeps
-    // the old gain. The track outlasts the ring by 2 s: the worker then blocks on
-    // backpressure and has to take the gain change mid-track, however fast it runs.
-    let ring_frames = usize::try_from(rate.max(96_000)).unwrap() * PCM_RING_SECONDS;
-    let track_frames = ring_frames + 2 * rate as usize;
+    // the old gain; the track has to outlast the ring.
+    let track_frames = frames_outlasting_ring(rate);
     let wav = encode_wav_pcm16(rate, 2, &sine_wave(rate, 2, 50.0, 0.8, 0, track_frames));
     let clock = Arc::new(PlaybackClock::new());
     let (mut engine, mut sink) =
@@ -196,7 +196,7 @@ fn mid_track_gain_change_ramps_smoothly_without_step_click() {
                 track_peak: Some(0.8),
                 ..ReplayGain::default()
             },
-            duration_ms: u64::try_from(track_frames * 1_000 / rate as usize).unwrap(),
+            duration_ms: frames_to_ms(track_frames, rate),
             start_offset_ms: 0,
         })
         .unwrap();
