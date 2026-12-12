@@ -27,7 +27,7 @@ LAN TOFU SHA-256 pinning, OS proxy (`HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`) with
 - `authorization`, `x-timbre-key`, `proxy-authorization`, and `cookie` header
   values are never written to logs.
 - Artwork requests share singleflight deduplication per `(ServerId, ArtId, size_px)`
-  and cap concurrent in-flight fetches (default 4).
+  and cap concurrent in-flight fetches (default 12).
 - Every `FailureCode` and `LogEvent` constant carries the `http.` prefix.
 
 ## Failures
