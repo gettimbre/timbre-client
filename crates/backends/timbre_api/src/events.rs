@@ -1,7 +1,7 @@
 //! Failure codes, log events, and HTTP error envelope classification for `timbre-backend-api`.
 
 use serde::Deserialize;
-use timbre_client_kernel::{ClientFailure, FailureCode, LogEvent, RecoveryKind};
+use timbre_client_kernel::{ClientFailure, FailureCode, LogEvent, RecoveryKind, ServerFailure};
 
 /// Failure codes owned by `timbre-backend-api`.
 pub mod failures {
@@ -19,15 +19,16 @@ pub mod failures {
     pub const CLIENT_DRM: FailureCode = FailureCode::new("timbre_api.client_drm");
     /// Provider refuses to stream the item for this account (`providers.track_unavailable`).
     pub const TRACK_UNAVAILABLE: FailureCode = FailureCode::new("timbre_api.track_unavailable");
-    /// External provider account must be linked or re-linked (`401 providers.relink_required`).
+    /// External provider account must be linked or re-linked (`plugin.relink_required` or
+    /// `providers.relink_required`).
     pub const PROVIDER_AUTH_REQUIRED: FailureCode =
         FailureCode::new("timbre_api.provider_auth_required");
     /// Server reported unreadable library root permissions.
     pub const LIBRARY_PERMISSION: FailureCode = FailureCode::new("timbre_api.library_permission");
-    /// Server returned `408`, `429`, or `5xx`.
+    /// Server returned `408`, `429`, or `5xx` without a code it explains.
     pub const SERVER_UNAVAILABLE: FailureCode = FailureCode::new("timbre_api.server_unavailable");
-    /// A provider plugin timed out, crashed, or its upstream failed; the Timbre
-    /// server itself answered.
+    /// A provider plugin timed out, crashed, or its upstream or media host
+    /// failed; the Timbre server itself answered.
     pub const SOURCE_FAILED: FailureCode = FailureCode::new("timbre_api.source_failed");
     /// Server rejected the request with another `4xx` status.
     pub const REQUEST_REJECTED: FailureCode = FailureCode::new("timbre_api.request_rejected");
@@ -74,100 +75,77 @@ pub(crate) fn classify_error_code(
     server_code: Option<&str>,
     server_msg: Option<&str>,
 ) -> Box<ClientFailure> {
-    let (code, recovery, default_msg) = match (status, server_code) {
-        // Check provider relink and client DRM codes BEFORE generic 401/4xx so
-        // an unlinked external provider never signs the user out of Timbre.
-        (_, Some("providers.relink_required")) => (
+    let class = ServerFailure::classify(status, server_code);
+    let (code, default_msg) = match class {
+        ServerFailure::ProviderRelink => (
             failures::PROVIDER_AUTH_REQUIRED,
-            RecoveryKind::ProviderAuthRequired,
             "Link or reconnect your external provider account to access this item.",
         ),
-        (_, Some("stream.client_drm")) => (
+        ServerFailure::ClientDrm => (
             failures::CLIENT_DRM,
-            RecoveryKind::ClientDrm,
             "This track requires client-side DRM playback and cannot be streamed here.",
         ),
-        (_, Some("providers.track_unavailable")) => (
+        ServerFailure::TrackUnavailable => (
             failures::TRACK_UNAVAILABLE,
-            RecoveryKind::TrackUnavailable,
             "This track cannot be played from its source with your account.",
         ),
-        // 501 would otherwise read as an outage and take over the whole window.
-        (_, Some("providers.not_supported")) => (
+        ServerFailure::NotSupported => (
             failures::REQUEST_REJECTED,
-            RecoveryKind::Internal,
             "This source does not support that feature.",
         ),
-        (_, Some("playlists.conflict" | "playlists.federated")) => (
+        ServerFailure::Conflict => (
             failures::CONFLICT,
-            RecoveryKind::Conflict,
             "Resource was modified on another device.",
         ),
-        // Setup refusals stay inline in the wizard; a 503 from a lost vault key
-        // must not read as a server outage.
-        (
-            _,
-            Some("providers.forbidden" | "providers.bad_request" | "providers.vault_unavailable"),
-        ) => (
+        ServerFailure::SetupRefused => (
             failures::REQUEST_REJECTED,
-            RecoveryKind::Internal,
             "The source refused this setup request.",
         ),
-        (_, Some("plugin.timeout")) => (
+        ServerFailure::SourceTimeout => (
             failures::SOURCE_FAILED,
-            RecoveryKind::Internal,
             "The source did not answer in time. Try again in a moment.",
         ),
-        (_, Some(code)) if is_source_failure_code(code) => (
+        ServerFailure::SourceBusy | ServerFailure::SourceFailed => (
             failures::SOURCE_FAILED,
-            RecoveryKind::Internal,
             "The source failed to answer this request.",
         ),
-        (401, _) | (_, Some("api.unauthorized" | "api.auth_conflict" | "api.auth_unsupported")) => {
-            (
-                failures::UNAUTHORIZED,
-                RecoveryKind::AuthRevoked,
-                "Authentication failed or device key was revoked.",
-            )
+        ServerFailure::SourceNotFound => {
+            (failures::NOT_FOUND, "The source no longer has this item.")
         }
-        (_, Some("library.root_invalid")) => (
+        ServerFailure::UpstreamFetch => (
+            failures::SOURCE_FAILED,
+            "The source's media host failed to answer.",
+        ),
+        ServerFailure::FeatureUnavailable => (
+            failures::REQUEST_REJECTED,
+            "This server does not offer that feature.",
+        ),
+        ServerFailure::AuthRevoked => (
+            failures::UNAUTHORIZED,
+            "Authentication failed or device key was revoked.",
+        ),
+        ServerFailure::LibraryPermission => (
             failures::LIBRARY_PERMISSION,
-            RecoveryKind::LibraryPermission,
             "Server library root permissions prevented reading media.",
         ),
-        (408 | 429 | 500..=599, _) => (
+        ServerFailure::ServerUnavailable => (
             failures::SERVER_UNAVAILABLE,
-            RecoveryKind::ServerUnreachable,
             "Timbre server is temporarily unavailable.",
         ),
-        (404, _) => (
+        ServerFailure::NotFound => (
             failures::NOT_FOUND,
-            RecoveryKind::NotFound,
             "Requested item was not found on the server.",
         ),
-        _ => (
-            failures::REQUEST_REJECTED,
-            RecoveryKind::Internal,
-            "Server rejected the request.",
-        ),
+        ServerFailure::Rejected => (failures::REQUEST_REJECTED, "Server rejected the request."),
     };
 
     let public_message = server_msg.unwrap_or(default_msg);
-    let mut failure = ClientFailure::new(code, recovery, public_message).with_http_status(status);
+    let mut failure =
+        ClientFailure::new(code, class.recovery(), public_message).with_http_status(status);
     if let Some(sc) = server_code {
         failure = failure.with_server_code(sc);
     }
     Box::new(failure)
-}
-
-/// Plugin-side failures behind a healthy Timbre server; the 5xx they carry must
-/// not read as a server outage.
-fn is_source_failure_code(code: &str) -> bool {
-    code.starts_with("plugin.")
-        || matches!(
-            code,
-            "providers.unavailable" | "providers.upstream_error" | "providers.busy"
-        )
 }
 
 pub(crate) fn invalid_response(detail: impl Into<String>) -> Box<ClientFailure> {
@@ -179,4 +157,50 @@ pub(crate) fn invalid_response(detail: impl Into<String>) -> Box<ClientFailure> 
         )
         .with_detail(detail),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn server_codes_pick_the_client_failure() {
+        for (status, code, want, recovery) in [
+            (
+                409,
+                "plugin.relink_required",
+                failures::PROVIDER_AUTH_REQUIRED,
+                RecoveryKind::ProviderAuthRequired,
+            ),
+            (
+                404,
+                "plugin.not_found",
+                failures::NOT_FOUND,
+                RecoveryKind::NotFound,
+            ),
+            (
+                503,
+                "providers.vault_unavailable",
+                failures::REQUEST_REJECTED,
+                RecoveryKind::Internal,
+            ),
+            (
+                504,
+                "fetch.timeout",
+                failures::SOURCE_FAILED,
+                RecoveryKind::Internal,
+            ),
+            (
+                501,
+                "api.unavailable",
+                failures::REQUEST_REJECTED,
+                RecoveryKind::Internal,
+            ),
+        ] {
+            let failure = classify_error_code(status, Some(code), None);
+            assert_eq!(failure.code, want, "{code}");
+            assert_eq!(failure.recovery, recovery, "{code}");
+            assert_eq!(failure.server_code.as_deref(), Some(code));
+        }
+    }
 }

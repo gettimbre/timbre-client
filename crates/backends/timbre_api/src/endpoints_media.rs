@@ -169,7 +169,7 @@ impl TimbreApiBackend {
     ///
     /// # Errors
     /// Returns a classified failure on network/timeout/cancel errors, `409 stream.client_drm`,
-    /// `401 providers.relink_required`, or missing/invalid `X-Timbre-Start-Ms`.
+    /// a provider relink code, or missing/invalid `X-Timbre-Start-Ms`.
     pub fn open_stream_timed(
         &self,
         track_id: &TrackId,

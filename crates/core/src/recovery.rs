@@ -1,6 +1,6 @@
 //! Typed failure-to-recovery routing for all client recovery surfaces.
 
-use timbre_client_kernel::{ClientFailure, RecoveryKind, SphereMode};
+use timbre_client_kernel::{ClientFailure, RecoveryKind, ServerFailure, SphereMode};
 
 /// Concrete actionable button rendered on a recovery surface.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -133,38 +133,7 @@ impl RecoveryRouter {
     /// [`RecoveryKind::NotFound`], and only real `/api/v1` authentication
     /// rejection codes map to [`RecoveryKind::AuthRevoked`].
     pub fn classify_http(status: u16, server_code: Option<&str>) -> RecoveryKind {
-        if let Some(code) = server_code {
-            if code == "providers.relink_required" {
-                return RecoveryKind::ProviderAuthRequired;
-            }
-            if code == "stream.client_drm" {
-                return RecoveryKind::ClientDrm;
-            }
-            if code == "providers.track_unavailable" {
-                return RecoveryKind::TrackUnavailable;
-            }
-            if matches!(
-                code,
-                "api.unauthorized" | "api.auth_conflict" | "api.auth_unsupported"
-            ) {
-                return RecoveryKind::AuthRevoked;
-            }
-            if matches!(code, "playlists.conflict" | "playlists.federated") {
-                return RecoveryKind::Conflict;
-            }
-            if code == "library.root_invalid" {
-                return RecoveryKind::LibraryPermission;
-            }
-            if code == PROVIDER_NOT_SUPPORTED || source_failure_title(code).is_some() {
-                return RecoveryKind::Internal;
-            }
-        }
-        match status {
-            401 => RecoveryKind::AuthRevoked,
-            404 => RecoveryKind::NotFound,
-            408 | 429 | 500..=599 => RecoveryKind::ServerUnreachable,
-            _ => RecoveryKind::Internal,
-        }
+        ServerFailure::classify(status, server_code).recovery()
     }
 
     /// Build an inline library permission banner when a library scan reports
@@ -312,27 +281,27 @@ fn route_tls_dialog(failure: &ClientFailure, ctx: &RecoveryContext) -> RecoveryS
     })
 }
 
-/// A provider answers `501` for a capability it lacks; that is not an outage.
-const PROVIDER_NOT_SUPPORTED: &str = "providers.not_supported";
-
-/// Toast title for a failure inside a provider plugin, or `None` for any other
-/// server code. These arrive as `5xx` from a server that is up.
+/// Toast title for a failure behind a server that answered (a plugin, a
+/// provider, its media host, or a missing optional module), or `None` for any
+/// other server code.
 #[must_use]
 pub fn source_failure_title(code: &str) -> Option<&'static str> {
-    match code {
-        "plugin.timeout" => Some("Source timed out"),
-        "providers.busy" => Some("Source is busy"),
-        "providers.unavailable" | "providers.upstream_error" => Some("Source failed"),
-        _ if code.starts_with("plugin.") => Some("Source failed"),
+    match ServerFailure::from_code(code)? {
+        ServerFailure::SourceTimeout => Some("Source timed out"),
+        ServerFailure::SourceBusy => Some("Source is busy"),
+        ServerFailure::SourceFailed | ServerFailure::UpstreamFetch => Some("Source failed"),
+        ServerFailure::FeatureUnavailable => Some("Not available on this server"),
         _ => None,
     }
 }
 
 fn effective_recovery_kind(failure: &ClientFailure) -> RecoveryKind {
-    if let Some(code) = failure.server_code.as_deref()
-        && (code == PROVIDER_NOT_SUPPORTED || source_failure_title(code).is_some())
+    if let Some(class) = failure
+        .server_code
+        .as_deref()
+        .and_then(ServerFailure::from_code)
     {
-        return failure.recovery;
+        return class.recovery();
     }
     match failure.http_status {
         Some(401) if !matches!(failure.recovery, RecoveryKind::ProviderAuthRequired) => {

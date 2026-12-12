@@ -63,7 +63,8 @@ pub enum RecoveryKind {
     Conflict,
     /// Track requires client-side CDM/DRM playback (`409 stream.client_drm`).
     ClientDrm,
-    /// External provider account must be linked or re-linked (`401 providers.relink_required`).
+    /// External provider account must be linked or re-linked (`plugin.relink_required`
+    /// or `providers.relink_required`).
     ProviderAuthRequired,
     /// Provider will not stream this item for the account, for example a
     /// preview-only track (`providers.track_unavailable`).

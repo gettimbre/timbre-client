@@ -6,9 +6,8 @@ use crate::app::motion::SEARCH_BODY_OMEGA;
 use crate::app::text_input::TextInput;
 use gpui::{AppContext, Context, Window};
 use timbre_client_core::auth_flows::{build_update, initial_draft};
+use timbre_client_kernel::server_code::PROVIDERS_FORBIDDEN as FORBIDDEN;
 use timbre_client_kernel::{ClientFailure, ConfigField, ProviderConfig};
-
-const FORBIDDEN: &str = "providers.forbidden";
 
 impl TimbreApp {
     /// Open Configure for `provider_id`, or close it when it is already open.

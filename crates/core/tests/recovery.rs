@@ -327,3 +327,44 @@ fn plugin_failures_toast_the_real_cause_instead_of_relink_or_outage() {
         RecoveryKind::ServerUnreachable
     );
 }
+
+#[test]
+fn server_answers_route_by_code_not_by_status() {
+    let failure = |status, code: &str, recovery| {
+        ClientFailure::new(codes::PORT_UNAVAILABLE, recovery, "detail")
+            .with_http_status(status)
+            .with_server_code(code)
+    };
+    let ctx = RecoveryContext::default();
+
+    let relink = failure(409, "plugin.relink_required", RecoveryKind::Internal);
+    match RecoveryRouter::route(&relink, &ctx) {
+        RecoverySurface::Toast(toast) => {
+            assert!(toast.actions.contains(&RecoveryAction::OpenSources));
+        }
+        other => panic!("409 plugin.relink_required must offer relink, got {other:?}"),
+    }
+
+    let missing = failure(404, "plugin.not_found", RecoveryKind::Internal);
+    assert!(matches!(
+        RecoveryRouter::route(&missing, &ctx),
+        RecoverySurface::FullPage(p) if p.sphere_mode == SphereMode::Drifting
+    ));
+
+    for (status, code, title) in [
+        (
+            503,
+            "providers.vault_unavailable",
+            "Action could not complete",
+        ),
+        (504, "fetch.timeout", "Source failed"),
+        (502, "fetch.upstream_error", "Source failed"),
+        (501, "api.unavailable", "Not available on this server"),
+    ] {
+        let inline = failure(status, code, RecoveryKind::ServerUnreachable);
+        match RecoveryRouter::route(&inline, &ctx) {
+            RecoverySurface::Toast(toast) => assert_eq!(toast.title, title, "{code}"),
+            other => panic!("{status} {code} must stay inline, got {other:?}"),
+        }
+    }
+}

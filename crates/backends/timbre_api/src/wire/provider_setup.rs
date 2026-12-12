@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use timbre_client_kernel::{
     AuthHint, BrowserSessionHint, CaptureKind, ConfigField, ConfigRequirement, ProviderConfig,
-    ProviderSetup, ProviderSetupState,
+    ProviderSetup, ProviderSetupState, server_code,
 };
 
 const fn yes() -> bool {
@@ -105,8 +105,13 @@ pub(crate) fn parse_pending(
         .filter(|c| !c.is_empty())
         .or_else(|| parsed.as_ref().map(|p| p.error.code.as_str()))?;
     let slow_down = match code {
-        "plugin.auth_pending" | "auth_pending" | "auth.pending" | "authorization_pending" => false,
-        "plugin.auth_slow_down" | "auth_slow_down" | "auth.slow_down" | "slow_down" => true,
+        server_code::PLUGIN_AUTH_PENDING
+        | "auth_pending"
+        | "auth.pending"
+        | "authorization_pending" => false,
+        server_code::PLUGIN_AUTH_SLOW_DOWN | "auth_slow_down" | "auth.slow_down" | "slow_down" => {
+            true
+        }
         _ => return None,
     };
     let secs = parsed

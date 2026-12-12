@@ -5,7 +5,8 @@
 Defines Tier-0 client domain contracts shared across desktop and future mobile
 targets: validated strong IDs, `Secret<T>`, typed logging (`LogEvent`, `Level`,
 `LogValue`, `Logger`), classified errors (`FailureCode`, `RecoveryKind`,
-`ClientFailure`, `TlsMismatch`), lock-free `PlaybackClock`, wire-compatible
+`ClientFailure`, `TlsMismatch`), the Timbre server failure codes the client
+acts on with their single classifier (`server_code`, `ServerFailure`), lock-free `PlaybackClock`, wire-compatible
 `SyncCursor`, Timbre `/api/v1` catalog/browsing/sync/offline/outbox/media
 models, compact search projection (`SearchEntry`, `fold_text`), Round 5 visual
 enums/palettes, and Tier-1 port traits (`Backend` with its `ProviderCatalog` supertrait, `AudioDsp`, `CacheStore`,
@@ -25,6 +26,8 @@ enums/palettes, and Tier-1 port traits (`Backend` with its `ProviderCatalog` sup
 - `Secret<T>` always redacts `Debug`, `Display`, and `LogValue` to `"***"`.
 - Every `FailureCode` and `LogEvent` constant declared here carries the
   `kernel.` prefix.
+- `ServerFailure::classify` is the only place a server failure code decides a
+  recovery; `timbre_api` and `RecoveryRouter` both call it.
 
 ## Failures
 

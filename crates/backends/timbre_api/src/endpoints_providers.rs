@@ -129,7 +129,8 @@ impl TimbreApiBackend {
     /// envelope: `X-Timbre-Error-Code` names the code on current servers; older
     /// servers get a `GET` probe for `409` and for `401` on remote tracks, so
     /// neither a preview-only track reads as DRM nor a provider relink as a
-    /// Timbre sign-out.
+    /// Timbre sign-out. Servers since `plugin.relink_required` send `409` for a
+    /// relink; the `401` probe only serves servers older than that.
     pub(crate) fn classify_stream_head_error(
         &self,
         track_id: &timbre_client_kernel::TrackId,

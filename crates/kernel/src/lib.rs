@@ -18,6 +18,7 @@ mod names;
 pub mod ports;
 pub mod search;
 pub mod secret;
+pub mod server_code;
 pub mod sort;
 pub mod sync;
 pub mod visual;
@@ -67,6 +68,7 @@ pub use ports::{
 };
 pub use search::{SearchEntry, fold_text};
 pub use secret::{REDACTED, Secret};
+pub use server_code::ServerFailure;
 pub use sort::{album_sort_key, catalog_sort_key};
 pub use sync::SyncCursor;
 pub use visual::{Rgb, SmokedPalette, SphereMode, ThemeMode, hsl_to_rgb, rgb_to_hsl, steer_hue};
