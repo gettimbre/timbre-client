@@ -48,7 +48,6 @@ impl TimbreApp {
             .gap(px(2.0))
             .p(px(3.0))
             .rounded(px(10.0))
-            .bg(tokens.control_fill)
             .border_1()
             .border_color(tokens.surface_line)
             .child(
