@@ -105,9 +105,9 @@ pub fn tokens_for_with_palette(
         }
     } else {
         ThemeTokens {
-            surface: hsla(0.0, 0.0, 1.0, 0.03),
-            surface_hi: hsla(0.0, 0.0, 1.0, 0.055),
-            veil: rgba_u8(21, 22, 27, 1.0),
+            surface: hsla(0.0, 0.0, 1.0, 0.05),
+            surface_hi: hsla(0.0, 0.0, 1.0, 0.085),
+            veil: rgba_u8(26, 26, 34, 1.0),
             surface_line: hsla(0.0, 0.0, 1.0, 0.075),
             image_outline: hsla(0.0, 0.0, 1.0, 0.10),
             specular: hsla(0.0, 0.0, 1.0, 0.30),

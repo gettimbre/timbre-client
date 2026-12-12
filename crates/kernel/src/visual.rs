@@ -171,7 +171,7 @@ impl SmokedPalette {
 
     /// Cool slate-violet smoke behind the `Mono` shell.
     pub const OBSIDIAN: Self = Self::new(
-        Rgb::new(38, 41, 54),
+        Rgb::new(66, 64, 108),
         Rgb::new(16, 17, 23),
         Rgb::new(58, 55, 76),
     );

@@ -148,7 +148,7 @@ fn build_blobs(t: f32, stops: [[f32; 3]; 3], theme: ThemeMode) -> [Blob; 3] {
     let h = f32::from(u16::try_from(AMBIENT_HEIGHT).unwrap_or(100));
     let (a0, a1, a2) = match theme {
         ThemeMode::Light => (0.26, 0.22, 0.18),
-        ThemeMode::Mono => (0.42, 0.32, 0.24),
+        ThemeMode::Mono => (0.60, 0.22, 0.20),
         ThemeMode::Song => (0.18, 0.18, 0.12),
     };
     [
@@ -240,9 +240,9 @@ fn resolve_base_stops(theme: ThemeMode, primary_stop: [f32; 3]) -> [[f32; 3]; 3]
             [243.0, 245.0, 249.0],
         ];
     }
-    let pure = [[12.0, 13.0, 17.0], [8.0, 9.0, 12.0], [14.0, 15.0, 20.0]];
+    let pure = [[10.0, 10.0, 10.0], [8.0, 8.0, 8.0], [12.0, 12.0, 12.0]];
     if theme != ThemeMode::Song {
-        return pure;
+        return [[30.0, 30.0, 46.0], [13.0, 13.0, 19.0], [5.0, 5.0, 8.0]];
     }
     let rgb = Rgb::new(
         f32_to_u8(primary_stop[0]),
