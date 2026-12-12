@@ -208,7 +208,7 @@ impl TimbreApp {
                             .map_err(|e| e.to_string())?;
                         let completion = LinkCompletion {
                             method: "oauth_pkce".to_owned(),
-                            secret: Secret::new(code),
+                            secret: code,
                             state: Some(state),
                         };
                         host.poll_provider_auth(&pid, &completion)
@@ -311,7 +311,7 @@ impl TimbreApp {
                 })?;
                 let completion = LinkCompletion {
                     method: "browser_session".to_owned(),
-                    secret: Secret::new(secret),
+                    secret,
                     state: None,
                 };
                 Ok(host.poll_provider_auth(&pid, &completion))

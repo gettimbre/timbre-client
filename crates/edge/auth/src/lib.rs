@@ -4,11 +4,12 @@
 mod browser;
 mod capture;
 mod loopback;
+mod requests;
 mod ws;
 
 pub use browser::{CaptureError, capture_session, find_browser};
 pub use capture::{
-    Cookie, cookie_header, domain_matches, evaluate_cookies, match_header, parse_cookies,
-    scoped_cookie_header,
+    Cookie, cookie_header, domain_matches, evaluate_cookies, is_safe_login_url, match_header,
+    parse_cookies, scoped_cookie_header,
 };
 pub use loopback::{CallbackError, LoopbackListener, evaluate_callback, query_for_path};

@@ -1,8 +1,14 @@
 //! Cookie and header capture matching for browser-session hints.
 
 use serde_json::json;
-use timbre_client_kernel::{BrowserSessionHint, CaptureKind};
-use timbre_edge_auth::{Cookie, domain_matches, evaluate_cookies, match_header, parse_cookies};
+use timbre_client_kernel::{BrowserSessionHint, CaptureKind, Secret};
+use timbre_edge_auth::{
+    Cookie, domain_matches, evaluate_cookies, is_safe_login_url, match_header, parse_cookies,
+};
+
+fn plain(secret: Option<Secret<String>>) -> Option<String> {
+    secret.map(Secret::into_inner)
+}
 
 fn hint(kind: CaptureKind, names: &[&str]) -> BrowserSessionHint {
     BrowserSessionHint {
@@ -41,19 +47,22 @@ fn cookie_value_waits_for_a_named_non_empty_cookie() {
         cookie("track", "1", ".example.com"),
         cookie("sid", "", ".example.com"),
     ];
-    assert_eq!(evaluate_cookies(&h, &before), None);
+    assert_eq!(plain(evaluate_cookies(&h, &before)), None);
     let after = [
         cookie("sid", "s3cret", "login.example.com"),
         cookie("sid", "x", ".other.com"),
     ];
-    assert_eq!(evaluate_cookies(&h, &after).as_deref(), Some("s3cret"));
+    assert_eq!(
+        plain(evaluate_cookies(&h, &after)).as_deref(),
+        Some("s3cret")
+    );
 }
 
 #[test]
 fn cookie_header_needs_every_named_cookie_and_joins_scope() {
     let h = hint(CaptureKind::CookieHeader, &["a", "b"]);
     let partial = [cookie("a", "1", ".example.com")];
-    assert_eq!(evaluate_cookies(&h, &partial), None);
+    assert_eq!(plain(evaluate_cookies(&h, &partial)), None);
     let full = [
         cookie("a", "1", ".example.com"),
         cookie("z", "9", "www.example.com"),
@@ -61,7 +70,7 @@ fn cookie_header_needs_every_named_cookie_and_joins_scope() {
         cookie("q", "0", ".elsewhere.net"),
     ];
     assert_eq!(
-        evaluate_cookies(&h, &full).as_deref(),
+        plain(evaluate_cookies(&h, &full)).as_deref(),
         Some("a=1; z=9; b=2")
     );
 }
@@ -72,14 +81,44 @@ fn network_header_matches_prefix_and_name_case_insensitively() {
     let headers = json!({"authorization": " OAuth tok ", "Accept": "*/*"});
     let map = headers.as_object().unwrap();
     assert_eq!(
-        match_header(&h, "https://api.example.com/v1/me", map).as_deref(),
+        plain(match_header(&h, "https://api.example.com/v1/me", map)).as_deref(),
         Some("OAuth tok")
     );
-    assert_eq!(match_header(&h, "https://cdn.example.com/x", map), None);
+    assert_eq!(
+        plain(match_header(&h, "https://cdn.example.com/x", map)),
+        None
+    );
 }
 
 #[test]
 fn devtools_cookie_result_parses() {
     let v = json!({"cookies": [{"name": "sid", "value": "v", "domain": ".example.com", "path": "/"}, {"bad": 1}]});
     assert_eq!(parse_cookies(&v), vec![cookie("sid", "v", ".example.com")]);
+}
+
+#[test]
+fn cookie_debug_hides_the_value() {
+    let shown = format!("{:?}", cookie("sid", "s3cret", ".example.com"));
+    assert!(shown.contains("sid"));
+    assert!(!shown.contains("s3cret"));
+}
+
+#[test]
+fn login_url_must_be_plain_https() {
+    assert!(is_safe_login_url("https://login.example.com/a?b=c"));
+    for bad in [
+        "http://login.example.com/",
+        "https://user:pw@login.example.com/",
+        "https://user@login.example.com/",
+        "https://login.example.com/ --remote-allow-origins=*",
+        "https://login.example.com/\n",
+        "https://login.example.com/\t",
+        "https://login.example.com/\u{7f}",
+        "file:///etc/passwd",
+        "javascript:alert(1)",
+        "https://",
+        "",
+    ] {
+        assert!(!is_safe_login_url(bad), "{bad:?}");
+    }
 }

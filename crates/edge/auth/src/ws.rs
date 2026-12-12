@@ -36,6 +36,11 @@ Sec-WebSocket-Version: 13\r\n\r\n"
         if !status.starts_with("HTTP/1.1 101") {
             return Err(io::Error::other("devtools refused the websocket upgrade"));
         }
+        Self::over(stream)
+    }
+
+    /// Frame messages over a stream that finished the upgrade handshake.
+    fn over(stream: TcpStream) -> io::Result<Self> {
         stream.set_read_timeout(Some(Duration::from_millis(100)))?;
         let mask_seed = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -177,5 +182,127 @@ Sec-WebSocket-Version: 13\r\n\r\n"
         }
         self.buf.drain(..offset + len);
         Ok(Some((fin, opcode, payload)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WsClient;
+    use std::io::{self, Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::time::Duration;
+
+    fn pair() -> (WsClient, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        server
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        (WsClient::over(client).unwrap(), server)
+    }
+
+    fn frame(fin: bool, opcode: u8, payload: &[u8]) -> Vec<u8> {
+        let mut out = vec![if fin { 0x80 | opcode } else { opcode }];
+        match payload.len() {
+            n if n < 126 => out.push(u8::try_from(n).unwrap()),
+            n if u16::try_from(n).is_ok() => {
+                out.push(126);
+                out.extend_from_slice(&u16::try_from(n).unwrap().to_be_bytes());
+            }
+            n => {
+                out.push(127);
+                out.extend_from_slice(&u64::try_from(n).unwrap().to_be_bytes());
+            }
+        }
+        out.extend_from_slice(payload);
+        out
+    }
+
+    fn read_client_frame(server: &mut TcpStream) -> (u8, Vec<u8>) {
+        let mut head = [0_u8; 2];
+        server.read_exact(&mut head).unwrap();
+        assert_eq!(head[1] & 0x80, 0x80, "client frames are masked");
+        let len = match head[1] & 0x7F {
+            126 => {
+                let mut b = [0_u8; 2];
+                server.read_exact(&mut b).unwrap();
+                usize::from(u16::from_be_bytes(b))
+            }
+            n => usize::from(n),
+        };
+        let mut mask = [0_u8; 4];
+        server.read_exact(&mut mask).unwrap();
+        let mut body = vec![0_u8; len];
+        server.read_exact(&mut body).unwrap();
+        for (byte, key) in body.iter_mut().zip(mask.iter().cycle()) {
+            *byte ^= key;
+        }
+        (head[0], body)
+    }
+
+    fn next_text(ws: &mut WsClient) -> io::Result<String> {
+        for _ in 0..50 {
+            if let Some(text) = ws.poll_text()? {
+                return Ok(text);
+            }
+        }
+        Err(io::Error::other("no message"))
+    }
+
+    #[test]
+    fn short_extended_and_fragmented_text_frames_decode() {
+        let (mut ws, mut server) = pair();
+        server.write_all(&frame(true, 0x1, b"hello")).unwrap();
+        assert_eq!(next_text(&mut ws).unwrap(), "hello");
+
+        let long = "x".repeat(300);
+        server
+            .write_all(&frame(true, 0x1, long.as_bytes()))
+            .unwrap();
+        assert_eq!(next_text(&mut ws).unwrap(), long);
+
+        let big = "y".repeat(70_000);
+        server.write_all(&frame(true, 0x1, big.as_bytes())).unwrap();
+        assert_eq!(next_text(&mut ws).unwrap().len(), 70_000);
+
+        server.write_all(&frame(false, 0x1, b"par")).unwrap();
+        server.write_all(&frame(true, 0x0, b"ts")).unwrap();
+        assert_eq!(next_text(&mut ws).unwrap(), "parts");
+    }
+
+    #[test]
+    fn a_frame_split_across_reads_waits_for_its_tail() {
+        let (mut ws, mut server) = pair();
+        let bytes = frame(true, 0x1, b"split");
+        server.write_all(bytes.get(..3).unwrap()).unwrap();
+        server.flush().unwrap();
+        assert_eq!(ws.poll_text().unwrap(), None);
+        server.write_all(bytes.get(3..).unwrap()).unwrap();
+        assert_eq!(next_text(&mut ws).unwrap(), "split");
+    }
+
+    #[test]
+    fn ping_is_answered_with_a_masked_pong_and_text_goes_out_masked() {
+        let (mut ws, mut server) = pair();
+        server.write_all(&frame(true, 0x9, b"beat")).unwrap();
+        server.write_all(&frame(true, 0x1, b"after")).unwrap();
+        assert_eq!(next_text(&mut ws).unwrap(), "after");
+        assert_eq!(read_client_frame(&mut server), (0x8A, b"beat".to_vec()));
+
+        let msg = "m".repeat(200);
+        ws.send_text(&msg).unwrap();
+        assert_eq!(read_client_frame(&mut server), (0x81, msg.into_bytes()));
+    }
+
+    #[test]
+    fn close_frame_and_eof_end_the_session() {
+        let (mut ws, mut server) = pair();
+        server.write_all(&frame(true, 0x8, b"")).unwrap();
+        assert!(next_text(&mut ws).is_err());
+
+        let (mut ws, server) = pair();
+        drop(server);
+        assert!(next_text(&mut ws).is_err());
     }
 }

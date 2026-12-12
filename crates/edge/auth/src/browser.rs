@@ -4,16 +4,18 @@
 //! loopback `DevTools` endpoint. A separate process keeps the UI event loop and
 //! the build free of an embedded webview.
 
-use crate::capture::{evaluate_cookies, match_header, parse_cookies, scoped_cookie_header};
+use crate::capture::{
+    evaluate_cookies, is_safe_login_url, match_header, parse_cookies, scoped_cookie_header,
+};
+use crate::requests::RequestUrls;
 use crate::ws::WsClient;
 use serde_json::{Value, json};
-use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use timbre_client_kernel::{BrowserSessionHint, CaptureKind};
+use timbre_client_kernel::{BrowserSessionHint, CaptureKind, Secret};
 
 const COOKIE_POLL: Duration = Duration::from_secs(1);
 const STARTUP: Duration = Duration::from_secs(20);
@@ -24,6 +26,8 @@ const MAX_TRACKED_REQUESTS: usize = 512;
 pub enum CaptureError {
     /// No Edge or Chrome installation was found.
     NoBrowser,
+    /// The login URL is not a plain `https` URL.
+    BadLoginUrl,
     /// The user closed the login window first.
     Closed,
     /// The caller set the cancel flag.
@@ -39,6 +43,9 @@ impl fmt::Display for CaptureError {
         match self {
             Self::NoBrowser => {
                 f.write_str("No Edge or Chrome browser was found for the sign-in window.")
+            }
+            Self::BadLoginUrl => {
+                f.write_str("The source sent a sign-in link that cannot be opened.")
             }
             Self::Closed => f.write_str("The sign-in window was closed before sign-in finished."),
             Self::Cancelled => f.write_str("Sign-in was cancelled."),
@@ -100,12 +107,26 @@ impl Drop for Session {
     }
 }
 
+/// Fresh directory only this user can read: it will hold `DevToolsActivePort`
+/// and the login cookies. Fails when the path already exists.
+fn private_dir(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().mode(0o700).create(path)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir(path)
+    }
+}
+
 fn launch(browser: &Path, url: &str) -> Result<Session, CaptureError> {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     let profile = std::env::temp_dir().join(format!("timbre-login-{}-{nanos}", std::process::id()));
-    std::fs::create_dir_all(&profile).map_err(|e| CaptureError::Protocol(e.to_string()))?;
+    private_dir(&profile).map_err(|e| CaptureError::Protocol(e.to_string()))?;
     let child = Command::new(browser)
         .arg(format!("--user-data-dir={}", profile.display()))
         .args([
@@ -175,7 +196,10 @@ pub fn capture_session(
     hint: &BrowserSessionHint,
     cancel: &AtomicBool,
     deadline: Instant,
-) -> Result<String, CaptureError> {
+) -> Result<Secret<String>, CaptureError> {
+    if !is_safe_login_url(&hint.login_url) {
+        return Err(CaptureError::BadLoginUrl);
+    }
     let browser = find_browser().ok_or(CaptureError::NoBrowser)?;
     let mut session = launch(&browser, &hint.login_url)?;
     let (port, path) = devtools_port(&mut session, cancel, deadline)?;
@@ -189,7 +213,7 @@ pub fn capture_session(
             .checked_sub(COOKIE_POLL)
             .unwrap_or_else(Instant::now),
         last_header: None,
-        urls: HashMap::new(),
+        urls: RequestUrls::new(MAX_TRACKED_REQUESTS),
     };
     if hint.capture_kind == CaptureKind::NetworkHeader {
         cap.send(json!({"method": "Target.setAutoAttach",
@@ -197,20 +221,19 @@ pub fn capture_session(
     }
     loop {
         if let Err(err) = check_stop(cancel, deadline, &mut session) {
-            if err == CaptureError::Closed
-                && let Some(header) = cap.last_header.take()
-            {
-                return Ok(header);
-            }
-            return Err(err);
+            return close_outcome(err, &mut cap.last_header);
         }
         cap.maybe_poll_cookies()?;
         let msg = match cap.ws.poll_text() {
             Ok(Some(text)) => serde_json::from_str::<Value>(&text).unwrap_or(Value::Null),
             Ok(None) => continue,
+            // The browser can drop the socket a moment before its process
+            // exits, so a lost socket counts as a closed window.
             Err(_) => {
-                check_stop(cancel, deadline, &mut session)?;
-                return Err(CaptureError::Closed);
+                let err = check_stop(cancel, deadline, &mut session)
+                    .err()
+                    .unwrap_or(CaptureError::Closed);
+                return close_outcome(err, &mut cap.last_header);
             }
         };
         if let Some(found) = cap.handle(&msg)? {
@@ -220,14 +243,25 @@ pub fn capture_session(
     }
 }
 
+/// A closed window still yields the cookie header kept for that case.
+fn close_outcome(
+    err: CaptureError,
+    last_header: &mut Option<Secret<String>>,
+) -> Result<Secret<String>, CaptureError> {
+    match (err, last_header.take()) {
+        (CaptureError::Closed, Some(header)) => Ok(header),
+        (err, _) => Err(err),
+    }
+}
+
 struct Capture<'a> {
     hint: &'a BrowserSessionHint,
     ws: WsClient,
     next_id: u64,
     cookie_req: Option<u64>,
     last_cookie_poll: Instant,
-    last_header: Option<String>,
-    urls: HashMap<String, String>,
+    last_header: Option<Secret<String>>,
+    urls: RequestUrls,
 }
 
 impl Capture<'_> {
@@ -255,7 +289,7 @@ impl Capture<'_> {
         Ok(())
     }
 
-    fn handle(&mut self, msg: &Value) -> Result<Option<String>, CaptureError> {
+    fn handle(&mut self, msg: &Value) -> Result<Option<Secret<String>>, CaptureError> {
         if let Some(id) = msg.get("id").and_then(Value::as_u64)
             && Some(id) == self.cookie_req
         {
@@ -288,10 +322,8 @@ impl Capture<'_> {
                     return Ok(None);
                 };
                 let url = req.get("url").and_then(Value::as_str).unwrap_or_default();
-                if let Some(rid) = field("requestId").and_then(Value::as_str)
-                    && self.urls.len() < MAX_TRACKED_REQUESTS
-                {
-                    self.urls.insert(rid.to_owned(), url.to_owned());
+                if let Some(rid) = field("requestId").and_then(Value::as_str) {
+                    self.urls.insert(rid, url);
                 }
                 Ok(req
                     .get("headers")
@@ -300,15 +332,35 @@ impl Capture<'_> {
             }
             Some("Network.requestWillBeSentExtraInfo") => {
                 let rid = field("requestId").and_then(Value::as_str);
-                let url = rid
-                    .and_then(|r| self.urls.get(r))
-                    .cloned()
-                    .unwrap_or_default();
+                let url = rid.and_then(|r| self.urls.get(r)).unwrap_or_default();
                 Ok(field("headers")
                     .and_then(Value::as_object)
-                    .and_then(|h| match_header(self.hint, &url, h)))
+                    .and_then(|h| match_header(self.hint, url, h)))
             }
             _ => Ok(None),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CaptureError, close_outcome};
+    use timbre_client_kernel::Secret;
+
+    #[test]
+    fn closing_the_window_keeps_the_last_cookie_header() {
+        let mut kept = Some(Secret::new("a=1".to_owned()));
+        let got = close_outcome(CaptureError::Closed, &mut kept);
+        assert_eq!(got.ok().map(Secret::into_inner).as_deref(), Some("a=1"));
+
+        let mut kept = Some(Secret::new("a=1".to_owned()));
+        assert!(matches!(
+            close_outcome(CaptureError::Cancelled, &mut kept),
+            Err(CaptureError::Cancelled)
+        ));
+        assert!(matches!(
+            close_outcome(CaptureError::Closed, &mut None),
+            Err(CaptureError::Closed)
+        ));
     }
 }

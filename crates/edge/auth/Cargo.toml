@@ -11,8 +11,5 @@ serde_json.workspace = true
 timbre-client-kernel.workspace = true
 url.workspace = true
 
-[dev-dependencies]
-serde_json.workspace = true
-
 [lints]
 workspace = true

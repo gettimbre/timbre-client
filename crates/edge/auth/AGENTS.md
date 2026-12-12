@@ -25,11 +25,16 @@ DevTools protocol.
   the window closes; the DevTools port is loopback-only and lives only as long
   as that window. Captured values are returned to the caller and never logged.
 - Nothing reads an existing browser profile, password store, or cookie jar.
+- `capture_session` opens only a plain `https` login URL with a host, no
+  userinfo, and no whitespace or control characters.
+- The temporary profile is created fresh (never reused) and `0o700` on Unix.
+- Every captured cookie, header, and OAuth code leaves this crate as
+  `Secret<String>`; `Cookie` redacts its value in `Debug`.
 - Zero `unsafe`, zero panics outside tests.
 
 ## Failures
 
 - `CallbackError` names cancel, timeout, a state mismatch, a provider
   `error=` redirect, and socket errors.
-- `CaptureError` names a missing browser, a closed window, cancel, timeout,
+- `CaptureError` names a missing browser, an unsafe login URL, a closed window, cancel, timeout,
   and DevTools protocol errors; callers fall back to manual paste.

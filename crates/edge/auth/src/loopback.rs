@@ -5,6 +5,7 @@ use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+use timbre_client_kernel::Secret;
 
 const POLL: Duration = Duration::from_millis(50);
 const MAX_REQUEST_BYTES: usize = 16 * 1024;
@@ -97,7 +98,7 @@ impl LoopbackListener {
         expected_state: &str,
         cancel: &AtomicBool,
         deadline: Instant,
-    ) -> Result<String, CallbackError> {
+    ) -> Result<Secret<String>, CallbackError> {
         loop {
             if cancel.load(Ordering::Relaxed) {
                 return Err(CallbackError::Cancelled);
@@ -122,7 +123,7 @@ impl LoopbackListener {
         mut stream: TcpStream,
         peer: SocketAddr,
         expected_state: &str,
-    ) -> Option<Result<String, CallbackError>> {
+    ) -> Option<Result<Secret<String>, CallbackError>> {
         if !peer.ip().is_loopback() {
             return None;
         }
@@ -179,7 +180,7 @@ pub fn query_for_path(target: &str, path: &str) -> Option<Vec<(String, String)>>
 pub fn evaluate_callback(
     query: &[(String, String)],
     expected_state: &str,
-) -> Result<String, CallbackError> {
+) -> Result<Secret<String>, CallbackError> {
     let get = |k: &str| {
         query
             .iter()
@@ -195,7 +196,7 @@ pub fn evaluate_callback(
     }
     get("code")
         .filter(|c| !c.is_empty())
-        .map(str::to_owned)
+        .map(|c| Secret::new(c.to_owned()))
         .ok_or(CallbackError::MissingCode)
 }
 

@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
+use timbre_client_kernel::Secret;
 use timbre_edge_auth::{CallbackError, LoopbackListener, evaluate_callback, query_for_path};
 
 fn hit(port: u16, target: &str) -> String {
@@ -25,7 +26,9 @@ fn wait_in_thread(
     cancel: Arc<AtomicBool>,
 ) -> thread::JoinHandle<Result<String, CallbackError>> {
     thread::spawn(move || {
-        listener.wait_for_code(state, &cancel, Instant::now() + Duration::from_secs(10))
+        listener
+            .wait_for_code(state, &cancel, Instant::now() + Duration::from_secs(10))
+            .map(Secret::into_inner)
     })
 }
 
@@ -86,10 +89,13 @@ fn denial_and_missing_code_are_named() {
     )
     .unwrap();
     assert_eq!(
-        evaluate_callback(&q, "s"),
+        evaluate_callback(&q, "s").map(Secret::into_inner),
         Err(CallbackError::Denied("User said no".to_owned()))
     );
     let q = query_for_path("/cb?state=s", "/cb").unwrap();
-    assert_eq!(evaluate_callback(&q, "s"), Err(CallbackError::MissingCode));
+    assert_eq!(
+        evaluate_callback(&q, "s").map(Secret::into_inner),
+        Err(CallbackError::MissingCode)
+    );
     assert!(query_for_path("/other?code=1", "/cb").is_none());
 }

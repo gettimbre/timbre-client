@@ -2,10 +2,11 @@
 //! provider's [`BrowserSessionHint`].
 
 use serde_json::{Map, Value};
-use timbre_client_kernel::{BrowserSessionHint, CaptureKind};
+use std::fmt;
+use timbre_client_kernel::{BrowserSessionHint, CaptureKind, REDACTED, Secret};
 
 /// One cookie as the `DevTools` `Storage.getCookies` call reports it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Cookie {
     /// Cookie name.
     pub name: String,
@@ -13,6 +14,31 @@ pub struct Cookie {
     pub value: String,
     /// Cookie domain attribute (`.example.com` or a host).
     pub domain: String,
+}
+
+impl fmt::Debug for Cookie {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Cookie")
+            .field("name", &self.name)
+            .field("value", &REDACTED)
+            .field("domain", &self.domain)
+            .finish()
+    }
+}
+
+/// Whether `raw` may be handed to the browser command line: an `https` URL
+/// with a host, no userinfo, and no whitespace or control characters (the
+/// URL parser would strip some of those before they could be checked).
+pub fn is_safe_login_url(raw: &str) -> bool {
+    if raw.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return false;
+    }
+    url::Url::parse(raw).is_ok_and(|u| {
+        u.scheme() == "https"
+            && u.host_str().is_some_and(|h| !h.is_empty())
+            && u.username().is_empty()
+            && u.password().is_none()
+    })
 }
 
 fn host(raw: &str) -> String {
@@ -35,7 +61,7 @@ pub fn domain_matches(cookie_domain: &str, hint_domain: &str) -> bool {
 /// `CookieHeader` without `cookie_names` never matches here: there is no
 /// signal that login finished, so the caller keeps [`cookie_header`] and uses
 /// it when the user closes the window.
-pub fn evaluate_cookies(hint: &BrowserSessionHint, cookies: &[Cookie]) -> Option<String> {
+pub fn evaluate_cookies(hint: &BrowserSessionHint, cookies: &[Cookie]) -> Option<Secret<String>> {
     let scoped: Vec<&Cookie> = cookies
         .iter()
         .filter(|c| !c.value.is_empty() && domain_matches(&c.domain, &hint.cookie_domain))
@@ -45,7 +71,7 @@ pub fn evaluate_cookies(hint: &BrowserSessionHint, cookies: &[Cookie]) -> Option
             scoped
                 .iter()
                 .find(|c| &c.name == name)
-                .map(|c| c.value.clone())
+                .map(|c| Secret::new(c.value.clone()))
         }),
         CaptureKind::CookieHeader => {
             if hint.cookie_names.is_empty()
@@ -63,7 +89,7 @@ pub fn evaluate_cookies(hint: &BrowserSessionHint, cookies: &[Cookie]) -> Option
 }
 
 /// `name=value; ...` for every cookie in scope, deduplicated by name.
-pub fn cookie_header(cookies: &[&Cookie]) -> Option<String> {
+pub fn cookie_header(cookies: &[&Cookie]) -> Option<Secret<String>> {
     let mut seen: Vec<&str> = Vec::new();
     let mut parts = Vec::new();
     for c in cookies {
@@ -73,11 +99,14 @@ pub fn cookie_header(cookies: &[&Cookie]) -> Option<String> {
         seen.push(&c.name);
         parts.push(format!("{}={}", c.name, c.value));
     }
-    (!parts.is_empty()).then(|| parts.join("; "))
+    (!parts.is_empty()).then(|| Secret::new(parts.join("; ")))
 }
 
 /// Cookies in scope of `hint` as a `Cookie` header, for the close-window fallback.
-pub fn scoped_cookie_header(hint: &BrowserSessionHint, cookies: &[Cookie]) -> Option<String> {
+pub fn scoped_cookie_header(
+    hint: &BrowserSessionHint,
+    cookies: &[Cookie],
+) -> Option<Secret<String>> {
     let scoped: Vec<&Cookie> = cookies
         .iter()
         .filter(|c| !c.value.is_empty() && domain_matches(&c.domain, &hint.cookie_domain))
@@ -90,7 +119,7 @@ pub fn match_header(
     hint: &BrowserSessionHint,
     url: &str,
     headers: &Map<String, Value>,
-) -> Option<String> {
+) -> Option<Secret<String>> {
     if hint.capture_kind != CaptureKind::NetworkHeader {
         return None;
     }
@@ -105,7 +134,7 @@ pub fn match_header(
         .and_then(|(_, v)| v.as_str())
         .map(str::trim)
         .filter(|v| !v.is_empty())
-        .map(str::to_owned)
+        .map(|v| Secret::new(v.to_owned()))
 }
 
 /// Parse the `cookies` array of a `Storage.getCookies` result.
