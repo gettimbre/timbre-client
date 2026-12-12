@@ -61,6 +61,15 @@ tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "rt-multi-
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["tls12"] }
 url = "2.5.9"
 
+# Line tables keep file:line in workspace backtraces; full debug info for
+# dependencies (gpui, wgpu, aws-lc) bloated every test binary until ld ran
+# out of room on the Linux runner.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 unreachable_pub = "warn"
