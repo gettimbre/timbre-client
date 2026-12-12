@@ -10,6 +10,7 @@ use crate::app::widgets::{
     borderless_icon_button, popover_shadow, primary_button, secondary_button,
     secondary_icon_button, with_tnum,
 };
+use crate::app::widgets_links::{linked_text, opens_link, url_link};
 use crate::icons::{Icon, icon};
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, hsla, prelude::*, px};
@@ -155,10 +156,11 @@ impl TimbreApp {
                     .flex_wrap()
                     .items_center()
                     .gap(px(8.0))
-                    .child(
-                        secondary_button("src-open-oauth", "Open in browser", false, tokens)
-                            .on_click(move |_, _, cx| cx.open_url(&open_url)),
-                    )
+                    .child(opens_link(
+                        secondary_button("src-open-oauth", "Open in browser", false, tokens),
+                        &open_url,
+                    ))
+                    .child(url_link("src-oauth-url", url, 12.0, tokens))
                     .child(copy_btn.on_click(cx.listener(move |this, _, _, cx| {
                         this.action_copy_link_value(copy_url.clone(), cx);
                     }))),
@@ -172,12 +174,13 @@ impl TimbreApp {
             .flex()
             .flex_col()
             .gap(px(10.0))
-            .child(
-                div()
-                    .text_size(px(12.5))
-                    .text_color(tokens.ink_secondary)
-                    .child(instructions.to_owned()),
-            )
+            .child(linked_text(
+                "src-link-instr",
+                instructions,
+                12.5,
+                tokens.ink_secondary,
+                tokens,
+            ))
             .child(self.provider_link_input.clone())
             .into_any_element()
     }
@@ -230,10 +233,11 @@ fn render_device_code_step(
                     )
                     .child(user_code.to_owned()),
                 )
-                .child(
-                    secondary_button("src-open-dev", "Open verification page", false, tokens)
-                        .on_click(move |_, _, cx| cx.open_url(&open_url)),
-                )
+                .child(opens_link(
+                    secondary_button("src-open-dev", "Open verification page", false, tokens),
+                    &open_url,
+                ))
+                .child(url_link("src-dev-url", verification_url, 12.0, tokens))
                 .child(copy_btn.on_click(cx.listener(move |this, _, _, cx| {
                     this.action_copy_link_value(copy_code.clone(), cx);
                 }))),

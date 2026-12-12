@@ -6,12 +6,13 @@
 use crate::app::TimbreApp;
 use crate::app::motion::SEARCH_BODY_OMEGA;
 use crate::app::state::sources_setup::{AuthFlow, AuthFlowKind};
+use crate::app::widgets_links::open_link;
 use gpui::{ClipboardItem, Context, Window};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 use timbre_client_core::auth_flows::{
-    DevicePollEnd, configure_first, redirect_plan, run_device_poll,
+    DevicePollEnd, configure_first, is_safe_link, redirect_plan, run_device_poll,
 };
 use timbre_client_kernel::{
     AuthHint, BrowserSessionHint, LinkCompletion, LinkPoll, LinkStart, ProviderStatus, Secret,
@@ -20,6 +21,8 @@ use timbre_edge_auth::{CaptureError, LoopbackListener, capture_session, find_bro
 
 const LOOPBACK_WAIT: Duration = Duration::from_secs(300);
 const WINDOW_WAIT: Duration = Duration::from_secs(600);
+
+const BAD_LINK: &str = "The source returned a sign-in link Timbre will not open.";
 
 impl TimbreApp {
     /// Start the sign-in method `hint_idx` (the preferred one when `None`).
@@ -179,6 +182,9 @@ impl TimbreApp {
                     Ok(v) => v,
                     Err(msg) => return app.fail_flow(&wait_cancel, msg, cx),
                 };
+                if !is_safe_link(&url) {
+                    return app.fail_flow(&wait_cancel, BAD_LINK.to_owned(), cx);
+                }
                 if let Some(flow) = app.state.sources.setup.flow.as_mut() {
                     flow.kind = AuthFlowKind::Loopback { url: url.clone() };
                 }
@@ -239,7 +245,7 @@ impl TimbreApp {
                     flow.copied_until = Some(Instant::now() + Duration::from_millis(1_500));
                 }
                 cx.write_to_clipboard(ClipboardItem::new_string(user_code));
-                cx.open_url(&verification_url);
+                open_link(&verification_url, cx);
                 cx.notify();
                 let poll_cancel = Arc::clone(&cancel);
                 app.spawn_scoped(

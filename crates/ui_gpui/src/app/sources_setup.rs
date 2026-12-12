@@ -5,6 +5,7 @@ use crate::app::TimbreApp;
 use crate::app::widgets::{
     borderless_icon_button, popover_shadow, primary_button, secondary_button, secondary_icon_button,
 };
+use crate::app::widgets_links::{linked_text, opens_link};
 use crate::icons::{Icon, icon};
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, FontWeight, Hsla, div, hsla, prelude::*, px};
@@ -228,25 +229,26 @@ impl TimbreApp {
             );
         }
         if let Some(url) = field.help_url.clone() {
-            row = row.child(
+            row = row.child(opens_link(
                 secondary_icon_button(
                     ("setup-help", idx),
                     Icon::ArrowRight,
                     "Open Dashboard",
                     false,
                     tokens,
-                )
-                .on_click(move |_, _, cx| cx.open_url(&url)),
-            );
+                ),
+                &url,
+            ));
         }
         let mut col = div().w_full().flex().flex_col().gap(px(6.0)).child(head);
         if let Some(help) = field.help_text.clone() {
-            col = col.child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(tokens.ink_secondary)
-                    .child(help),
-            );
+            col = col.child(linked_text(
+                &format!("help-{}", field.key),
+                &help,
+                12.0,
+                tokens.ink_secondary,
+                tokens,
+            ));
         }
         col = col.child(row);
         if !field.setup_steps.is_empty() {
@@ -263,12 +265,13 @@ impl TimbreApp {
                                 .text_color(tokens.ink_faint)
                                 .child(format!("{}.", n + 1)),
                         )
-                        .child(
-                            div()
-                                .flex_1()
-                                .text_color(tokens.ink_secondary)
-                                .child(step.clone()),
-                        ),
+                        .child(div().flex_1().min_w(px(0.0)).child(linked_text(
+                            &format!("step-{}-{n}", field.key),
+                            step,
+                            12.0,
+                            tokens.ink_secondary,
+                            tokens,
+                        ))),
                 );
             }
             col = col.child(steps);

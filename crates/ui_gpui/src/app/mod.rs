@@ -95,6 +95,7 @@ mod transport_controls;
 pub(crate) mod volume_slider;
 pub mod widgets;
 mod widgets_buttons;
+mod widgets_links;
 mod window_chrome;
 
 use crate::app::art_cache::ArtGpuCache;

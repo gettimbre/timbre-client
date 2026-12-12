@@ -8,6 +8,7 @@ use crate::app::widgets::{
     borderless_icon_button, popover_shadow, primary_button, secondary_button,
     secondary_icon_button, with_tnum,
 };
+use crate::app::widgets_links::{linked_text, opens_link, url_link};
 use crate::icons::Icon;
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px};
@@ -118,7 +119,6 @@ impl TimbreApp {
         let body: AnyElement = match &flow.kind {
             AuthFlowKind::Starting => waiting("Starting sign-in...".to_owned(), tokens),
             AuthFlowKind::Loopback { url } => {
-                let url = url.clone();
                 div()
                     .flex()
                     .flex_col()
@@ -128,10 +128,15 @@ impl TimbreApp {
                         tokens,
                     ))
                     .child(
-                        div().flex().items_center().gap(px(10.0)).child(
-                            secondary_button("auth-reopen", "Open again", false, tokens)
-                                .on_click(move |_, _, cx| cx.open_url(&url)),
-                        ),
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(10.0))
+                            .child(
+                                opens_link(secondary_button("auth-reopen", "Open again", false, tokens), url),
+                            )
+                            .child(url_link("auth-loopback-url", url, 12.0, tokens)),
                     )
                     .child(waiting(format!("Waiting for the browser  {elapsed}"), tokens))
                     .into_any_element()
@@ -145,7 +150,7 @@ impl TimbreApp {
                 let status = format!("Waiting for confirmation  {elapsed}  -  code expires in {left}");
                 device_body(verification_url, user_code, copied, status, tokens, cx)
             }
-            AuthFlowKind::Window { .. } => div()
+            AuthFlowKind::Window { login_url } => div()
                 .flex()
                 .flex_col()
                 .gap(px(10.0))
@@ -153,6 +158,7 @@ impl TimbreApp {
                     "A sign-in window is open. Sign in there; it closes by itself when Timbre has what it needs.",
                     tokens,
                 ))
+                .child(url_link("auth-window-url", login_url, 12.0, tokens))
                 .child(waiting(format!("Waiting for sign-in  {elapsed}"), tokens))
                 .into_any_element(),
             AuthFlowKind::BrowserPaste {
@@ -165,13 +171,24 @@ impl TimbreApp {
                     .flex_col()
                     .gap(px(10.0))
                     .child(
-                        div().flex().items_center().gap(px(10.0)).child(
-                            secondary_icon_button("auth-browser", Icon::ArrowRight, "Open in Browser", false, tokens)
-                                .on_click(move |_, _, cx| cx.open_url(&url)),
-                        ),
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(10.0))
+                            .child(
+                                opens_link(secondary_icon_button(
+                                    "auth-browser",
+                                    Icon::ArrowRight,
+                                    "Open in Browser",
+                                    false,
+                                    tokens,
+                                ), &url),
+                            )
+                            .child(url_link("auth-login-url", login_url, 12.0, tokens)),
                     )
                     .when(!instructions.is_empty(), |d| {
-                        d.child(text(instructions.clone(), tokens))
+                        d.child(linked_text("auth-instr", instructions, 12.5, tokens.ink_secondary, tokens))
                     })
                     .child(self.render_paste_row(flow.submitting, tokens, cx))
                     .into_any_element()
@@ -180,7 +197,7 @@ impl TimbreApp {
                 .flex()
                 .flex_col()
                 .gap(px(10.0))
-                .child(text(instructions.clone(), tokens))
+                .child(linked_text("auth-instr", instructions, 12.5, tokens.ink_secondary, tokens))
                 .child(self.render_paste_row(flow.submitting, tokens, cx))
                 .into_any_element(),
         };
@@ -231,7 +248,6 @@ fn device_body(
     tokens: &ThemeTokens,
     cx: &mut Context<TimbreApp>,
 ) -> AnyElement {
-    let open = verification_url.to_owned();
     let code = user_code.to_owned();
     let copy = if copied {
         secondary_icon_button("auth-copy", Icon::Check, "Copied", true, tokens)
@@ -273,10 +289,20 @@ fn device_body(
                 .child(copy.on_click(cx.listener(move |this, _, _, cx| {
                     this.action_copy_setup_value(code.clone(), cx);
                 })))
-                .child(
-                    secondary_button("auth-open", "Open page", false, tokens)
-                        .on_click(move |_, _, cx| cx.open_url(&open)),
-                ),
+                .child(opens_link(
+                    secondary_button("auth-open", "Open page", false, tokens),
+                    verification_url,
+                )),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .text_size(px(12.0))
+                .text_color(tokens.ink_faint)
+                .child("Page:")
+                .child(url_link("auth-device-url", verification_url, 12.0, tokens)),
         )
         .child(waiting(status, tokens))
         .into_any_element()
