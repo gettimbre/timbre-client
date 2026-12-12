@@ -11,8 +11,9 @@ use timbre_client_kernel::{
 use tokio::runtime::{Handle, RuntimeFlavor};
 use tokio::sync::{Semaphore, watch};
 
-/// Default maximum concurrent artwork HTTP requests (respecting Timbre's server permit cap).
-pub const DEFAULT_MAX_CONCURRENT_ART: usize = 4;
+/// Default maximum concurrent artwork HTTP requests: the desktop UI keeps up to
+/// ten bulk and two focal cover fetches in flight.
+pub const DEFAULT_MAX_CONCURRENT_ART: usize = 12;
 
 /// Singleflight deduplication key for cover artwork fetches.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

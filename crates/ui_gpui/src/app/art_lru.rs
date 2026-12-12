@@ -138,6 +138,19 @@ impl<K: Eq + Hash + Clone> TransientBackoff<K> {
             .is_some_and(|(until, _)| now < until)
     }
 
+    pub(crate) fn remaining(
+        &self,
+        key: &K,
+        slot: usize,
+        now: std::time::Instant,
+    ) -> Option<std::time::Duration> {
+        self.slots
+            .get(key)
+            .and_then(|arr| arr.get(slot).copied().flatten())
+            .map(|(until, _)| until.saturating_duration_since(now))
+            .filter(|left| !left.is_zero())
+    }
+
     pub(crate) fn record_failure(&mut self, key: &K, slot: usize, now: std::time::Instant) {
         if self.slots.len() > PRUNE_THRESHOLD {
             self.slots

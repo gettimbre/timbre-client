@@ -4,20 +4,13 @@
 
 pub use crate::app::art_decode::{decode_square_cover_image, decode_to_render_image};
 pub use crate::app::art_lru::BoundedLru;
-
-use crate::app::art_lru::{TransientBackoff, clear_bit, prune_expired_slots};
+pub use crate::app::art_tracker::{ArtFetchTracker, FOCAL_ART_RESERVE, MAX_CONCURRENT_ART_FETCHES};
 
 use gpui::{App, Context, EventEmitter, RenderImage, Window};
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use timbre_client_kernel::{ArtId, SmokedPalette};
-
-/// Maximum concurrent background artwork fetches spawned from the UI so
-/// scrolling large galleries never saturates GPUI's shared background pool.
-pub const MAX_CONCURRENT_ART_FETCHES: usize = 4;
-const MAX_QUEUED_ART_FETCHES: usize = 64;
-const MISSING_ART_TTL: Duration = Duration::from_secs(300);
 
 /// Maximum cached mini, thumb, and hero `RenderImage` textures.
 pub const MINI_LRU_CAPACITY: usize = 384;
@@ -44,10 +37,10 @@ pub enum ArtSize {
 }
 
 impl ArtSize {
-    const fn bit(self) -> u8 {
+    pub(crate) const fn bit(self) -> u8 {
         1 << self.slot()
     }
-    const fn slot(self) -> usize {
+    pub(crate) const fn slot(self) -> usize {
         match self {
             Self::Mini => 0,
             Self::Thumb => 1,
@@ -76,146 +69,6 @@ pub enum ArtFetchOutcome {
 pub struct ArtLoaded {
     /// Artwork id that finished fetching.
     pub art_id: ArtId,
-}
-
-/// Pure GPUI-independent epoch and bitmask tracker for in-flight, bounded
-/// queued, and TTL-expiring confirmed-missing artwork fetches.
-#[derive(Debug, Default)]
-pub struct ArtFetchTracker {
-    epoch: u64,
-    active_count: usize,
-    in_flight: HashMap<ArtId, u8>,
-    queued: HashMap<ArtId, u8>,
-    pending_queue: VecDeque<(ArtId, ArtSize)>,
-    missing: HashMap<ArtId, [Option<Instant>; 3]>,
-    backoff: TransientBackoff<ArtId>,
-}
-
-impl ArtFetchTracker {
-    /// Current cache epoch (incremented on every full teardown).
-    pub const fn epoch(&self) -> u64 {
-        self.epoch
-    }
-
-    fn is_missing_fresh(&self, art_id: &ArtId, size: ArtSize, now: Instant) -> bool {
-        self.missing
-            .get(art_id)
-            .and_then(|slots| slots.get(size.slot()).copied().flatten())
-            .is_some_and(|at| now.saturating_duration_since(at) < MISSING_ART_TTL)
-    }
-
-    fn is_suppressed(&self, art_id: &ArtId, size: ArtSize, now: Instant) -> bool {
-        self.is_missing_fresh(art_id, size, now)
-            || self.backoff.is_cooling_down(art_id, size.slot(), now)
-    }
-
-    /// Claim `(art_id, size)` if not already cached, in-flight, queued, or cooling down.
-    pub fn begin(&mut self, art_id: &ArtId, size: ArtSize, already_cached: bool) -> Option<u64> {
-        let bit = size.bit();
-        let now = Instant::now();
-        if already_cached
-            || self.is_suppressed(art_id, size, now)
-            || (self.in_flight.get(art_id).copied().unwrap_or(0) & bit) != 0
-            || (self.queued.get(art_id).copied().unwrap_or(0) & bit) != 0
-        {
-            return None;
-        }
-        if self.active_count < MAX_CONCURRENT_ART_FETCHES {
-            *self.in_flight.entry(art_id.clone()).or_insert(0) |= bit;
-            self.active_count = self.active_count.saturating_add(1);
-            return Some(self.epoch);
-        }
-        if self.pending_queue.len() >= MAX_QUEUED_ART_FETCHES
-            && let Some((evicted_id, evicted_size)) = self.pending_queue.pop_front()
-        {
-            clear_bit(&mut self.queued, &evicted_id, evicted_size.bit());
-        }
-        *self.queued.entry(art_id.clone()).or_insert(0) |= bit;
-        self.pending_queue.push_back((art_id.clone(), size));
-        None
-    }
-
-    /// Pop the next queued artwork request into an active slot if capacity allows.
-    pub fn pop_next_queued(&mut self) -> Option<(u64, ArtId, ArtSize)> {
-        while self.active_count < MAX_CONCURRENT_ART_FETCHES {
-            let (art_id, size) = self.pending_queue.pop_back()?;
-            let bit = size.bit();
-            clear_bit(&mut self.queued, &art_id, bit);
-            if self.is_suppressed(&art_id, size, Instant::now())
-                || (self.in_flight.get(&art_id).copied().unwrap_or(0) & bit) != 0
-            {
-                continue;
-            }
-            *self.in_flight.entry(art_id.clone()).or_insert(0) |= bit;
-            self.active_count = self.active_count.saturating_add(1);
-            return Some((self.epoch, art_id, size));
-        }
-        None
-    }
-
-    /// Complete a fetch for `fetch_epoch`, returning `false` when stale.
-    pub fn finish(
-        &mut self,
-        fetch_epoch: u64,
-        art_id: &ArtId,
-        size: ArtSize,
-        not_found: bool,
-    ) -> bool {
-        if fetch_epoch != self.epoch {
-            return false;
-        }
-        let bit = size.bit();
-        if clear_bit(&mut self.in_flight, art_id, bit) {
-            self.active_count = self.active_count.saturating_sub(1);
-        }
-        self.backoff.clear_slot(art_id, size.slot());
-        if not_found {
-            let now = Instant::now();
-            prune_expired_slots(&mut self.missing, now, MISSING_ART_TTL);
-            let entry = self
-                .missing
-                .entry(art_id.clone())
-                .or_insert([None, None, None]);
-            if let Some(slot) = entry.get_mut(size.slot()) {
-                *slot = Some(now);
-            }
-        } else if let Some(slots) = self.missing.get_mut(art_id)
-            && let Some(slot) = slots.get_mut(size.slot())
-        {
-            *slot = None;
-        }
-        true
-    }
-
-    /// Complete a transient failure with exponential retry backoff (`15s..=120s`).
-    pub fn finish_transient(&mut self, fetch_epoch: u64, art_id: &ArtId, size: ArtSize) -> bool {
-        if fetch_epoch != self.epoch {
-            return false;
-        }
-        if clear_bit(&mut self.in_flight, art_id, size.bit()) {
-            self.active_count = self.active_count.saturating_sub(1);
-        }
-        self.backoff
-            .record_failure(art_id, size.slot(), Instant::now());
-        true
-    }
-
-    /// Advance epoch and clear all in-flight, queued, missing, and backoff markers.
-    pub fn reset(&mut self) {
-        self.epoch = self.epoch.wrapping_add(1);
-        self.active_count = 0;
-        self.in_flight.clear();
-        self.queued.clear();
-        self.pending_queue.clear();
-        self.missing.clear();
-        self.backoff.clear();
-    }
-
-    /// Clear confirmed-missing and transient backoff markers (e.g. rescan or reconnect).
-    pub fn clear_missing(&mut self) {
-        self.missing.clear();
-        self.backoff.clear();
-    }
 }
 
 const ART_DELAYED_DROP_KEEP: usize = 4;
@@ -289,14 +142,24 @@ impl ArtGpuCache {
         self.palettes.peek(art_id).copied()
     }
 
-    /// Returns `Some(epoch)` if `(art_id, size)` should be fetched now.
-    pub fn begin_fetch(&mut self, art_id: &ArtId, size: ArtSize) -> Option<u64> {
+    /// Returns `Some(epoch)` if `(art_id, size)` should be fetched now;
+    /// `focal` covers (now playing, hero) jump the bulk thumbnail queue.
+    pub fn begin_fetch(&mut self, art_id: &ArtId, size: ArtSize, focal: bool) -> Option<u64> {
         let already = match size {
             ArtSize::Mini => self.minis.peek(art_id).is_some(),
             ArtSize::Thumb => self.thumbs.peek(art_id).is_some(),
             ArtSize::Hero => self.heroes.peek(art_id).is_some(),
         };
-        self.tracker.begin(art_id, size, already)
+        if focal {
+            self.tracker.begin_focal(art_id, size, already)
+        } else {
+            self.tracker.begin(art_id, size, already)
+        }
+    }
+
+    /// Time left before a failed `(art_id, size)` may be fetched again.
+    pub fn retry_in(&self, art_id: &ArtId, size: ArtSize) -> Option<Duration> {
+        self.tracker.retry_in(art_id, size)
     }
 
     /// Store a decoded image and optional palette when `fetch_epoch` matches

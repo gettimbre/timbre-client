@@ -1,16 +1,12 @@
-//! Playlist edits, favorites with rollback, offline downloads, artwork cache
-//! fetches, audio output device switching, and UI preference persistence.
+//! Playlist edits, favorites with rollback, offline downloads, audio output
+//! device switching, and UI preference persistence.
 
 use crate::app::TimbreApp;
-use crate::app::art_cache::{
-    ArtFetchOutcome, ArtSize, HERO_ART_SIZE_PX, MINI_ART_SIZE_PX, THUMB_ART_SIZE_PX,
-    decode_square_cover_image,
-};
 use crate::host::UiPrefs;
-use gpui::{Context, RenderImage};
+use gpui::Context;
 use std::sync::Arc;
 use timbre_client_kernel::{
-    AlbumId, ArtId, Fallible, FavoriteKind, PlaylistId, ReplayGainMode, Track, TrackId,
+    AlbumId, Fallible, FavoriteKind, PlaylistId, ReplayGainMode, Track, TrackId,
 };
 
 impl TimbreApp {
@@ -215,71 +211,6 @@ impl TimbreApp {
         let _ = self.host.set_replay_gain(mode);
         self.persist_ui_prefs();
         cx.notify();
-    }
-
-    /// Look up cover art in the tri-pool GPU cache using `&self`, spawning a
-    /// bounded epoch-guarded fetch whenever the exact requested tier misses.
-    pub(crate) fn cover_image(
-        &self,
-        art_id: Option<&ArtId>,
-        size: ArtSize,
-        cx: &mut Context<Self>,
-    ) -> Option<Arc<RenderImage>> {
-        let art_id = art_id?;
-        let (existing, exact_hit) = self
-            .art_cache
-            .update(cx, |cache, _| cache.get_or_fallback(art_id, size));
-        if exact_hit {
-            return existing;
-        }
-        let fetch_epoch = self
-            .art_cache
-            .update(cx, |cache, _| cache.begin_fetch(art_id, size));
-        if let Some(epoch) = fetch_epoch {
-            self.spawn_art_fetch(epoch, art_id.clone(), size, cx);
-        }
-        existing
-    }
-
-    fn spawn_art_fetch(&self, epoch: u64, art_owned: ArtId, size: ArtSize, cx: &mut Context<Self>) {
-        let host = Arc::clone(&self.host);
-        let offline = self.state.connection.offline_mode;
-        let size_px = match size {
-            ArtSize::Mini => MINI_ART_SIZE_PX,
-            ArtSize::Thumb => THUMB_ART_SIZE_PX,
-            ArtSize::Hero => HERO_ART_SIZE_PX,
-        };
-        let cache_entity = self.art_cache.clone();
-        cx.spawn(async move |this, cx| {
-            let (id, outcome) = cx
-                .background_executor()
-                .spawn(async move {
-                    let outcome = match host.fetch_artwork(&art_owned, size_px) {
-                        Ok(Some(asset)) => ArtFetchOutcome::Loaded {
-                            image: decode_square_cover_image(&asset.bytes, size_px),
-                            palette: asset.palette,
-                        },
-                        // Offline misses must never poison the negative cache once back online.
-                        Ok(None) if offline => ArtFetchOutcome::TransientError,
-                        Ok(None) => ArtFetchOutcome::NotFound,
-                        Err(_) => ArtFetchOutcome::TransientError,
-                    };
-                    (art_owned, outcome)
-                })
-                .await;
-            let next = cache_entity
-                .update(cx, |cache, cx| {
-                    cache.finish_fetch(epoch, id, size, outcome, cx)
-                })
-                .ok()
-                .flatten();
-            if let Some((next_epoch, next_id, next_size)) = next {
-                let _ = this.update(cx, |app, cx| {
-                    app.spawn_art_fetch(next_epoch, next_id, next_size, cx);
-                });
-            }
-        })
-        .detach();
     }
 
     fn collect_ui_prefs(&self) -> UiPrefs {

@@ -12,8 +12,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use timbre_client_kernel::{ArtId, ServerId};
 use timbre_edge_http::{
-    ArtFetchLimiter, ArtKey, ChunkPrefetcher, HttpClient, HttpClientConfig, PrefetchConfig,
-    RangeOutcome, failures,
+    ArtFetchLimiter, ArtKey, ChunkPrefetcher, DEFAULT_MAX_CONCURRENT_ART, HttpClient,
+    HttpClientConfig, PrefetchConfig, RangeOutcome, failures,
 };
 use tokio::net::TcpListener;
 use url::Url;
@@ -211,7 +211,7 @@ fn chunk_prefetcher_handles_206_200_restart_416_and_generation_cancellation() {
 }
 
 #[test]
-fn art_limiter_deduplicates_singleflight_and_caps_concurrency_at_four() {
+fn art_limiter_deduplicates_singleflight_and_caps_concurrency_at_default() {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(4)
         .enable_all()
@@ -248,11 +248,12 @@ fn art_limiter_deduplicates_singleflight_and_caps_concurrency_at_four() {
         }
         assert_eq!(calls.load(Ordering::Acquire), 1);
 
-        // 2. 12 distinct artwork ids peak at <= 4 concurrent in-flight fetches.
+        // 2. Twice the default distinct ids never exceed the default in flight.
         let active = Arc::new(AtomicUsize::new(0));
         let peak = Arc::new(AtomicUsize::new(0));
         let mut distinct = Vec::new();
-        for i in 0..12u32 {
+        let burst = u32::try_from(DEFAULT_MAX_CONCURRENT_ART * 2).unwrap();
+        for i in 0..burst {
             let lim = Arc::clone(&limiter);
             let k = ArtKey {
                 server: srv.clone(),
@@ -275,7 +276,7 @@ fn art_limiter_deduplicates_singleflight_and_caps_concurrency_at_four() {
         for t in distinct {
             t.await.unwrap().unwrap();
         }
-        assert!(peak.load(Ordering::Acquire) <= 4);
-        assert!(peak.load(Ordering::Acquire) >= 2);
+        assert!(peak.load(Ordering::Acquire) <= DEFAULT_MAX_CONCURRENT_ART);
+        assert!(peak.load(Ordering::Acquire) > 4);
     });
 }

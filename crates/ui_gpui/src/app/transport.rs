@@ -57,7 +57,7 @@ impl TimbreApp {
         let Some(track) = active_track else {
             return render_idle_transport_meta(tokens);
         };
-        let cover_img = self.cover_image(track.cover_art_id.as_ref(), ArtSize::Mini, cx);
+        let cover_img = self.focal_cover_image(track.cover_art_id.as_ref(), ArtSize::Mini, cx);
         let fav = self.state.catalog.is_track_favorite(&track.id);
         let tid = track.id.clone();
         let preview = self.state.sources.is_preview_only(&track.id);

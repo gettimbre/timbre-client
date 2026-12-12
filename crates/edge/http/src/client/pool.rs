@@ -18,7 +18,7 @@ use timbre_client_kernel::{ClientFailure, Fallible, RecoveryKind};
 use tokio::net::TcpStream;
 use url::Url;
 
-const MAX_IDLE_H1_PER_HOST: usize = 4;
+const MAX_IDLE_H1_PER_HOST: usize = 12;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct PoolKey {

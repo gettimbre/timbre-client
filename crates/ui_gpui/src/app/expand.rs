@@ -187,7 +187,7 @@ impl TimbreApp {
     ) -> AnyElement {
         let hero_img = active_track
             .and_then(|t| t.cover_art_id.as_ref())
-            .and_then(|art_id| self.cover_image(Some(art_id), ArtSize::Hero, cx));
+            .and_then(|art_id| self.focal_cover_image(Some(art_id), ArtSize::Hero, cx));
         let album_id = active_track.map_or("none", Track::art_seed);
         let album_title = active_track.map_or("Timbre", |t| t.album.as_str());
 

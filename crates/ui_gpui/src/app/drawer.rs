@@ -196,7 +196,7 @@ impl TimbreApp {
         let theme = self.state.theme;
         let track = self.playback.active_track()?;
         let playing = self.state.playback.playback_state == PlaybackState::Playing;
-        let cover_img = self.cover_image(track.cover_art_id.as_ref(), ArtSize::Mini, cx);
+        let cover_img = self.focal_cover_image(track.cover_art_id.as_ref(), ArtSize::Mini, cx);
         let sub = if track.display_artist.trim().is_empty() {
             track.album.clone()
         } else {

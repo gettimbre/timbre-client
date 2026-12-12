@@ -6,6 +6,7 @@
 //! `StagePaneView`, `DrawerPaneView`) via `AnyView::cached(...)`, while
 //! running all host network/storage work off the UI thread.
 
+mod actions_art;
 mod actions_connect;
 mod actions_library;
 mod actions_library_detail;
@@ -34,6 +35,7 @@ mod albums_grid;
 pub mod art_cache;
 mod art_decode;
 mod art_lru;
+mod art_tracker;
 mod artists;
 mod artists_header;
 mod cached_panes;
