@@ -102,6 +102,13 @@ fn word_groups(text: &str) -> Vec<Vec<Piece<'_>>> {
     groups
 }
 
+/// Whether `text` holds at least one safe link.
+pub(crate) fn has_link(text: &str) -> bool {
+    split_links(text)
+        .iter()
+        .any(|s| matches!(s, TextSpan::Link(_)))
+}
+
 /// `text` with every safe URL in it turned into a link. `scope` keeps the
 /// link ids unique across the view.
 pub(crate) fn linked_text(
@@ -111,10 +118,7 @@ pub(crate) fn linked_text(
     color: Hsla,
     tokens: &ThemeTokens,
 ) -> AnyElement {
-    if !split_links(text)
-        .iter()
-        .any(|s| matches!(s, TextSpan::Link(_)))
-    {
+    if !has_link(text) {
         return div()
             .text_size(px(size))
             .text_color(color)

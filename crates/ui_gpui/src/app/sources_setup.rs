@@ -5,7 +5,7 @@ use crate::app::TimbreApp;
 use crate::app::widgets::{
     borderless_icon_button, popover_shadow, primary_button, secondary_button, secondary_icon_button,
 };
-use crate::app::widgets_links::{linked_text, opens_link};
+use crate::app::widgets_links::{linked_text, opens_link, url_link};
 use crate::icons::{Icon, icon};
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, FontWeight, Hsla, div, hsla, prelude::*, px};
@@ -167,10 +167,10 @@ impl TimbreApp {
             )
             .child(body)
             .when_some(setup.config_error.clone(), |col, err| {
-                col.child(inline_note(err, true, tokens))
+                col.child(inline_note("cfg-err", &err, true, tokens))
             })
             .when_some(setup.config_notice.clone(), |col, note| {
-                col.child(inline_note(note, false, tokens))
+                col.child(inline_note("cfg-note", &note, false, tokens))
             })
             .child(
                 div().flex().items_center().gap(px(8.0)).child(save).child(
@@ -239,6 +239,7 @@ impl TimbreApp {
                 ),
                 &url,
             ));
+            row = row.child(url_link(("setup-help-url", idx), &url, 12.0, tokens));
         }
         let mut col = div().w_full().flex().flex_col().gap(px(6.0)).child(head);
         if let Some(help) = field.help_text.clone() {
@@ -280,7 +281,12 @@ impl TimbreApp {
     }
 }
 
-pub(crate) fn inline_note(text: String, error: bool, tokens: &ThemeTokens) -> AnyElement {
+pub(crate) fn inline_note(
+    scope: &str,
+    text: &str,
+    error: bool,
+    tokens: &ThemeTokens,
+) -> AnyElement {
     let color = if error {
         tokens.heart_active
     } else {
@@ -293,8 +299,12 @@ pub(crate) fn inline_note(text: String, error: bool, tokens: &ThemeTokens) -> An
         .bg(color.opacity(0.11))
         .border_1()
         .border_color(color.opacity(0.28))
-        .text_size(px(12.0))
-        .text_color(if error { color } else { tokens.ink_secondary })
-        .child(text)
+        .child(linked_text(
+            scope,
+            text,
+            12.0,
+            if error { color } else { tokens.ink_secondary },
+            tokens,
+        ))
         .into_any_element()
 }

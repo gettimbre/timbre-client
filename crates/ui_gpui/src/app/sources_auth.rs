@@ -101,7 +101,7 @@ impl TimbreApp {
             )
             .child(body)
             .when_some(flow.error.clone(), |col, err| {
-                col.child(inline_note(err, true, tokens))
+                col.child(inline_note("auth-err", &err, true, tokens))
             })
             .child(footer)
             .into_any_element()
@@ -150,7 +150,10 @@ impl TimbreApp {
                 let status = format!("Waiting for confirmation  {elapsed}  -  code expires in {left}");
                 device_body(verification_url, user_code, copied, status, tokens, cx)
             }
-            AuthFlowKind::Window { login_url } => div()
+            AuthFlowKind::Window {
+                login_url,
+                instructions,
+            } => div()
                 .flex()
                 .flex_col()
                 .gap(px(10.0))
@@ -159,6 +162,9 @@ impl TimbreApp {
                     tokens,
                 ))
                 .child(url_link("auth-window-url", login_url, 12.0, tokens))
+                .when(!instructions.is_empty(), |d| {
+                    d.child(linked_text("auth-instr", instructions, 12.5, tokens.ink_secondary, tokens))
+                })
                 .child(waiting(format!("Waiting for sign-in  {elapsed}"), tokens))
                 .into_any_element(),
             AuthFlowKind::BrowserPaste {
@@ -193,11 +199,16 @@ impl TimbreApp {
                     .child(self.render_paste_row(flow.submitting, tokens, cx))
                     .into_any_element()
             }
-            AuthFlowKind::Paste { instructions, .. } => div()
+            AuthFlowKind::Paste {
+                instructions,
+                help_url,
+                ..
+            } => div()
                 .flex()
                 .flex_col()
                 .gap(px(10.0))
                 .child(linked_text("auth-instr", instructions, 12.5, tokens.ink_secondary, tokens))
+                .when_some(help_url.as_deref(), |d, url| d.child(where_to_get(url, tokens)))
                 .child(self.render_paste_row(flow.submitting, tokens, cx))
                 .into_any_element(),
         };
@@ -305,5 +316,17 @@ fn device_body(
                 .child(url_link("auth-device-url", verification_url, 12.0, tokens)),
         )
         .child(waiting(status, tokens))
+        .into_any_element()
+}
+
+fn where_to_get(url: &str, tokens: &ThemeTokens) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .text_size(px(12.0))
+        .text_color(tokens.ink_faint)
+        .child("Where to get it:")
+        .child(url_link("auth-help-url", url, 12.0, tokens))
         .into_any_element()
 }

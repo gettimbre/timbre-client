@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 use timbre_client_core::auth_flows::{
-    DevicePollEnd, configure_first, is_safe_link, redirect_plan, run_device_poll,
+    DevicePollEnd, configure_first, first_help_url, is_safe_link, redirect_plan, run_device_poll,
 };
 use timbre_client_kernel::{
     AuthHint, BrowserSessionHint, LinkCompletion, LinkPoll, LinkStart, ProviderStatus, Secret,
@@ -22,6 +22,7 @@ use timbre_edge_auth::{CaptureError, LoopbackListener, capture_session, find_bro
 const LOOPBACK_WAIT: Duration = Duration::from_secs(300);
 const WINDOW_WAIT: Duration = Duration::from_secs(600);
 
+const PASTE_FALLBACK: &str = "Paste the access token.";
 const BAD_LINK: &str = "The source returned a sign-in link Timbre will not open.";
 
 impl TimbreApp {
@@ -74,8 +75,8 @@ impl TimbreApp {
             }
             AuthHint::PasteSecret { instructions } => {
                 let kind = AuthFlowKind::Paste {
-                    instructions: instructions
-                        .unwrap_or_else(|| "Paste the access token.".to_owned()),
+                    instructions: instructions.unwrap_or_else(|| PASTE_FALLBACK.to_owned()),
+                    help_url: first_help_url(&provider.setup.config_fields),
                     method: "paste_secret".to_owned(),
                 };
                 self.begin_flow(&provider, kind, cx);
@@ -96,7 +97,8 @@ impl TimbreApp {
             AuthFlowKind::Paste {
                 instructions: instructions
                     .clone()
-                    .unwrap_or_else(|| "Paste the access token.".to_owned()),
+                    .unwrap_or_else(|| PASTE_FALLBACK.to_owned()),
+                help_url: first_help_url(&provider.setup.config_fields),
                 method: "paste_secret".to_owned(),
             }
         } else if let Some(AuthHint::BrowserSession(b)) = hints
@@ -109,7 +111,8 @@ impl TimbreApp {
             }
         } else {
             AuthFlowKind::Paste {
-                instructions: "Paste the access token.".to_owned(),
+                instructions: PASTE_FALLBACK.to_owned(),
+                help_url: first_help_url(&provider.setup.config_fields),
                 method: "paste_secret".to_owned(),
             }
         };
@@ -288,6 +291,7 @@ impl TimbreApp {
     ) {
         let kind = AuthFlowKind::Window {
             login_url: hint.login_url.clone(),
+            instructions: hint.instructions.clone(),
         };
         let cancel = self.begin_flow(provider, kind, cx);
         let worker_cancel = Arc::clone(&cancel);

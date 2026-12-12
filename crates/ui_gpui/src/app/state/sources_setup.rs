@@ -30,6 +30,8 @@ pub enum AuthFlowKind {
     Window {
         /// Login page.
         login_url: String,
+        /// Provider guidance.
+        instructions: String,
     },
     /// Login in the system browser, then paste.
     BrowserPaste {
@@ -42,6 +44,8 @@ pub enum AuthFlowKind {
     Paste {
         /// Provider guidance.
         instructions: String,
+        /// Where to get the value, from the provider's first config `help_url`.
+        help_url: Option<String>,
         /// Wire method sent with the pasted value.
         method: String,
     },

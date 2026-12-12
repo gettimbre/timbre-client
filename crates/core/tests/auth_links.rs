@@ -85,3 +85,55 @@ fn labels_are_short_and_scheme_free() {
         "example.com/a..."
     );
 }
+
+#[test]
+fn trailing_punctuation_and_wrapping_stay_outside_the_link() {
+    let cases = [
+        (
+            "Get a key at https://dev.example.com/keys.",
+            "https://dev.example.com/keys",
+        ),
+        (
+            "(https://dev.example.com/keys)",
+            "https://dev.example.com/keys",
+        ),
+        (
+            "[https://dev.example.com/keys]",
+            "https://dev.example.com/keys",
+        ),
+        (
+            "see https://dev.example.com/keys...",
+            "https://dev.example.com/keys",
+        ),
+        (
+            "open https://dev.example.com/a?b=c&d=e!",
+            "https://dev.example.com/a?b=c&d=e",
+        ),
+        (
+            "\"https://dev.example.com/keys\"",
+            "https://dev.example.com/keys",
+        ),
+        (
+            "<https://dev.example.com/keys>",
+            "https://dev.example.com/keys",
+        ),
+        (
+            "'https://dev.example.com/keys'",
+            "https://dev.example.com/keys",
+        ),
+        (
+            "https://dev.example.com/keys;",
+            "https://dev.example.com/keys",
+        ),
+    ];
+    for (text, want) in cases {
+        let links: Vec<&str> = split_links(text)
+            .into_iter()
+            .filter_map(|s| match s {
+                TextSpan::Link(l) => Some(l),
+                TextSpan::Text(_) => None,
+            })
+            .collect();
+        assert_eq!(links, vec![want], "{text}");
+    }
+}

@@ -253,3 +253,10 @@ pub fn clean_pasted_secret(raw: &str) -> String {
         .unwrap_or(trimmed);
     body.split_whitespace().collect::<Vec<_>>().join(" ")
 }
+
+/// Where a pasted token comes from: the first config field `help_url`, shown
+/// when the provider sent no paste instructions of its own.
+#[must_use]
+pub fn first_help_url(fields: &[ConfigField]) -> Option<String> {
+    fields.iter().find_map(|f| f.help_url.clone())
+}

@@ -7,6 +7,7 @@ use crate::app::ellipsis::EllipsisExt;
 use crate::app::motion::motion_wrap_flow;
 use crate::app::sources_setup::enable_switch;
 use crate::app::widgets::{primary_button, secondary_button, secondary_icon_button};
+use crate::app::widgets_links::{has_link, linked_text};
 use crate::icons::Icon;
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Background, Context, Div, div, prelude::*, px};
@@ -110,6 +111,16 @@ impl TimbreApp {
             .filter(|(id, _)| *id == provider.id)
             .map(|(_, msg)| msg.clone());
         let text = card_error.or_else(|| provider.setup.last_error.clone())?;
+        if has_link(&text) {
+            let scope = format!("card-err-{}", provider.id);
+            return Some(linked_text(
+                &scope,
+                &text,
+                11.5,
+                tokens.heart_active,
+                tokens,
+            ));
+        }
         Some(
             div()
                 .min_w(px(0.0))

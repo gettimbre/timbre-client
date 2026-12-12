@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use timbre_client_core::auth_flows::{
     DEFAULT_LOOPBACK_PORT, DevicePollEnd, SetupBadge, build_update, clean_pasted_secret,
-    configure_first, group_fields, initial_draft, parse_loopback, redirect_plan, run_device_poll,
-    sign_in_label,
+    configure_first, first_help_url, group_fields, initial_draft, parse_loopback, redirect_plan,
+    run_device_poll, sign_in_label,
 };
 use timbre_client_kernel::{
     AuthHint, ClientFailure, ConfigField, ConfigRequirement, FailureCode, LinkPoll,
@@ -234,4 +234,24 @@ fn device_poll_stops_on_cancel_expiry_and_refusal() {
         Instant::now() + Duration::from_secs(5),
     );
     assert!(matches!(end, Err(DevicePollEnd::Failed(_))));
+}
+
+#[test]
+fn paste_help_url_is_the_first_field_that_has_one() {
+    let field = |key: &str, url: Option<&str>| ConfigField {
+        key: key.to_owned(),
+        help_url: url.map(str::to_owned),
+        ..ConfigField::default()
+    };
+    assert_eq!(first_help_url(&[]), None);
+    assert_eq!(first_help_url(&[field("A", None)]), None);
+    assert_eq!(
+        first_help_url(&[
+            field("A", None),
+            field("B", Some("https://dev.example.com/keys")),
+            field("C", Some("https://other.example.com/")),
+        ])
+        .as_deref(),
+        Some("https://dev.example.com/keys")
+    );
 }
