@@ -10,7 +10,7 @@ use rcgen::{CertificateParams, KeyPair, date_time_ymd, generate_simple_self_sign
 use rustls::ServerConfig;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::sync::{Arc, Mutex, PoisonError};
 use timbre_client_kernel::{Fallible, REDACTED, RecoveryKind, TofuPinStore};
 use timbre_edge_http::{
@@ -74,18 +74,30 @@ fn generate_cert_acceptor_for(sans: Vec<String>) -> (TlsAcceptor, String) {
     (TlsAcceptor::from(Arc::new(config)), fingerprint)
 }
 
+fn get(url: &Url) -> HttpRequest {
+    HttpRequest {
+        method: Method::GET,
+        url: url.clone(),
+        headers: Vec::new(),
+        body: Bytes::new(),
+        timeout: None,
+        max_body_bytes: None,
+    }
+}
+
 fn generate_cert_acceptor() -> (TlsAcceptor, String) {
     generate_cert_acceptor_for(vec!["127.0.0.1".to_owned()])
 }
 
 fn spawn_rotatable_tls_server_on(
     rt: &tokio::runtime::Handle,
-    bind_addr: &'static str,
+    bind_addr: SocketAddr,
     acceptor_slot: Arc<Mutex<TlsAcceptor>>,
 ) -> SocketAddr {
     rt.block_on(async move {
-        let Ok(listener) = TcpListener::bind(bind_addr).await else {
-            unreachable!();
+        let listener = match TcpListener::bind(bind_addr).await {
+            Ok(listener) => listener,
+            Err(err) => unreachable!("bind {bind_addr}: {err}"),
         };
         let Ok(addr) = listener.local_addr() else {
             unreachable!();
@@ -122,7 +134,7 @@ fn spawn_rotatable_tls_server(
     rt: &tokio::runtime::Handle,
     acceptor_slot: Arc<Mutex<TlsAcceptor>>,
 ) -> SocketAddr {
-    spawn_rotatable_tls_server_on(rt, "127.0.0.1:0", acceptor_slot)
+    spawn_rotatable_tls_server_on(rt, (Ipv4Addr::LOCALHOST, 0).into(), acceptor_slot)
 }
 
 #[test]
@@ -141,14 +153,7 @@ fn self_signed_tls_enforces_tofu_pin_and_detects_certificate_rotation() {
     let url = Url::parse(&format!("https://127.0.0.1:{}/ping", addr.port())).unwrap();
     let authority = canonical_host_port("127.0.0.1", addr.port());
 
-    let make_req = || HttpRequest {
-        method: Method::GET,
-        url: url.clone(),
-        headers: Vec::new(),
-        body: Bytes::new(),
-        timeout: None,
-        max_body_bytes: None,
-    };
+    let make_req = || get(&url);
 
     // 1. Unpinned self-signed server -> TlsPinMismatch with exact SHA-256 and previous == None.
     let err1 = client
@@ -254,15 +259,9 @@ fn rejects_untrusted_when_no_pin_store_and_blocks_expired_even_when_pinned() {
         &no_pin_client.runtime_handle(),
         Arc::new(Mutex::new(acceptor_ok)),
     );
+    let url_ok = Url::parse(&format!("https://127.0.0.1:{}/ping", addr_ok.port())).unwrap();
     let err_no_pin = no_pin_client
-        .send_blocking(HttpRequest {
-            method: Method::GET,
-            url: Url::parse(&format!("https://127.0.0.1:{}/ping", addr_ok.port())).unwrap(),
-            headers: Vec::new(),
-            body: Bytes::new(),
-            timeout: None,
-            max_body_bytes: None,
-        })
+        .send_blocking(get(&url_ok))
         .expect_err("must fail without pin store");
     assert_eq!(err_no_pin.code, failures::TLS_FAILED);
     assert_eq!(err_no_pin.recovery, RecoveryKind::ServerUnreachable);
@@ -285,18 +284,30 @@ fn rejects_untrusted_when_no_pin_store_and_blocks_expired_even_when_pinned() {
     let expired_authority = canonical_host_port("127.0.0.1", expired_addr.port());
     pins.save_pin(&expired_authority, &expired_fp, 1_000)
         .unwrap();
+    let expired_url =
+        Url::parse(&format!("https://127.0.0.1:{}/ping", expired_addr.port())).unwrap();
     let err_expired = pin_client
-        .send_blocking(HttpRequest {
-            method: Method::GET,
-            url: Url::parse(&format!("https://127.0.0.1:{}/ping", expired_addr.port())).unwrap(),
-            headers: Vec::new(),
-            body: Bytes::new(),
-            timeout: None,
-            max_body_bytes: None,
-        })
+        .send_blocking(get(&expired_url))
         .expect_err("expired cert must never pass TOFU");
     assert_eq!(err_expired.code, failures::TLS_FAILED);
     assert!(err_expired.tls_mismatch.is_none());
+}
+
+/// An IPv4 address outside the default `timbre init` SANs that this host can
+/// listen on. Linux and Windows route all of 127/8 to loopback, but macOS only
+/// configures 127.0.0.1 on lo0, so there the host's outbound interface address
+/// stands in - the address a real LAN client would dial.
+fn lan_ip_outside_default_sans() -> Option<IpAddr> {
+    let bindable = |ip: IpAddr| std::net::TcpListener::bind((ip, 0)).is_ok();
+    let alias = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2));
+    if bindable(alias) {
+        return Some(alias);
+    }
+    // UDP connect only selects a route; nothing is sent to TEST-NET-1.
+    let probe = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    probe.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
+    let ip = probe.local_addr().ok()?.ip();
+    (!ip.is_loopback() && !ip.is_unspecified() && bindable(ip)).then_some(ip)
 }
 
 #[test]
@@ -309,25 +320,22 @@ fn lan_ip_not_in_default_self_signed_sans_prompts_tofu_and_accepts_when_pinned()
         ..HttpClientConfig::default()
     })
     .unwrap();
+    let Some(host_ip) = lan_ip_outside_default_sans() else {
+        eprintln!("SKIPPED: no bindable IPv4 address outside 127.0.0.1 on this host");
+        return;
+    };
     let (lan_acceptor, lan_fp) =
         generate_cert_acceptor_for(vec!["localhost".to_owned(), "127.0.0.1".to_owned()]);
     let lan_addr = spawn_rotatable_tls_server_on(
         &client.runtime_handle(),
-        "127.0.0.2:0",
+        (host_ip, 0).into(),
         Arc::new(Mutex::new(lan_acceptor)),
     );
-    let url = Url::parse(&format!("https://127.0.0.2:{}/ping", lan_addr.port())).unwrap();
-    let authority = canonical_host_port("127.0.0.2", lan_addr.port());
+    let url = Url::parse(&format!("https://{host_ip}:{}/ping", lan_addr.port())).unwrap();
+    let authority = canonical_host_port(&host_ip.to_string(), lan_addr.port());
 
     let err = client
-        .send_blocking(HttpRequest {
-            method: Method::GET,
-            url: url.clone(),
-            headers: Vec::new(),
-            body: Bytes::new(),
-            timeout: None,
-            max_body_bytes: None,
-        })
+        .send_blocking(get(&url))
         .expect_err("unpinned LAN IP must surface TlsPinMismatch prompt");
     assert_eq!(err.code, failures::TLS_PIN_MISMATCH);
     assert_eq!(err.recovery, RecoveryKind::TlsPinMismatch);
@@ -335,14 +343,7 @@ fn lan_ip_not_in_default_self_signed_sans_prompts_tofu_and_accepts_when_pinned()
 
     pins.save_pin(&authority, &lan_fp, 1_000).unwrap();
     let ok = client
-        .send_blocking(HttpRequest {
-            method: Method::GET,
-            url,
-            headers: Vec::new(),
-            body: Bytes::new(),
-            timeout: None,
-            max_body_bytes: None,
-        })
+        .send_blocking(get(&url))
         .expect("pinned LAN IP cert succeeds despite SAN omission");
     assert_eq!(ok.status, 200);
     assert_eq!(ok.body.as_ref(), b"hello-tofu");
@@ -360,7 +361,7 @@ fn supports_bracketed_ipv6_https_with_tofu_pinning() {
     let (v6_acceptor, v6_fp) = generate_cert_acceptor_for(vec!["::1".to_owned()]);
     let v6_addr = spawn_rotatable_tls_server_on(
         &client.runtime_handle(),
-        "[::1]:0",
+        (Ipv6Addr::LOCALHOST, 0).into(),
         Arc::new(Mutex::new(v6_acceptor)),
     );
     let url = Url::parse(&format!("https://[::1]:{}/ping", v6_addr.port())).unwrap();
@@ -368,28 +369,14 @@ fn supports_bracketed_ipv6_https_with_tofu_pinning() {
     assert_eq!(authority, format!("[::1]:{}", v6_addr.port()));
 
     let err = client
-        .send_blocking(HttpRequest {
-            method: Method::GET,
-            url: url.clone(),
-            headers: Vec::new(),
-            body: Bytes::new(),
-            timeout: None,
-            max_body_bytes: None,
-        })
+        .send_blocking(get(&url))
         .expect_err("unpinned IPv6 cert returns TlsPinMismatch");
     assert_eq!(err.code, failures::TLS_PIN_MISMATCH);
     assert_eq!(err.tls_mismatch.as_ref().unwrap().observed_sha256, v6_fp);
 
     pins.save_pin(&authority, &v6_fp, 1_000).unwrap();
     let resp = client
-        .send_blocking(HttpRequest {
-            method: Method::GET,
-            url,
-            headers: Vec::new(),
-            body: Bytes::new(),
-            timeout: None,
-            max_body_bytes: None,
-        })
+        .send_blocking(get(&url))
         .expect("pinned IPv6 cert succeeds");
     assert_eq!(resp.status, 200);
     assert_eq!(resp.body.as_ref(), b"hello-tofu");
