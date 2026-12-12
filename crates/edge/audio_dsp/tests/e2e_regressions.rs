@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use support::{
     encode_flac_pcm16, encode_wav_pcm16, frames_outlasting_ring, frames_to_ms, hold_tail,
-    pull_audio_frames, sine_wave, wait_for_ring_frames,
+    pull_audio_frames, render_until_event, sine_wave, wait_for_ring_frames,
 };
 use timbre_client_kernel::{AudioDsp, NoopLogger, PlaybackClock, PlaybackState, ReplayGain};
 use timbre_edge_audio_dsp::{
@@ -181,11 +181,9 @@ fn set_queue_generation_cancels_pre_stitched_track_b_but_preserves_audible_track
     assert!(peak > 0.3, "already-audible Track B must keep playing");
 
     let mut events2 = engine2.drain_events();
-    let mut tail = [0.0f32; 256 * 2];
-    for _ in 0..10 {
-        let _ = sink2.render_pcm(&mut tail);
-        events2.extend(engine2.drain_events());
-    }
+    render_until_event(&mut engine2, &mut sink2, &mut events2, TIMEOUT, |e| {
+        matches!(e, AudioEvent::TrackEnded { track_key: 22, .. })
+    });
     assert!(
         events2
             .iter()
@@ -305,6 +303,9 @@ fn mid_stream_decode_error_emits_abort_track_without_stall_or_buffering_wedge() 
     engine.play();
 
     let _ = pull_audio_frames(&mut sink, 2_400, 256, TIMEOUT);
+    // The pushed prefix holds about 600 ms; once 500 ms of it is decoded the
+    // render loop below cannot catch up with the worker.
+    wait_for_ring_frames(&sink, 24_000, TIMEOUT);
     // Fail the underlying stream before the buffered audio runs out so the worker
     // hits a mid-stream read/decode error and emits AbortTrack right behind the audio.
     writer.fail("simulated mid-stream disconnect");
@@ -357,6 +358,8 @@ fn sample_rate_switch_drains_old_rate_tail_pcm_without_wrong_pitch_burst() {
     engine.play();
 
     let _ = pull_audio_frames(&mut sink, 2_400, 256, TIMEOUT);
+    wait_for_ring_frames(&sink, 24_000 - 1, TIMEOUT);
+    // The worker clears `active` one loop pass after its last ring write.
     thread::sleep(Duration::from_millis(40));
     assert!(sink.buffered_frames() > 10_000);
 

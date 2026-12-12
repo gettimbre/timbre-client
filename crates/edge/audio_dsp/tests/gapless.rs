@@ -18,7 +18,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use support::{
-    encode_flac_pcm16, encode_ogg_opus, encode_wav_pcm16, hold_tail, pull_audio_frames, sine_wave,
+    encode_flac_pcm16, encode_ogg_opus, encode_wav_pcm16, hold_tail, pull_audio_frames,
+    render_until_event, sine_wave, wait_for_ring_frames,
 };
 use timbre_client_kernel::{AudioDsp, NoopLogger, PlaybackClock, ReplayGain};
 use timbre_edge_audio_dsp::{
@@ -70,6 +71,7 @@ fn gapless_flac_to_flac_has_zero_sample_error_and_exact_clock_transition() {
     // Pull up to 1 frame BEFORE the exact Track A -> Track B boundary.
     let mut rendered = pull_audio_frames(&mut sink, frames_a - 1, 256, TIMEOUT);
     assert_eq!(sink.active_track_key(), 101);
+    wait_for_ring_frames(&sink, frames_a as u64, TIMEOUT);
     assert_eq!(clock.snapshot().position_samples, (frames_a - 1) as u64);
 
     // Pull the final 1 frame of Track A: clock must transition right at sample `frames_a`.
@@ -100,7 +102,10 @@ fn gapless_flac_to_flac_has_zero_sample_error_and_exact_clock_transition() {
         "FLAC->FLAC seam phase error too high: {max_err}"
     );
 
-    let events = engine.drain_events();
+    let mut events = engine.drain_events();
+    render_until_event(&mut engine, &mut sink, &mut events, TIMEOUT, |e| {
+        matches!(e, AudioEvent::TrackEnded { track_key: 202, .. })
+    });
     assert!(
         events
             .iter()
@@ -168,6 +173,7 @@ fn gapless_opus_to_opus_trims_pre_skip_and_eos_padding_with_zero_gap() {
     // Pull up to 1 frame before exact Opus Track A end (`23_333 - 1`).
     let mut rendered = pull_audio_frames(&mut sink, frames_a - 1, 256, TIMEOUT);
     assert_eq!(sink.active_track_key(), 11);
+    wait_for_ring_frames(&sink, frames_a as u64, TIMEOUT);
     assert_eq!(clock.snapshot().position_samples, (frames_a - 1) as u64);
 
     // Pull exact boundary frame -> PlaybackClock transitions to Track B at sample 0!
@@ -182,7 +188,7 @@ fn gapless_opus_to_opus_trims_pre_skip_and_eos_padding_with_zero_gap() {
     assert_eq!(rendered.len(), (frames_a + frames_b) * 2);
 
     // Ensure Track B finished with zero extra padded samples left in the ring.
-    let deadline = Instant::now() + Duration::from_millis(500);
+    let deadline = Instant::now() + TIMEOUT;
     let mut saw_end_b = false;
     let mut extra_buf = [0.0f32; 64];
     while Instant::now() < deadline {

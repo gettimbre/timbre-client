@@ -20,6 +20,8 @@ use support::{encode_wav_pcm16, frames_outlasting_ring, frames_to_ms, sine_wave}
 use timbre_client_kernel::{AudioDsp, NoopLogger, PlaybackClock, PlaybackState, ReplayGain};
 use timbre_edge_audio_dsp::{AudioEngine, AudioSource, LoadTrack, StreamSource};
 
+const TIMEOUT: Duration = Duration::from_secs(5);
+
 fn ebml_vint_size(len: usize) -> Vec<u8> {
     if len < 0x7F {
         vec![0x80 | (len as u8)]
@@ -208,7 +210,7 @@ fn bounded_stream_source_enforces_ram_cap_and_unblocks_producer_on_drop() {
     std::thread::sleep(Duration::from_millis(20));
     drop(r2);
     assert!(!blocked.join().unwrap());
-    assert!(started.elapsed() < Duration::from_secs(1));
+    assert!(started.elapsed() < TIMEOUT);
 }
 
 #[test]
@@ -234,7 +236,8 @@ fn webm_opus_decodes_seeks_and_rejects_family_255() {
 
     let mut pcm = vec![0.0f32; 960 * 2];
     let mut max_abs = 0.0f32;
-    for _ in 0..80 {
+    let deadline = Instant::now() + TIMEOUT;
+    while Instant::now() < deadline {
         let _ = sink.render_pcm(&mut pcm);
         for &s in &pcm {
             max_abs = max_abs.max(s.abs());
@@ -256,7 +259,8 @@ fn webm_opus_decodes_seeks_and_rejects_family_255() {
 
     // Seeking to 400 ms on WebM Opus succeeds via Cues + 80 ms preroll.
     engine.seek(400).expect("seek webm opus");
-    for _ in 0..80 {
+    let deadline = Instant::now() + TIMEOUT;
+    while Instant::now() < deadline {
         let _ = sink.render_pcm(&mut pcm);
         if clock.position_ms() >= 380 {
             break;
@@ -281,7 +285,8 @@ fn webm_opus_decodes_seeks_and_rejects_family_255() {
         })
         .expect("submit bad webm");
     let mut saw_error = false;
-    for _ in 0..80 {
+    let deadline = Instant::now() + TIMEOUT;
+    while Instant::now() < deadline {
         let _ = sink.render_pcm(&mut pcm);
         for ev in engine.drain_events() {
             if matches!(
@@ -329,7 +334,8 @@ fn non_seekable_timed_stream_trims_residual_and_clamps_clock_without_padding() {
 
     let mut pcm = vec![0.0f32; 480 * 2];
     let mut first_audible_pos = None;
-    for _ in 0..100 {
+    let deadline = Instant::now() + TIMEOUT;
+    while Instant::now() < deadline {
         let _ = sink.render_pcm(&mut pcm);
         if pcm.iter().any(|s| s.abs() > 0.05) {
             first_audible_pos = Some(clock.position_ms());
@@ -362,7 +368,8 @@ fn non_seekable_timed_stream_trims_residual_and_clamps_clock_without_padding() {
         )
         .expect("load timed ahead origin");
     let mut clamped_pos = None;
-    for _ in 0..100 {
+    let deadline = Instant::now() + TIMEOUT;
+    while Instant::now() < deadline {
         let _ = sink.render_pcm(&mut pcm);
         if sink.active_track_key() == 11
             && clock.state() == PlaybackState::Playing

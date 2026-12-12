@@ -193,6 +193,12 @@ fn seek_generation_bump_fades_drains_stale_frames_and_aligns_clock() {
     let mut post_gen_frames = 0usize;
     while post_gen_frames < 4_800 {
         assert!(Instant::now() < deadline, "timed out waiting for seek");
+        // Rendering an underrun here would record silence that a real-time
+        // callback never sees, and drag the tail frequency below 1760 Hz.
+        if sink.active_generation() == seek_gen && sink.buffered_frames() < 256 {
+            thread::sleep(Duration::from_millis(2));
+            continue;
+        }
         let _ = sink.render_pcm(&mut block);
         post.extend_from_slice(&block);
         if sink.active_generation() == seek_gen {

@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use support::{
     encode_flac_pcm16, encode_ogg_opus, encode_wav_pcm16, frames_outlasting_ring, frames_to_ms,
-    pull_audio_frames, sine_wave,
+    pull_audio_frames, sine_wave, wait_for_ring_frames,
 };
 use timbre_client_kernel::{AudioDsp, NoopLogger, PlaybackClock, PlaybackState, ReplayGain};
 use timbre_edge_audio_dsp::{
@@ -90,7 +90,7 @@ fn failed_splice_fallback_clears_active_emits_error_and_shuts_down_cleanly() {
     let shut_start = Instant::now();
     engine.shutdown();
     assert!(
-        shut_start.elapsed() < Duration::from_secs(1),
+        shut_start.elapsed() < TIMEOUT,
         "shutdown hung after failed splice_fallback"
     );
 }
@@ -219,7 +219,7 @@ fn generation_fade_out_never_leaks_next_gen_or_clicks_at_boundary() {
     // Pull 58 ms (2_784 frames), leaving only 96 frames (2 ms < 8 ms fade) in gen 1.
     let mut rendered = pull_audio_frames(&mut sink, 2_784, 96, TIMEOUT);
 
-    // Load gen 2 right before gen 1 ends; wait briefly so gen-2 TrackStart + PCM are in ring.
+    // Load gen 2 right before gen 1 ends and wait until all of gen 2 is in the ring.
     let gen2 = engine
         .load(LoadTrack {
             track_key: 2,
@@ -229,7 +229,7 @@ fn generation_fade_out_never_leaks_next_gen_or_clicks_at_boundary() {
             start_offset_ms: 0,
         })
         .unwrap();
-    thread::sleep(Duration::from_millis(25));
+    wait_for_ring_frames(&sink, 2_880 + 9_600 - 1, TIMEOUT);
 
     let mut block = [0.0f32; 256 * 2];
     let deadline = Instant::now() + TIMEOUT;

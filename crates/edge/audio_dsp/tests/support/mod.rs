@@ -18,7 +18,9 @@ use std::time::{Duration, Instant};
 
 use opus_pure::{Application, MAX_PACKET_BYTES, OggOpusWriter, OpusEncoder, OpusHead};
 use timbre_client_kernel::AudioDsp;
-use timbre_edge_audio_dsp::{AudioSink, AudioSource, PCM_RING_SECONDS, StreamSource, StreamWriter};
+use timbre_edge_audio_dsp::{
+    AudioEngine, AudioEvent, AudioSink, AudioSource, PCM_RING_SECONDS, StreamSource, StreamWriter,
+};
 
 /// Final byte of a track withheld by [`hold_tail`].
 pub(crate) struct HeldTail {
@@ -64,6 +66,24 @@ pub(crate) fn wait_for_ring_frames(sink: &AudioSink, frames: u64, timeout: Durat
             "timed out waiting for {frames} ring frames"
         );
         thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Render small callbacks into `events` until one matches `done`. End markers
+/// trail the last frame of a track, so the event can lag the final pull.
+pub(crate) fn render_until_event(
+    engine: &mut AudioEngine,
+    sink: &mut AudioSink,
+    events: &mut Vec<AudioEvent>,
+    timeout: Duration,
+    done: impl Fn(&AudioEvent) -> bool,
+) {
+    let deadline = Instant::now() + timeout;
+    let mut block = [0.0f32; 64];
+    while Instant::now() < deadline && !events.iter().any(&done) {
+        let _ = sink.render_pcm(&mut block);
+        events.extend(engine.drain_events());
+        thread::sleep(Duration::from_millis(2));
     }
 }
 

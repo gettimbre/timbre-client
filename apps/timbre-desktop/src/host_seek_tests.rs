@@ -7,7 +7,7 @@ use crate::playback_gate::{
     ActiveStreamMeta, AudioEngineState, OffsetTranscodeSpec, PlaybackGate, StreamMode,
 };
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use timbre_client_kernel::{
     AlbumId, AudioDsp, Level, LogEvent, Logger, PlaybackClock, PlaybackState, ReplayGain, ServerId,
     Track, TrackId, TranscodeCodec, Value,
@@ -15,6 +15,8 @@ use timbre_client_kernel::{
 use timbre_edge_audio_dsp::{
     AudioEngine, AudioSource, LoadTrack, PreloadTrack, SeekResult, StreamSource,
 };
+
+const TIMEOUT: Duration = Duration::from_secs(5);
 
 struct NullLogger;
 impl Logger for NullLogger {
@@ -162,7 +164,8 @@ fn backward_transcode_reload_moves_before_origin_ms_while_preserving_pause() {
     state.engine.play();
 
     let mut pcm = vec![0.0f32; 480 * 2];
-    for _ in 0..80 {
+    let deadline = Instant::now() + TIMEOUT;
+    while Instant::now() < deadline {
         let _ = sink.render_pcm(&mut pcm);
         if clock.position_ms() >= 60_000 && clock.state() == PlaybackState::Playing {
             break;
@@ -174,7 +177,8 @@ fn backward_transcode_reload_moves_before_origin_ms_while_preserving_pause() {
     // Pause before performing a backward seek to 12_000 ms (< 60_000 ms origin).
     gate.set_paused(true);
     state.engine.pause();
-    for _ in 0..20 {
+    let deadline = Instant::now() + TIMEOUT;
+    while Instant::now() < deadline {
         let _ = sink.render_pcm(&mut pcm);
         if clock.state() == PlaybackState::Paused {
             break;
@@ -197,7 +201,8 @@ fn backward_transcode_reload_moves_before_origin_ms_while_preserving_pause() {
 
     // Pump sink while paused: clock must jump to 12_000 ms (< old 60_000 ms origin)
     // AND remain Paused without outputting audible playback.
-    for _ in 0..80 {
+    let deadline = Instant::now() + TIMEOUT;
+    while Instant::now() < deadline {
         let _ = sink.render_pcm(&mut pcm);
         if clock.position_ms() == 12_000 {
             break;
@@ -262,14 +267,19 @@ fn stitched_ahead_seek_reloads_track_a_at_target_while_honoring_pause() {
     state.engine.play();
 
     let mut pcm = vec![0.0f32; 480 * 2];
-    for _ in 0..40 {
+    let deadline = Instant::now() + TIMEOUT;
+    while Instant::now() < deadline {
         let _ = sink.render_pcm(&mut pcm);
         if sink.active_track_key() == 21 && clock.position_ms() >= 50 {
             break;
         }
         std::thread::sleep(Duration::from_millis(2));
     }
-    std::thread::sleep(Duration::from_millis(30));
+    let deadline = Instant::now() + TIMEOUT;
+    while sink.consumed_ring_frames() + sink.buffered_frames() as u64 <= 28_800 {
+        assert!(Instant::now() < deadline, "Track B never stitched");
+        std::thread::sleep(Duration::from_millis(1));
+    }
 
     // Pause while Track A is still at the DAC and Track B is stitched ahead in the worker.
     gate.set_paused(true);
@@ -301,7 +311,8 @@ fn stitched_ahead_seek_reloads_track_a_at_target_while_honoring_pause() {
     .expect("commit stitched reload");
     assert!(reloaded);
 
-    for _ in 0..60 {
+    let deadline = Instant::now() + TIMEOUT;
+    while Instant::now() < deadline {
         let _ = sink.render_pcm(&mut pcm);
         assert!(pcm.iter().all(|s| s.abs() < 1e-6));
         if sink.active_track_key() == 21 && clock.position_ms() == 200 {
@@ -353,11 +364,19 @@ fn pausing_during_initial_load_prevents_audible_blip_on_commit() {
     .expect("commit paused load");
 
     let mut pcm = vec![0.0f32; 480 * 2];
-    for _ in 0..30 {
+    let deadline = Instant::now() + TIMEOUT;
+    for rendered in 1.. {
         let _ = sink.render_pcm(&mut pcm);
         assert!(
             pcm.iter().all(|s| s.abs() < 1e-6),
             "paused load commit must produce zero audible blip"
+        );
+        if rendered >= 30 && sink.active_track_key() == 33 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "paused load never reached the sink"
         );
         std::thread::sleep(Duration::from_millis(2));
     }

@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use support::{
     encode_flac_pcm16, encode_ogg_opus, encode_wav_pcm16, frames_outlasting_ring, frames_to_ms,
-    pull_audio_frames, sine_wave,
+    pull_audio_frames, sine_wave, wait_for_ring_frames,
 };
 use timbre_client_kernel::{AudioDsp, NoopLogger, PlaybackClock, PlaybackState, ReplayGain};
 use timbre_edge_audio_dsp::{
@@ -94,6 +94,8 @@ fn pause_and_resume_fade_smoothly_and_freeze_clock() {
 
     let _ = pull_audio_frames(&mut sink, 4_800, 256, TIMEOUT);
     assert_eq!(clock.state(), PlaybackState::Playing);
+    // The fixed callback counts below must never underrun.
+    wait_for_ring_frames(&sink, 48_000 - 1, TIMEOUT);
 
     // Pause -> 8 ms cosine fade-out (~384 frames) then pure silence and frozen clock.
     engine.pause();
@@ -174,7 +176,7 @@ fn stale_queue_generation_cancels_preloaded_and_late_tracks() {
     let _ = pull_audio_frames(&mut sink, 12_000, 256, TIMEOUT);
 
     // Drain until Track 1 ends and verify neither Track 2 nor Track 3 ever starts.
-    let deadline = Instant::now() + Duration::from_millis(500);
+    let deadline = Instant::now() + TIMEOUT;
     let mut block = [0.0f32; 256 * 2];
     let mut events = Vec::new();
     while Instant::now() < deadline {
