@@ -1,40 +1,7 @@
-//! RFC 9110 `Content-Range` parsing and range outcome types.
+//! RFC 9110 `Content-Range` parsing for ranged media responses.
 
 use crate::events::failures;
-use bytes::Bytes;
 use timbre_client_kernel::{ClientFailure, Fallible, RecoveryKind};
-
-/// Result of fetching one range request (`206`, `200` reset, or `416`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RangeOutcome {
-    /// `206 Partial Content` serving `[start, end_inclusive]` out of `total_size`.
-    Partial {
-        /// Chunk payload.
-        data: Bytes,
-        /// Inclusive start offset.
-        start: u64,
-        /// Inclusive end offset.
-        end_inclusive: u64,
-        /// Total asset size in bytes.
-        total_size: u64,
-        /// Validator `ETag`, when provided.
-        etag: Option<String>,
-    },
-    /// `200 OK` full restart (for example when `If-Range` did not match a replaced file).
-    FullRestart {
-        /// Full asset payload starting at byte `0`.
-        data: Bytes,
-        /// Total asset size in bytes.
-        total_size: u64,
-        /// Updated validator `ETag`, when provided.
-        etag: Option<String>,
-    },
-    /// `416 Range Not Satisfiable` indicating offset lies past end of file.
-    Unsatisfiable {
-        /// Current total asset size parsed from `Content-Range: bytes */total`, when present.
-        total_size: Option<u64>,
-    },
-}
 
 /// Parse an RFC 9110 `Content-Range: bytes start-end/total` header.
 ///
@@ -84,6 +51,24 @@ pub fn parse_content_range(raw: &str) -> Fallible<(u64, u64, u64)> {
     Ok((start, end, total))
 }
 
-pub(super) fn parse_unsatisfiable_total(raw: &str) -> Option<u64> {
-    raw.trim().strip_prefix("bytes */")?.parse::<u64>().ok()
+#[cfg(test)]
+mod tests {
+    use super::parse_content_range;
+
+    #[test]
+    fn parses_bytes_spans_and_rejects_inconsistent_ones() {
+        assert_eq!(parse_content_range("bytes 0-3/10").ok(), Some((0, 3, 10)));
+        assert_eq!(parse_content_range(" bytes 9-9/10 ").ok(), Some((9, 9, 10)));
+        for bad in [
+            "items 0-3/10",
+            "bytes 0-3",
+            "bytes 3/10",
+            "bytes 4-3/10",
+            "bytes 0-10/10",
+            "bytes 0-0/0",
+            "bytes x-3/10",
+        ] {
+            assert!(parse_content_range(bad).is_err(), "{bad}");
+        }
+    }
 }

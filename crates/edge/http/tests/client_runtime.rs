@@ -2,7 +2,7 @@
 //! avoidance, and non-blocking concurrent HTTP/1.1 connection pooling.
 
 use bytes::Bytes;
-use http::{Method, Response, StatusCode};
+use http::{Method, Response};
 use http_body_util::Full;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -10,10 +10,7 @@ use hyper_util::rt::TokioIo;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use timbre_edge_http::{
-    ChunkPrefetcher, HttpClient, HttpClientConfig, HttpRequest, PrefetchConfig, RangeOutcome,
-    failures,
-};
+use timbre_edge_http::{HttpClient, HttpClientConfig, HttpRequest};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use url::Url;
@@ -224,137 +221,5 @@ fn http1_pool_does_not_return_connection_until_response_body_is_drained() {
 
         let slow = slow_task.await.unwrap().unwrap();
         assert_eq!(slow.body.as_ref(), b"slow");
-    });
-}
-
-fn spawn_prefetch_edge_server(rt: &tokio::runtime::Handle) -> SocketAddr {
-    rt.block_on(async {
-        let Ok(listener) = TcpListener::bind("127.0.0.1:0").await else {
-            unreachable!();
-        };
-        let Ok(addr) = listener.local_addr() else {
-            unreachable!();
-        };
-        tokio::spawn(async move {
-            loop {
-                let Ok((tcp, _)) = listener.accept().await else {
-                    break;
-                };
-                tokio::spawn(async move {
-                    let svc = service_fn(|req: hyper::Request<hyper::body::Incoming>| async move {
-                        let resp = match req.uri().path() {
-                            "/bad-len" => Response::builder()
-                                .status(StatusCode::PARTIAL_CONTENT)
-                                .header("etag", "\"e1\"")
-                                .header("content-range", "bytes 0-9/100")
-                                .body(Full::new(Bytes::from_static(b"short")))
-                                .unwrap_or_else(|_| Response::new(Full::new(Bytes::new()))),
-                            "/v1" => Response::builder()
-                                .status(StatusCode::PARTIAL_CONTENT)
-                                .header("etag", "\"v1\"")
-                                .header("content-range", "bytes 0-3/16")
-                                .body(Full::new(Bytes::from_static(b"AAAA")))
-                                .unwrap_or_else(|_| Response::new(Full::new(Bytes::new()))),
-                            "/v2" => Response::builder()
-                                .status(StatusCode::PARTIAL_CONTENT)
-                                .header("etag", "\"v2\"")
-                                .header("content-range", "bytes 4-7/16")
-                                .body(Full::new(Bytes::from_static(b"BBBB")))
-                                .unwrap_or_else(|_| Response::new(Full::new(Bytes::new()))),
-                            "/big200" => Response::builder()
-                                .status(StatusCode::OK)
-                                .header("etag", "\"big\"")
-                                .body(Full::new(Bytes::from(vec![7u8; 4096])))
-                                .unwrap_or_else(|_| Response::new(Full::new(Bytes::new()))),
-                            _ => Response::new(Full::new(Bytes::new())),
-                        };
-                        Ok::<_, std::convert::Infallible>(resp)
-                    });
-                    let _ = http1::Builder::new()
-                        .serve_connection(TokioIo::new(tcp), svc)
-                        .await;
-                });
-            }
-        });
-        addr
-    })
-}
-
-#[test]
-fn prefetcher_rejects_mismatched_206_length_clears_ring_on_etag_change_and_allows_large_200() {
-    let client = HttpClient::new(HttpClientConfig {
-        respect_env_proxy: false,
-        ..HttpClientConfig::default()
-    })
-    .unwrap();
-    let rt = client.runtime_handle();
-    let addr = spawn_prefetch_edge_server(&rt);
-
-    let prefetcher = ChunkPrefetcher::new(
-        PrefetchConfig {
-            max_ram_bytes: 512,
-            chunk_size: 4,
-        },
-        1,
-        Arc::new(timbre_client_kernel::NoopLogger),
-    );
-    let base = format!("http://127.0.0.1:{}", addr.port());
-
-    rt.block_on(async {
-        let bad = prefetcher
-            .fetch_at(
-                &client,
-                Url::parse(&format!("{base}/bad-len")).unwrap(),
-                &[],
-                1,
-                0,
-            )
-            .await
-            .expect_err("mismatched 206 body length must fail");
-        assert_eq!(bad.code, failures::RANGE_INVALID);
-
-        let _ = prefetcher
-            .fetch_at(
-                &client,
-                Url::parse(&format!("{base}/v1")).unwrap(),
-                &[],
-                1,
-                0,
-            )
-            .await
-            .unwrap();
-        assert_eq!(prefetcher.buffered_bytes(), 4);
-
-        let _ = prefetcher
-            .fetch_at(
-                &client,
-                Url::parse(&format!("{base}/v2")).unwrap(),
-                &[],
-                1,
-                4,
-            )
-            .await
-            .unwrap();
-        assert_eq!(prefetcher.buffered_bytes(), 4);
-        assert_eq!(prefetcher.etag().as_deref(), Some("\"v2\""));
-
-        let big = prefetcher
-            .fetch_at(
-                &client,
-                Url::parse(&format!("{base}/big200")).unwrap(),
-                &[],
-                1,
-                8,
-            )
-            .await
-            .unwrap();
-        assert!(matches!(
-            big,
-            RangeOutcome::FullRestart {
-                total_size: 4096,
-                ..
-            }
-        ));
-        assert!(prefetcher.buffered_bytes() <= 512);
     });
 }

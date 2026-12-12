@@ -270,7 +270,7 @@ impl HttpClient {
         })
     }
 
-    /// Borrow the underlying Tokio runtime handle for async helpers (e.g. prefetcher/limiter).
+    /// Borrow the underlying Tokio runtime handle for async helpers (e.g. the art limiter).
     pub fn runtime_handle(&self) -> Handle {
         self.runtime_handle.clone()
     }

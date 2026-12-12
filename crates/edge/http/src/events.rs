@@ -42,8 +42,6 @@ pub mod log_events {
     pub const TLS_PIN_REJECTED: LogEvent = LogEvent::new("http.tls_pin_rejected");
     /// Pooled HTTP/1.1 and HTTP/2 connections were dropped after network or wake change.
     pub const CONNECTIONS_RESET: LogEvent = LogEvent::new("http.connections_reset");
-    /// An in-flight range prefetch was cancelled by a generation bump.
-    pub const PREFETCH_CANCELLED: LogEvent = LogEvent::new("http.prefetch_cancelled");
     /// A concurrent artwork request deduplicated onto an existing in-flight fetch.
     pub const ART_DEDUP_HIT: LogEvent = LogEvent::new("http.art_dedup_hit");
 }

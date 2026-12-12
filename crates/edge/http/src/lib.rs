@@ -1,11 +1,11 @@
 //! Tier-1 HTTP/1.1 + HTTP/2 client with post-quantum TLS (`aws-lc-rs`),
 //! OS certificate verification, LAN TOFU pinning, OS proxy support,
-//! generation-aware chunk prefetching, and bounded singleflight artwork fetching.
+//! `Content-Range` parsing, and bounded singleflight artwork fetching.
 
 pub mod art_limiter;
 pub mod client;
+pub mod content_range;
 mod events;
-pub mod prefetch;
 mod proxy;
 pub mod tls;
 mod tls_policy;
@@ -17,9 +17,6 @@ pub use client::{
     HttpClientConfig, HttpRequest, HttpResponse, StreamConsumer, StreamResponse,
     is_sensitive_header, redact_headers_for_log,
 };
+pub use content_range::parse_content_range;
 pub use events::{failures, log_events};
-pub use prefetch::{
-    ChunkPrefetcher, DEFAULT_PREFETCH_CHUNK_BYTES, DEFAULT_PREFETCH_RAM_BYTES,
-    MAX_PREFETCH_TRANSFER_BYTES, PrefetchConfig, RangeOutcome, parse_content_range,
-};
 pub use tls::{canonical_host_port, normalize_hex_pin, sha256_hex};

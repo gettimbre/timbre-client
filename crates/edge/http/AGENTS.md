@@ -6,8 +6,7 @@ Tier-1 HTTP/1.1 + HTTP/2 client transport with post-quantum TLS 1.3
 (`rustls` + `aws-lc-rs`), OS certificate verification (`rustls-platform-verifier`),
 LAN TOFU SHA-256 pinning, OS proxy (`HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`) with
 `CONNECT` tunneling, HTTP/2 `PING` keepalive and connection pool reset,
-generation-aware abortable audio range prefetching, and singleflight bounded
-artwork concurrency limiting.
+`Content-Range` parsing, and singleflight bounded artwork concurrency limiting.
 
 ## Dependencies
 
@@ -41,6 +40,6 @@ artwork concurrency limiting.
 - `http.proxy_failed`: HTTP proxy `CONNECT` tunnel refused or failed.
 - `http.body_too_large`: response payload exceeded the configured byte ceiling.
 - `http.protocol_error`: malformed HTTP response or framing error.
-- `http.range_invalid`: malformed or unsatisfiable byte range response.
-- `http.cancelled`: in-flight prefetch aborted by a generation bump.
+- `http.range_invalid`: malformed `Content-Range` header.
+- `http.cancelled`: the caller cancelled an in-flight request.
 - `http.runtime_failed`: internal Tokio executor initialization or dispatch failed.

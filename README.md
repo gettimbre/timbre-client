@@ -48,7 +48,7 @@ Three visual surfaces share one layout: obsidian monochrome **Pure**, artwork-de
 | Tier | Crates | Role |
 | :--- | :--- | :--- |
 | **Tier 0** | `crates/kernel`, `crates/core` | Pure Rust `std` only. Domain types, lock-free `PlaybackClock`, port traits, sync coordinator, search index, lyrics spring, ambient and 3D sphere math, outbox, and recovery routing. |
-| **Tier 1** | `crates/edge/*`, `crates/backends/timbre_api` | External adapters implementing kernel ports: `http` (PQ TLS / TOFU / range prefetch), `storage` (SQLite WAL mirror, offline bundles, art cache), `keychain`, `palette`, `audio_dsp`, `audio_desktop`, and native Timbre `/api/v1` backend. |
+| **Tier 1** | `crates/edge/*`, `crates/backends/timbre_api` | External adapters implementing kernel ports: `http` (PQ TLS / TOFU / proxy), `storage` (SQLite WAL mirror, offline bundles, art cache), `keychain`, `palette`, `audio_dsp`, `audio_desktop`, and native Timbre `/api/v1` backend. |
 | **Tier 2** | `crates/ui_gpui` | GPUI desktop shell, custom animated elements, visual tokens, and backend-decoupled `AppHost` port. |
 | **App** | `apps/timbre-desktop` | Thin composition root wiring workspace crates with zero direct external dependencies, plus pure-`std` Windows `.ico` / `VS_VERSION_INFO` embedding (`build.rs`). |
 | **Tooling** | `xtask` | Workspace architecture, dependency tier, file-size, naming, banned-phrase, and commit-style checks. |
