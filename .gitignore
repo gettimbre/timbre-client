@@ -4,3 +4,13 @@
 *.db-shm
 .DS_Store
 Thumbs.db
+*.log
+*.tmp
+*.swp
+.env
+.env.*
+.tmp/
+.harness/
+.idea/
+.vscode/
+.claude/settings.local.json
