@@ -35,9 +35,33 @@ pub(crate) fn setup_badge_pill(badge: &SetupBadge, tokens: &ThemeTokens) -> AnyE
                 .text_size(px(11.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(tokens.ink_secondary)
-                .child(badge.label()),
+                .child(match badge {
+                    SetupBadge::Connected(_) => "Connected".to_owned(),
+                    other => other.label(),
+                }),
         )
         .into_any_element()
+}
+
+/// Provider capabilities as one muted metadata line, such as `Search \u{b7} Collections`.
+pub(crate) fn source_capabilities_line(
+    provider: &ProviderStatus,
+    tokens: &ThemeTokens,
+) -> Option<AnyElement> {
+    let parts: Vec<&str> = [
+        (provider.supports_search, "Search"),
+        (provider.supports_collections, "Collections"),
+    ]
+    .into_iter()
+    .filter_map(|(on, label)| on.then_some(label))
+    .collect();
+    (!parts.is_empty()).then(|| {
+        div()
+            .text_size(px(11.5))
+            .text_color(tokens.ink_faint)
+            .child(parts.join(" \u{b7} "))
+            .into_any_element()
+    })
 }
 
 pub(crate) fn enable_switch(
@@ -46,31 +70,35 @@ pub(crate) fn enable_switch(
     busy: bool,
     tokens: &ThemeTokens,
 ) -> gpui::Stateful<gpui::Div> {
-    let track = if on {
-        tokens.accent
+    let (track, line, knob) = if on {
+        (
+            tokens.accent.opacity(0.22),
+            tokens.accent.opacity(0.30),
+            tokens.accent,
+        )
     } else {
-        tokens.control_fill
+        (
+            gpui::transparent_black(),
+            tokens.surface_line,
+            tokens.ink_faint,
+        )
     };
     div()
         .id(("src-enable", idx))
-        .w(px(36.0))
-        .h(px(20.0))
+        .w(px(30.0))
+        .h(px(18.0))
         .flex_shrink_0()
-        .rounded(px(10.0))
+        .rounded(px(9.0))
         .bg(track)
         .border_1()
-        .border_color(tokens.surface_line)
+        .border_color(line)
         .flex()
         .items_center()
         .when(on, gpui::Styled::justify_end)
         .px(px(2.0))
         .when(busy, |d| d.opacity(0.55))
         .when(!busy, gpui::Styled::cursor_pointer)
-        .child(div().w(px(14.0)).h(px(14.0)).rounded(px(7.0)).bg(if on {
-            tokens.veil
-        } else {
-            tokens.ink_faint
-        }))
+        .child(div().w(px(12.0)).h(px(12.0)).rounded(px(6.0)).bg(knob))
 }
 
 fn group_title(req: ConfigRequirement) -> &'static str {

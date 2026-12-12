@@ -3,8 +3,8 @@
 //! stage labels. Button controls live in `widgets_buttons`.
 
 pub(crate) use crate::app::widgets_buttons::{
-    borderless_icon_button, favorite_icon_button, primary_button, primary_icon_button,
-    secondary_button, secondary_icon_button, square_icon_button,
+    borderless_icon_button, favorite_icon_button, ghost_button, primary_button,
+    primary_icon_button, secondary_button, secondary_icon_button, square_icon_button,
 };
 
 use crate::app::motion::TEXT_TAB_UNDERLINE_WIDTH_PX;

@@ -128,6 +128,42 @@ pub(crate) fn secondary_icon_button(
         .child(label.into())
 }
 
+/// Transparent hairline button with an optional leading icon; the quietest
+/// action tier, used where a row of actions should not compete.
+pub(crate) fn ghost_button(
+    id: impl Into<ElementId>,
+    which: Option<Icon>,
+    label: impl Into<SharedString>,
+    active: bool,
+    tokens: &ThemeTokens,
+) -> gpui::Stateful<Div> {
+    let fg = if active {
+        tokens.ink_primary
+    } else {
+        tokens.ink_secondary
+    };
+    div()
+        .id(id)
+        .h(px(32.0))
+        .px(px(12.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(tokens.surface_line)
+        .when(active, |d| d.bg(tokens.active_fill))
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(6.0))
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(fg)
+        .cursor_pointer()
+        .hover(|s| s.bg(tokens.hover_fill).text_color(tokens.ink_primary))
+        .active(|s| s.opacity(0.82))
+        .when_some(which, |d, which| d.child(icon(which, 13.0, fg)))
+        .child(label.into())
+}
+
 /// Borderless `36x36` square icon button (`8px` radius, `control_fill` at rest).
 pub(crate) fn square_icon_button(
     id: impl Into<ElementId>,

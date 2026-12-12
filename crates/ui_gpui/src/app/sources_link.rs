@@ -6,6 +6,7 @@ use crate::app::art_cache::ArtSize;
 use crate::app::cover_art::render_cover_box;
 use crate::app::ellipsis::EllipsisExt;
 use crate::app::state::ActiveLinkFlow;
+use crate::app::state::format_meta::shorten_middle;
 use crate::app::widgets::{
     borderless_icon_button, popover_shadow, primary_button, secondary_button,
     secondary_icon_button, with_tnum,
@@ -13,7 +14,7 @@ use crate::app::widgets::{
 use crate::app::widgets_links::{linked_text, opens_link, url_link};
 use crate::icons::{Icon, icon};
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, FontWeight, SharedString, div, hsla, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, div, hsla, prelude::*, px};
 use std::time::Instant;
 use timbre_client_kernel::{ArtId, LinkStart, ProviderHealth, ProviderItem, ProviderStatus};
 
@@ -332,8 +333,8 @@ pub(crate) fn provider_account_summary(provider: &ProviderStatus) -> String {
     if !provider.auth_kind.requires_account() {
         "No account required".to_owned()
     } else if provider.account_linked {
-        match &provider.account_display {
-            Some(label) if !label.trim().is_empty() => format!("Connected as {label}"),
+        match provider.account_display.as_deref().map(str::trim) {
+            Some(l) if !l.is_empty() => format!("Connected as {}", shorten_middle(l, 18)),
             _ => "Account connected".to_owned(),
         }
     } else {
@@ -371,20 +372,6 @@ pub(crate) fn provider_health_pill(health: ProviderHealth, tokens: &ThemeTokens)
                 .text_color(tokens.ink_secondary)
                 .child(label),
         )
-        .into_any_element()
-}
-
-pub(crate) fn source_capability_pill(label: &'static str, tokens: &ThemeTokens) -> AnyElement {
-    div()
-        .px(px(7.0))
-        .py(px(2.0))
-        .rounded(px(5.0))
-        .border_1()
-        .border_color(tokens.surface_line)
-        .text_size(px(10.5))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(tokens.ink_faint)
-        .child(SharedString::new_static(label))
         .into_any_element()
 }
 

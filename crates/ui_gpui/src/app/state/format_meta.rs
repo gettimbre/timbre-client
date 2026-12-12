@@ -141,3 +141,16 @@ pub fn remote_track_detail_lines(meta: &EntityMetadata, playable_ms: u64) -> Vec
     .filter(|l| !l.is_empty())
     .collect()
 }
+
+/// Keeps both ends of opaque account ids, which differ at either end.
+pub fn shorten_middle(text: &str, max_chars: usize) -> String {
+    let count = text.chars().count();
+    if count <= max_chars {
+        return text.to_owned();
+    }
+    let head = max_chars / 2;
+    let tail = max_chars - head - 1;
+    let start: String = text.chars().take(head).collect();
+    let end: String = text.chars().skip(count - tail).collect();
+    format!("{start}\u{2026}{end}")
+}

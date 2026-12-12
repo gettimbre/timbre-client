@@ -3,12 +3,13 @@
 //! in `remote_item_row.rs`.
 
 use crate::app::TimbreApp;
+use crate::app::layout::content_card_inner_width;
 use crate::app::motion::LOADING_HINT_DELAY;
 use crate::app::state::{Route, SearchScope};
 use crate::app::widgets::secondary_button;
 use crate::theme::ThemeTokens;
 use crate::views::cached_fixed;
-use gpui::{AnyElement, AnyView, Context, FontWeight, div, hsla, prelude::*, px};
+use gpui::{AnyElement, AnyView, Context, FontWeight, Window, div, hsla, prelude::*, px};
 use std::time::Instant;
 use timbre_client_core::source_notes::degraded_caption;
 use timbre_client_kernel::{ProviderHealth, ProviderStatus};
@@ -16,6 +17,61 @@ use timbre_client_kernel::{ProviderHealth, ProviderStatus};
 impl TimbreApp {
     /// Render the Library / Provider segmented scope control in `Route::Search`
     /// when the server exposes at least one searchable external provider.
+    /// Search field with the scope switcher beside it, or below it when the
+    /// card is too narrow for both.
+    pub(crate) fn render_search_row(
+        &self,
+        search_box: AnyElement,
+        window: &Window,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let avail_w = content_card_inner_width(
+            window,
+            self.state.sidebar_open,
+            self.state.right_drawer_open,
+            self.measured_stage_width_px.get(),
+        );
+        let tabs_w = self.scope_tabs_estimated_width();
+        let inline = avail_w >= tabs_w + 12.0 + 280.0;
+        // The switcher wraps internally, so inline it needs a fixed width or
+        // layout gives it its narrowest wrapped size and it paints over the field.
+        let scope_tabs = self.render_search_scope_tabs(tokens, cx).map(|tabs| {
+            div()
+                .flex_none()
+                .when(inline, |d| d.w(px(tabs_w)))
+                .child(tabs)
+        });
+        div()
+            .w_full()
+            .flex()
+            .gap(px(12.0))
+            .map(|row| {
+                if inline {
+                    row.items_center()
+                } else {
+                    row.flex_col()
+                }
+            })
+            .child(div().flex_1().min_w(px(0.0)).child(search_box))
+            .when_some(scope_tabs, gpui::ParentElement::child)
+            .into_any_element()
+    }
+
+    /// Rough width of the scope switcher for choosing one row or two; text is
+    /// not measured, so it errs wide by assuming 7px per character.
+    pub(crate) fn scope_tabs_estimated_width(&self) -> f32 {
+        let segment = |label: &str, dot: bool| {
+            let chars = u16::try_from(label.chars().count()).unwrap_or(u16::MAX);
+            f32::from(chars) * 7.0 + 20.0 + if dot { 12.0 } else { 0.0 }
+        };
+        self.state
+            .sources
+            .searchable_providers()
+            .map(|p| segment(&p.display_name, true))
+            .fold(segment("Library", false), |sum, w| sum + w + 2.0)
+    }
+
     pub(crate) fn render_search_scope_tabs(
         &self,
         tokens: &ThemeTokens,
@@ -46,10 +102,7 @@ impl TimbreApp {
             .flex_wrap()
             .items_center()
             .gap(px(2.0))
-            .p(px(3.0))
-            .rounded(px(10.0))
-            .border_1()
-            .border_color(tokens.surface_line)
+            .flex_shrink_0()
             .child(
                 scope_segment("srch-scope-lib", "Library", lib_active, None, tokens).on_click(
                     cx.listener(|this, _, _, cx| {
@@ -286,7 +339,7 @@ pub(crate) fn scope_segment(
     div()
         .id(id)
         .h(px(28.0))
-        .px(px(12.0))
+        .px(px(10.0))
         .rounded(px(7.0))
         .bg(bg)
         .flex()

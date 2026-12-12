@@ -6,7 +6,7 @@ use crate::app::TimbreApp;
 use crate::app::ellipsis::EllipsisExt;
 use crate::app::motion::motion_wrap_flow;
 use crate::app::sources_setup::enable_switch;
-use crate::app::widgets::{primary_button, secondary_button, secondary_icon_button};
+use crate::app::widgets::ghost_button;
 use crate::app::widgets_links::{has_link, linked_text};
 use crate::icons::Icon;
 use crate::theme::ThemeTokens;
@@ -44,9 +44,9 @@ impl TimbreApp {
             let open = setup.expanded.as_deref() == Some(&provider.id);
             let pid = provider.id.clone();
             actions = actions.child(
-                secondary_icon_button(
+                ghost_button(
                     ("src-config", idx),
-                    Icon::Sliders,
+                    Some(Icon::Sliders),
                     "Configure",
                     open,
                     tokens,
@@ -66,7 +66,7 @@ impl TimbreApp {
             let pid = provider.id.clone();
             if provider.account_linked {
                 actions = actions.child(
-                    secondary_button(("src-unlink", idx), "Disconnect", false, tokens).on_click(
+                    ghost_button(("src-unlink", idx), None, "Disconnect", false, tokens).on_click(
                         cx.listener(move |this, _, _, cx| {
                             this.action_unlink_provider(pid.clone(), cx);
                         }),
@@ -75,12 +75,13 @@ impl TimbreApp {
             } else {
                 let label =
                     primary_hint(&provider.setup.auth_hints).map_or("Connect", sign_in_label);
-                actions =
-                    actions.child(primary_button(("src-signin", idx), label, tokens).on_click(
+                actions = actions.child(
+                    ghost_button(("src-signin", idx), None, label, false, tokens).on_click(
                         cx.listener(move |this, _, window, cx| {
                             this.action_start_sign_in(pid.clone(), None, window, cx);
                         }),
-                    ));
+                    ),
+                );
             }
         }
         if manage {

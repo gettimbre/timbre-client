@@ -6,16 +6,12 @@
 use crate::app::TimbreApp;
 use crate::app::ellipsis::EllipsisExt;
 use crate::app::motion::{LOADING_HINT_DELAY, motion_wrap_flow};
-use crate::app::sources_link::{
-    provider_account_summary, provider_health_pill, source_capability_pill,
-};
-use crate::app::sources_setup::setup_badge_pill;
+use crate::app::sources_link::{provider_account_summary, provider_health_pill};
+use crate::app::sources_setup::{setup_badge_pill, source_capabilities_line};
 use crate::app::sources_setup_card::has_wizard;
 use crate::app::surface::card_page_header;
-use crate::app::widgets::{
-    borderless_icon_button, empty_stage, primary_button, secondary_button, secondary_icon_button,
-    with_tnum,
-};
+use crate::app::tooltip::TipExt;
+use crate::app::widgets::{borderless_icon_button, empty_stage, ghost_button, with_tnum};
 use crate::icons::Icon;
 use crate::smooth_scroll::smooth_scroll_div;
 use crate::theme::ThemeTokens;
@@ -151,6 +147,10 @@ impl TimbreApp {
         };
         let card_note = self.setup_card_note(provider, tokens);
         let account_line = provider_account_summary(provider);
+        let full_account = provider
+            .account_display
+            .clone()
+            .filter(|full| provider.account_linked && full.trim().chars().count() > 18);
 
         let is_browsing = self.state.sources.selected_provider.as_deref() == Some(&provider.id);
         let border_col = if is_browsing {
@@ -159,13 +159,7 @@ impl TimbreApp {
             tokens.surface_line
         };
         let actions = self.render_provider_card_actions(idx, provider, tokens, cx);
-        let mut tags = div().flex().items_center().gap(px(6.0)).pt(px(2.0));
-        if provider.supports_search {
-            tags = tags.child(source_capability_pill("Search", tokens));
-        }
-        if provider.supports_collections {
-            tags = tags.child(source_capability_pill("Collections", tokens));
-        }
+        let tags = source_capabilities_line(provider, tokens);
 
         div()
             .id(("src-card", idx))
@@ -210,11 +204,13 @@ impl TimbreApp {
                     )
                     .child(
                         div()
-                            .text_size(px(12.5))
-                            .text_color(tokens.ink_secondary)
+                            .id(("src-account", idx))
+                            .text_size(px(12.0))
+                            .text_color(tokens.ink_faint)
+                            .when_some(full_account, |d, full| d.tip(full, self.state.theme))
                             .child_ellipsis(account_line),
                     )
-                    .child(tags)
+                    .when_some(tags, gpui::ParentElement::child)
                     .when_some(card_note, gpui::ParentElement::child),
             )
             .child(actions)
@@ -237,7 +233,7 @@ impl TimbreApp {
         let mut actions = div().flex_shrink_0().flex().items_center().gap(px(8.0));
         if can_browse {
             actions = actions.child(
-                secondary_button(("src-browse", idx), "Browse", is_browsing, tokens).on_click(
+                ghost_button(("src-browse", idx), None, "Browse", is_browsing, tokens).on_click(
                     cx.listener(move |this, _, _, cx| {
                         this.action_browse_provider_collections(pid_browse.clone(), cx);
                     }),
@@ -257,10 +253,16 @@ impl TimbreApp {
                 .as_ref()
                 .is_some_and(|s| s.provider == provider.id && s.seed.is_none());
             actions = actions.child(
-                secondary_icon_button(("src-wave", idx), Icon::Wave, "My wave", running, tokens)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.action_start_station(pid_wave.clone(), None, "My wave".to_owned(), cx);
-                    })),
+                ghost_button(
+                    ("src-wave", idx),
+                    Some(Icon::Wave),
+                    "My wave",
+                    running,
+                    tokens,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.action_start_station(pid_wave.clone(), None, "My wave".to_owned(), cx);
+                })),
             );
         }
         if has_wizard(provider) {
@@ -271,7 +273,7 @@ impl TimbreApp {
         if provider.auth_kind.requires_account() {
             if provider.account_linked {
                 actions = actions.child(
-                    secondary_button(("src-unlink", idx), "Disconnect", false, tokens).on_click(
+                    ghost_button(("src-unlink", idx), None, "Disconnect", false, tokens).on_click(
                         cx.listener(move |this, _, _, cx| {
                             this.action_unlink_provider(pid_auth.clone(), cx);
                         }),
@@ -279,11 +281,11 @@ impl TimbreApp {
                 );
             } else {
                 actions = actions.child(
-                    primary_button(("src-link", idx), "Connect", tokens).on_click(cx.listener(
-                        move |this, _, _, cx| {
+                    ghost_button(("src-link", idx), None, "Connect", false, tokens).on_click(
+                        cx.listener(move |this, _, _, cx| {
                             this.action_begin_provider_link(pid_auth.clone(), cx);
-                        },
-                    )),
+                        }),
+                    ),
                 );
             }
         }

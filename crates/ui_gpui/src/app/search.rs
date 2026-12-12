@@ -32,7 +32,7 @@ impl TimbreApp {
 
         let page_header = card_page_header("Search", None, None, tokens);
         let search_box = self.render_search_box(&trimmed, window, tokens, cx);
-        let scope_tabs = self.render_search_scope_tabs(tokens, cx);
+        let search_row = self.render_search_row(search_box, window, tokens, cx);
         let remote_provider = match &self.state.sources.search_scope {
             SearchScope::Library => None,
             SearchScope::Provider(pid) => Some(pid.clone()),
@@ -83,8 +83,7 @@ impl TimbreApp {
                             .flex()
                             .flex_col()
                             .gap(px(16.0))
-                            .child(search_box)
-                            .when_some(scope_tabs, gpui::ParentElement::child)
+                            .child(search_row)
                             .when_some(filter_tabs, gpui::ParentElement::child)
                             .child(body),
                     ),

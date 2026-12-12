@@ -284,3 +284,12 @@ fn playback_source_pill_names_fallbacks_and_hides_the_requested_source() {
     assert_eq!(sources.playback_source_label(&local, "library"), None);
     assert_eq!(sources.playback_source_label(&remote, " "), None);
 }
+
+#[test]
+fn long_account_ids_keep_both_ends() {
+    use timbre_ui_gpui::app::state::format_meta::shorten_middle;
+    assert_eq!(shorten_middle("listener", 18), "listener");
+    let short = shorten_middle("316xl5ov2ivd32yhuevld57alrme", 18);
+    assert_eq!(short.chars().count(), 18);
+    assert!(short.starts_with("316xl5ov2") && short.ends_with("57alrme"));
+}
