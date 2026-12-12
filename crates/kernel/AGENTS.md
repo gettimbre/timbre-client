@@ -10,7 +10,7 @@ acts on with their single classifier (`server_code`, `ServerFailure`), lock-free
 `SyncCursor`, Timbre `/api/v1` catalog/browsing/sync/offline/outbox/media
 models, compact search projection (`SearchEntry`, `fold_text`), Round 5 visual
 enums/palettes, and Tier-1 port traits (`Backend` with its `ProviderCatalog` supertrait, `AudioDsp`, `CacheStore`,
-`CredentialStore`, `TofuPinStore`, `OsMedia`).
+`CredentialStore`, `TofuPinStore`).
 
 ## Dependencies
 

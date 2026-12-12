@@ -63,8 +63,8 @@ pub use model_sync::{
     SyncDomain, SyncRequest, SyncResponse, SyncedFavorite, SyncedRating, TrackPlayStats,
 };
 pub use ports::{
-    AudioDsp, Backend, CacheStore, ClientMediaCaps, CredentialStore, OsMedia, OsMediaMetadata,
-    ProviderCatalog, ProviderSetupPort, TofuPinStore,
+    AudioDsp, Backend, CacheStore, ClientMediaCaps, CredentialStore, ProviderCatalog,
+    ProviderSetupPort, TofuPinStore,
 };
 pub use search::{SearchEntry, fold_text};
 pub use secret::{REDACTED, Secret};

@@ -10,9 +10,8 @@ pub use provider_catalog::ProviderCatalog;
 pub use provider_setup::ProviderSetupPort;
 pub use storage::CacheStore;
 
-use crate::clock::PlaybackState;
 use crate::failure::Fallible;
-use crate::ids::{ServerId, TrackId};
+use crate::ids::ServerId;
 use crate::secret::Secret;
 
 /// Platform-agnostic real-time audio DSP pull interface.
@@ -65,30 +64,4 @@ pub trait TofuPinStore: Send + Sync {
     /// # Errors
     /// Returns a failure when removal fails.
     fn remove_pin(&self, host_port: &str) -> Fallible;
-}
-
-/// Now-playing metadata snapshot published to OS media controls (SMTC / MPRIS / Now Playing).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OsMediaMetadata {
-    /// Active track id.
-    pub track_id: TrackId,
-    /// Display track title.
-    pub title: String,
-    /// Display artist string.
-    pub artist: String,
-    /// Display album title.
-    pub album: String,
-    /// Track duration in milliseconds.
-    pub duration_ms: u64,
-    /// Optional local file path to cached cover art (required by MPRIS).
-    pub artwork_path: Option<String>,
-}
-
-/// OS media integration port (Windows SMTC, macOS Now Playing, Linux MPRIS).
-pub trait OsMedia: Send + Sync {
-    /// Update active track metadata shown in OS transport controls.
-    fn set_metadata(&self, metadata: Option<&OsMediaMetadata>);
-
-    /// Update transport playback state and timeline position in milliseconds.
-    fn set_playback(&self, state: PlaybackState, position_ms: u64);
 }
