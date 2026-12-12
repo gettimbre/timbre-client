@@ -262,9 +262,12 @@ mod tests {
             .unwrap();
         assert_eq!(next_text(&mut ws).unwrap(), long);
 
-        let big = "y".repeat(70_000);
-        server.write_all(&frame(true, 0x1, big.as_bytes())).unwrap();
+        // Larger than a socket send buffer: the write must not wait on the reader.
+        let big = frame(true, 0x1, "y".repeat(70_000).as_bytes());
+        let mut writer = server.try_clone().unwrap();
+        let sent = std::thread::spawn(move || writer.write_all(&big));
         assert_eq!(next_text(&mut ws).unwrap().len(), 70_000);
+        sent.join().unwrap().unwrap();
 
         server.write_all(&frame(false, 0x1, b"par")).unwrap();
         server.write_all(&frame(true, 0x0, b"ts")).unwrap();
