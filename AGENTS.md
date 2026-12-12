@@ -38,6 +38,9 @@ one command: `just ci`.
   conversations.
 - Every `FailureCode::new(...)` and `LogEvent::new(...)` is declared once across
   the workspace and carries its crate prefix (`kernel.`, `core.`, `ui.`, ...).
+- Timbre server failure codes are written only in
+  `crates/kernel/src/server_code.rs` (tests may spell them out); `cargo xtask
+  check` rejects such literals anywhere else.
 - Every direct external dependency is listed in `deps.allow` with a reason and
   audited by `deny.toml` and `cargo machete`.
 

@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use timbre_backend_api::TimbreApiBackend;
 use timbre_client_kernel::{
     Backend, CacheStore, ClientFailure, Delivery, Fallible, RecoveryKind, ServerId, StreamHead,
-    Track,
+    Track, server_code,
 };
 use timbre_edge_audio_dsp::{
     AudioSource, DEFAULT_STREAM_BUFFER_BYTES, LoadTrack, PreloadTrack, StreamSource, StreamWriter,
@@ -62,7 +62,7 @@ fn client_drm_failure() -> Box<ClientFailure> {
             "This track requires client-side DRM playback, which is not supported.",
         )
         .with_http_status(409)
-        .with_server_code("stream.client_drm"),
+        .with_server_code(server_code::STREAM_CLIENT_DRM),
     )
 }
 

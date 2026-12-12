@@ -43,7 +43,7 @@ struct Declaration<'a> {
     line: usize,
 }
 
-fn is_test_path(path: &str) -> bool {
+pub(crate) fn is_test_path(path: &str) -> bool {
     path.split('/').any(|segment| segment == "tests")
         || path == "tests.rs"
         || path.ends_with("/tests.rs")
@@ -121,7 +121,7 @@ fn owner_of<'a>(packages: &'a [Package], path: &str) -> Option<&'a Package> {
         .max_by_key(|package| package.dir.len())
 }
 
-fn test_items(tokens: &[Token<'_>]) -> Vec<bool> {
+pub(crate) fn test_items(tokens: &[Token<'_>]) -> Vec<bool> {
     let mut skip = vec![false; tokens.len()];
     let mut index = 0;
     while let Some(window) = tokens.get(index..index + 7) {
@@ -199,7 +199,7 @@ fn declarations<'a>(tokens: &[Token<'a>], skip: &[bool]) -> Vec<Declaration<'a>>
 }
 
 /// Extract inner string content from normal (`"..."`) or raw (`r#"..."#`) literals.
-fn unquote(text: &str) -> &str {
+pub(crate) fn unquote(text: &str) -> &str {
     if let Some(rest) = text.strip_prefix('r') {
         let hashes = rest.bytes().take_while(|b| *b == b'#').count();
         if let Some(after_open) = rest.get(hashes..).and_then(|s| s.strip_prefix('"'))

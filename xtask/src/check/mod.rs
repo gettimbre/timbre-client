@@ -8,6 +8,7 @@ mod metadata;
 mod names;
 mod root;
 mod script;
+mod server_codes;
 mod size;
 mod tiers;
 
@@ -103,6 +104,7 @@ pub(crate) fn run() -> Outcome<Vec<Violation>> {
     violations.extend(names::check(&packages, &sources));
     violations.extend(banned::check(&banned_list, &sources));
     violations.extend(script::check(&sources));
+    violations.extend(server_codes::check(&sources));
 
     violations.sort_by(|a, b| {
         a.path
