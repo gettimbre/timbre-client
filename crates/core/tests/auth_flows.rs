@@ -161,8 +161,9 @@ fn pasted_cookie_headers_are_cleaned() {
 #[test]
 fn device_poll_waits_through_pending_until_linked() {
     let calls = Cell::new(0);
-    let slept = Cell::new(Duration::ZERO);
+    let longest_sleep = Cell::new(Duration::ZERO);
     let cancel = AtomicBool::new(false);
+    let started = Instant::now();
     let linked = run_device_poll(
         || {
             calls.set(calls.get() + 1);
@@ -179,7 +180,7 @@ fn device_poll_waits_through_pending_until_linked() {
             })
         },
         |d| {
-            slept.set(slept.get() + d);
+            longest_sleep.set(longest_sleep.get().max(d));
             std::thread::sleep(d);
         },
         &cancel,
@@ -189,7 +190,11 @@ fn device_poll_waits_through_pending_until_linked() {
     .unwrap();
     assert!(linked.account_linked);
     assert_eq!(calls.get(), 3);
-    assert!(slept.get() >= Duration::from_millis(1900));
+    // Summing the requested sleeps undercounts where the OS oversleeps each
+    // slice (macOS timer coalescing): the loop then needs fewer slices to
+    // cover the same wall-clock wait.
+    assert!(started.elapsed() >= Duration::from_secs(2));
+    assert!(longest_sleep.get() <= Duration::from_millis(200));
 }
 
 #[test]
