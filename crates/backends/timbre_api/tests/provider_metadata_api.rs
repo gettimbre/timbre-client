@@ -31,7 +31,7 @@ fn route(method: &str, path: &str) -> Response<Full<bytes::Bytes>> {
     match (method, path) {
         ("GET", "/api/v1/providers") => json(
             StatusCode::OK,
-            r#"{"providers":[{"id":"sc","display_name":"SoundCloud","version":"2","auth_kind":"oauth_pkce","health":"ready","capabilities":["search","lyrics","album","station"],"account_optional":true}]}"#.to_owned(),
+            r#"{"providers":[{"id":"sc","display_name":"Stream Catalog","version":"2","auth_kind":"oauth_pkce","health":"ready","capabilities":["search","lyrics","album","station"],"account_optional":true}]}"#.to_owned(),
         ),
         ("GET", "/api/v1/providers/sc/search") => json(
             StatusCode::OK,
