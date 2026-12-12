@@ -18,7 +18,33 @@ use std::time::{Duration, Instant};
 
 use opus_pure::{Application, MAX_PACKET_BYTES, OggOpusWriter, OpusEncoder, OpusHead};
 use timbre_client_kernel::AudioDsp;
-use timbre_edge_audio_dsp::{AudioSink, PCM_RING_SECONDS};
+use timbre_edge_audio_dsp::{AudioSink, AudioSource, PCM_RING_SECONDS, StreamSource, StreamWriter};
+
+/// Final byte of a track withheld by [`hold_tail`].
+pub(crate) struct HeldTail {
+    writer: StreamWriter,
+    tail: Vec<u8>,
+}
+
+impl HeldTail {
+    pub(crate) fn release(self) {
+        self.writer.push_chunk(&self.tail);
+        self.writer.finish();
+    }
+}
+
+/// Serve `bytes` with the final byte withheld until [`HeldTail::release`], so a
+/// short track cannot reach decoder EOF before a preload for it has been sent.
+pub(crate) fn hold_tail(bytes: &[u8], hint: &str) -> (AudioSource, HeldTail) {
+    let (writer, stream) = StreamSource::channel(Some(bytes.len() as u64), true);
+    let split = bytes.len() - 1;
+    writer.push_chunk(&bytes[..split]);
+    let tail = bytes[split..].to_vec();
+    (
+        AudioSource::from_stream(stream, Some(hint.to_owned())),
+        HeldTail { writer, tail },
+    )
+}
 
 /// Track length at `rate` that outlasts the PCM ring by 2 s. A shorter track can
 /// be decoded completely before the test's next command reaches the worker; a
@@ -26,6 +52,19 @@ use timbre_edge_audio_dsp::{AudioSink, PCM_RING_SECONDS};
 pub(crate) fn frames_outlasting_ring(rate: u32) -> usize {
     let rate = usize::try_from(rate).unwrap();
     rate.max(96_000) * PCM_RING_SECONDS + 2 * rate
+}
+
+/// Wait until the worker has written more than `frames` frames into the PCM ring,
+/// counting what the sink already consumed.
+pub(crate) fn wait_for_ring_frames(sink: &AudioSink, frames: u64, timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    while sink.consumed_ring_frames() + sink.buffered_frames() as u64 <= frames {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for {frames} ring frames"
+        );
+        thread::sleep(Duration::from_millis(1));
+    }
 }
 
 pub(crate) fn frames_to_ms(frames: usize, rate: u32) -> u64 {

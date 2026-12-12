@@ -12,7 +12,9 @@ use timbre_client_kernel::{
     AlbumId, AudioDsp, Level, LogEvent, Logger, PlaybackClock, PlaybackState, ReplayGain, ServerId,
     Track, TrackId, TranscodeCodec, Value,
 };
-use timbre_edge_audio_dsp::{AudioEngine, AudioSource, LoadTrack, PreloadTrack, SeekResult};
+use timbre_edge_audio_dsp::{
+    AudioEngine, AudioSource, LoadTrack, PreloadTrack, SeekResult, StreamSource,
+};
 
 struct NullLogger;
 impl Logger for NullLogger {
@@ -230,11 +232,16 @@ fn stitched_ahead_seek_reloads_track_a_at_target_while_honoring_pause() {
         preloaded_stream: None,
     };
 
+    // Withhold A's last byte until B is queued, or a fast worker can finish A
+    // before the preload arrives and there is nothing to stitch.
+    let (a_writer, a_stream) = StreamSource::channel(Some(wav_a.len() as u64), true);
+    let (a_head, a_tail) = wav_a.split_at(wav_a.len() - 1);
+    a_writer.push_chunk(a_head);
     state
         .engine
         .load(LoadTrack {
             track_key: 21,
-            source: AudioSource::from_bytes(wav_a.clone(), Some("wav".to_owned())),
+            source: AudioSource::from_stream(a_stream, Some("wav".to_owned())),
             replay_gain: ReplayGain::default(),
             duration_ms: 600,
             start_offset_ms: 0,
@@ -250,6 +257,8 @@ fn stitched_ahead_seek_reloads_track_a_at_target_while_honoring_pause() {
             queue_generation: 1,
         })
         .expect("preload B");
+    a_writer.push_chunk(a_tail);
+    a_writer.finish();
     state.engine.play();
 
     let mut pcm = vec![0.0f32; 480 * 2];

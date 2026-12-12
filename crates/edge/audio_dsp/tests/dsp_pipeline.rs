@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use support::{
     encode_flac_pcm16, encode_ogg_opus, encode_wav_pcm16, frames_outlasting_ring, frames_to_ms,
-    pull_audio_frames, sine_wave,
+    hold_tail, pull_audio_frames, sine_wave,
 };
 use timbre_client_kernel::{AudioDsp, NoopLogger, PlaybackClock, ReplayGain};
 use timbre_edge_audio_dsp::{
@@ -43,10 +43,11 @@ fn channel_and_sample_rate_transitions_stay_finite_and_accurate() {
     engine.play();
 
     // Track 1: Mono 44.1 kHz (0.25s = 12_000 out frames), preloading Track 2: Stereo 48 kHz.
+    let (source_1, held_1) = hold_tail(&mono_44k, "wav");
     engine
         .load(LoadTrack {
             track_key: 1,
-            source: AudioSource::from_bytes(mono_44k, Some("wav".to_owned())),
+            source: source_1,
             replay_gain: ReplayGain::default(),
             duration_ms: 250,
             start_offset_ms: 0,
@@ -61,6 +62,7 @@ fn channel_and_sample_rate_transitions_stay_finite_and_accurate() {
             queue_generation: 1,
         })
         .unwrap();
+    held_1.release();
 
     let seg1_2 = pull_audio_frames(&mut sink, 24_000, 256, TIMEOUT);
     assert_finite_nonzero(&seg1_2[2_000 * 2..10_000 * 2], "mono 44.1k->48k");
@@ -71,10 +73,11 @@ fn channel_and_sample_rate_transitions_stay_finite_and_accurate() {
     assert_finite_nonzero(&seg1_2[14_000 * 2..22_000 * 2], "stereo 48k");
 
     // Track 3: Stereo 96 kHz -> Track 4: Stereo 48 kHz.
+    let (source_3, held_3) = hold_tail(&stereo_96k, "flac");
     engine
         .load(LoadTrack {
             track_key: 3,
-            source: AudioSource::from_bytes(stereo_96k, Some("flac".to_owned())),
+            source: source_3,
             replay_gain: ReplayGain::default(),
             duration_ms: 250,
             start_offset_ms: 0,
@@ -89,6 +92,7 @@ fn channel_and_sample_rate_transitions_stay_finite_and_accurate() {
             queue_generation: 2,
         })
         .unwrap();
+    held_3.release();
 
     let seg3_4 = pull_audio_frames(&mut sink, 24_000, 256, TIMEOUT);
     assert_finite_nonzero(&seg3_4[2_000 * 2..10_000 * 2], "stereo 96k->48k");

@@ -17,7 +17,9 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use support::{encode_flac_pcm16, encode_ogg_opus, encode_wav_pcm16, pull_audio_frames, sine_wave};
+use support::{
+    encode_flac_pcm16, encode_ogg_opus, encode_wav_pcm16, hold_tail, pull_audio_frames, sine_wave,
+};
 use timbre_client_kernel::{AudioDsp, NoopLogger, PlaybackClock, ReplayGain};
 use timbre_edge_audio_dsp::{
     AudioEngine, AudioEvent, AudioSource, LoadTrack, PreloadTrack, ReplayGainMode,
@@ -43,10 +45,11 @@ fn gapless_flac_to_flac_has_zero_sample_error_and_exact_clock_transition() {
         AudioEngine::new(rate, Arc::clone(&clock), Arc::new(NoopLogger)).expect("engine start");
     engine.set_replay_gain_mode(ReplayGainMode::Off).unwrap();
 
+    let (source_a, held_a) = hold_tail(&flac_a, "flac");
     engine
         .load(LoadTrack {
             track_key: 101,
-            source: AudioSource::from_bytes(flac_a, Some("flac".to_owned())),
+            source: source_a,
             replay_gain: ReplayGain::default(),
             duration_ms: 500,
             start_offset_ms: 0,
@@ -61,6 +64,7 @@ fn gapless_flac_to_flac_has_zero_sample_error_and_exact_clock_transition() {
             queue_generation: 1,
         })
         .unwrap();
+    held_a.release();
     engine.play();
 
     // Pull up to 1 frame BEFORE the exact Track A -> Track B boundary.
@@ -139,10 +143,11 @@ fn gapless_opus_to_opus_trims_pre_skip_and_eos_padding_with_zero_gap() {
         AudioEngine::new(rate, Arc::clone(&clock), Arc::new(NoopLogger)).expect("engine start");
     engine.set_replay_gain_mode(ReplayGainMode::Off).unwrap();
 
+    let (source_a, held_a) = hold_tail(&opus_a, "opus");
     engine
         .load(LoadTrack {
             track_key: 11,
-            source: AudioSource::from_bytes(opus_a, Some("opus".to_owned())),
+            source: source_a,
             replay_gain: ReplayGain::default(),
             duration_ms: 0,
             start_offset_ms: 0,
@@ -157,6 +162,7 @@ fn gapless_opus_to_opus_trims_pre_skip_and_eos_padding_with_zero_gap() {
             queue_generation: 1,
         })
         .unwrap();
+    held_a.release();
     engine.play();
 
     // Pull up to 1 frame before exact Opus Track A end (`23_333 - 1`).
@@ -239,10 +245,11 @@ fn gapless_wav_to_flac_keeps_continuous_resampler_alive_at_44100_to_48000() {
         AudioEngine::new(out_rate, Arc::clone(&clock), Arc::new(NoopLogger)).expect("engine start");
     engine.set_replay_gain_mode(ReplayGainMode::Off).unwrap();
 
+    let (source_a, held_a) = hold_tail(&wav_a, "wav");
     engine
         .load(LoadTrack {
             track_key: 1,
-            source: AudioSource::from_bytes(wav_a, Some("wav".to_owned())),
+            source: source_a,
             replay_gain: ReplayGain::default(),
             duration_ms: 500,
             start_offset_ms: 0,
@@ -257,6 +264,7 @@ fn gapless_wav_to_flac_keeps_continuous_resampler_alive_at_44100_to_48000() {
             queue_generation: 1,
         })
         .unwrap();
+    held_a.release();
     engine.play();
 
     // 1.0 s total at 48 kHz = 48_000 output frames; seam is at 24_000 output frames.

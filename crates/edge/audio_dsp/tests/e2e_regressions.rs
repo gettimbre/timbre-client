@@ -17,8 +17,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use support::{
-    encode_flac_pcm16, encode_wav_pcm16, frames_outlasting_ring, frames_to_ms, pull_audio_frames,
-    sine_wave,
+    encode_flac_pcm16, encode_wav_pcm16, frames_outlasting_ring, frames_to_ms, hold_tail,
+    pull_audio_frames, sine_wave, wait_for_ring_frames,
 };
 use timbre_client_kernel::{AudioDsp, NoopLogger, PlaybackClock, PlaybackState, ReplayGain};
 use timbre_edge_audio_dsp::{
@@ -40,10 +40,11 @@ fn seek_ms_for_track_reports_stitched_ahead_instead_of_seeking_track_b() {
         AudioEngine::new(rate, Arc::clone(&clock), Arc::new(NoopLogger)).expect("engine");
     engine.set_replay_gain_mode(ReplayGainMode::Off).unwrap();
 
+    let (source_a, held_a) = hold_tail(&flac_a, "flac");
     engine
         .load(LoadTrack {
             track_key: 10,
-            source: AudioSource::from_bytes(flac_a, Some("flac".to_owned())),
+            source: source_a,
             replay_gain: ReplayGain::default(),
             duration_ms: 500,
             start_offset_ms: 0,
@@ -58,11 +59,12 @@ fn seek_ms_for_track_reports_stitched_ahead_instead_of_seeking_track_b() {
             queue_generation: 1,
         })
         .unwrap();
+    held_a.release();
     engine.play();
 
-    // Pull 100 ms of Track A while decoder already finished Track A and stitched Track B.
+    // Pull 100 ms of Track A once the decoder finished Track A and stitched Track B.
     let _ = pull_audio_frames(&mut sink, 4_800, 256, TIMEOUT);
-    thread::sleep(Duration::from_millis(40));
+    wait_for_ring_frames(&sink, 24_000, TIMEOUT);
     assert_eq!(sink.active_track_key(), 10);
 
     // Track-scoped seek for Track A must report TrackStitchedAhead without disturbing Track B.
@@ -87,10 +89,11 @@ fn set_queue_generation_cancels_pre_stitched_track_b_but_preserves_audible_track
     let (mut engine, mut sink) =
         AudioEngine::new(rate, Arc::clone(&clock), Arc::new(NoopLogger)).expect("engine");
     engine.set_replay_gain_mode(ReplayGainMode::Off).unwrap();
+    let (source_a, held_a) = hold_tail(&flac_a, "flac");
     engine
         .load(LoadTrack {
             track_key: 1,
-            source: AudioSource::from_bytes(flac_a.clone(), Some("flac".to_owned())),
+            source: source_a,
             replay_gain: ReplayGain::default(),
             duration_ms: 500,
             start_offset_ms: 0,
@@ -105,10 +108,11 @@ fn set_queue_generation_cancels_pre_stitched_track_b_but_preserves_audible_track
             queue_generation: 2,
         })
         .unwrap();
+    held_a.release();
     engine.play();
 
     let _ = pull_audio_frames(&mut sink, 2_400, 256, TIMEOUT);
-    thread::sleep(Duration::from_millis(40));
+    wait_for_ring_frames(&sink, 24_000, TIMEOUT);
     assert_eq!(sink.active_track_key(), 1);
 
     // Queue mutated while Track B is already stitched ahead in the ring.
@@ -145,10 +149,11 @@ fn set_queue_generation_cancels_pre_stitched_track_b_but_preserves_audible_track
     let (mut engine2, mut sink2) =
         AudioEngine::new(rate, Arc::clone(&clock2), Arc::new(NoopLogger)).expect("engine2");
     engine2.set_replay_gain_mode(ReplayGainMode::Off).unwrap();
+    let (source_a2, held_a2) = hold_tail(&flac_a, "flac");
     engine2
         .load(LoadTrack {
             track_key: 11,
-            source: AudioSource::from_bytes(flac_a, Some("flac".to_owned())),
+            source: source_a2,
             replay_gain: ReplayGain::default(),
             duration_ms: 500,
             start_offset_ms: 0,
@@ -163,6 +168,7 @@ fn set_queue_generation_cancels_pre_stitched_track_b_but_preserves_audible_track
             queue_generation: 2,
         })
         .unwrap();
+    held_a2.release();
     engine2.play();
 
     // Cross into Track B (24_000 + 2_400 frames).
