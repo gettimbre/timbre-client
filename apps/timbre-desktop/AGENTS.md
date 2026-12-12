@@ -33,3 +33,7 @@ application for Windows, macOS, and Linux.
   create/rename/delete, or network download) was requested in offline mode.
 - `desktop.missing_credential`: a saved server has no stored credential in the OS keychain.
 - `desktop.server_not_found`: a requested saved server profile does not exist.
+- `desktop.item_not_found`: an album or artist is missing from the local mirror
+  with no server to ask.
+- `desktop.unexpected_reply`: the server answered in a shape the request cannot
+  produce (a `304` for an unconditional folder fetch).

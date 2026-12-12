@@ -24,6 +24,10 @@ pub(crate) mod failures {
         FailureCode::new("desktop.missing_credential");
     /// Referenced server profile was not found in saved preferences.
     pub(crate) const SERVER_NOT_FOUND: FailureCode = FailureCode::new("desktop.server_not_found");
+    /// Album or artist is missing from the local mirror while offline.
+    pub(crate) const ITEM_NOT_FOUND: FailureCode = FailureCode::new("desktop.item_not_found");
+    /// Server answered in a shape the request cannot produce.
+    pub(crate) const UNEXPECTED_REPLY: FailureCode = FailureCode::new("desktop.unexpected_reply");
     /// Spawning a background desktop host worker thread failed.
     pub(crate) const WORKER_SPAWN_FAILED: FailureCode =
         FailureCode::new("desktop.worker_spawn_failed");
@@ -61,6 +65,25 @@ pub(crate) mod failures {
             RecoveryKind::NotFound,
             "Saved server profile was not found.",
         ))
+    }
+
+    pub(crate) fn item_not_found(message: &str) -> Box<ClientFailure> {
+        Box::new(ClientFailure::new(
+            ITEM_NOT_FOUND,
+            RecoveryKind::NotFound,
+            message,
+        ))
+    }
+
+    pub(crate) fn unexpected_reply(detail: &str) -> Box<ClientFailure> {
+        Box::new(
+            ClientFailure::new(
+                UNEXPECTED_REPLY,
+                RecoveryKind::Internal,
+                "The server sent an unexpected reply.",
+            )
+            .with_detail(detail),
+        )
     }
 
     pub(crate) fn worker_spawn_failed(name: &str, detail: impl Into<String>) -> Box<ClientFailure> {

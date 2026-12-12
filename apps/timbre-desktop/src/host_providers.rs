@@ -1,7 +1,6 @@
 //! External provider operations, federated entity reads, optimistic item
 //! snapshots, and remote playlist additions for `DesktopHost`.
 
-use crate::events::failures;
 use crate::host::DesktopHost;
 use std::sync::PoisonError;
 use timbre_backend_api::TimbreApiBackend;
@@ -189,13 +188,7 @@ impl ProviderHost for DesktopHost {
         let (server_id, backend) = self.require_online_backend()?;
         let expected_updated_at_ms = match self.storage.playlist(&server_id, playlist_id)? {
             Some(pl) => pl.summary.updated_at_ms,
-            None => {
-                backend
-                    .playlist(playlist_id)
-                    .map_err(|_| failures::server_not_found())?
-                    .summary
-                    .updated_at_ms
-            }
+            None => backend.playlist(playlist_id)?.summary.updated_at_ms,
         };
         let summary = backend.update_playlist(
             playlist_id,

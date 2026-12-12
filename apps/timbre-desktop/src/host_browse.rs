@@ -7,8 +7,8 @@ use std::sync::PoisonError;
 use timbre_client_core::{SyncConfig, SyncCoordinator};
 use timbre_client_kernel::{
     Album, AlbumDetail, AlbumId, AlbumListQuery, AlbumSort, Artist, ArtistDetail, ArtistId,
-    Backend, CacheStore, ClientFailure, Fallible, Folder, FolderFetch, FolderId, LibraryRoot, Page,
-    PageQuery, Playlist, PlaylistId, PlaylistSummary, RecoveryKind, Track, TrackId,
+    Backend, CacheStore, Fallible, Folder, FolderFetch, FolderId, LibraryRoot, Page, PageQuery,
+    Playlist, PlaylistId, PlaylistSummary, RecoveryKind, Track, TrackId,
 };
 use timbre_ui_gpui::host::{FavoritesSnapshot, SyncSummary};
 
@@ -80,11 +80,9 @@ impl DesktopHost {
         if let Some(backend) = backend_opt {
             return backend.album(album_id, &PageQuery::default());
         }
-        Err(Box::new(ClientFailure::new(
-            failures::SERVER_NOT_FOUND,
-            RecoveryKind::NotFound,
+        Err(failures::item_not_found(
             "Album was not found in the local mirror.",
-        )))
+        ))
     }
 
     pub(crate) fn list_artists_impl(&self) -> Fallible<Vec<Artist>> {
@@ -131,11 +129,9 @@ impl DesktopHost {
                 .items;
             return Ok((detail, tracks));
         }
-        Err(Box::new(ClientFailure::new(
-            failures::SERVER_NOT_FOUND,
-            RecoveryKind::NotFound,
+        Err(failures::item_not_found(
             "Artist was not found in the local mirror.",
-        )))
+        ))
     }
 
     pub(crate) fn list_favorites_impl(&self) -> Fallible<FavoritesSnapshot> {
@@ -215,7 +211,9 @@ impl DesktopHost {
         let (_, backend) = self.require_online_backend()?;
         collect_folder_detail(|query| match backend.folder(folder_id, None, query)? {
             FolderFetch::Changed(folder) => Ok(folder),
-            FolderFetch::NotModified => Err(failures::server_not_found()),
+            FolderFetch::NotModified => Err(failures::unexpected_reply(
+                "304 for a folder fetched without a validator",
+            )),
         })
     }
 }
@@ -300,7 +298,8 @@ pub(crate) fn collect_folder_detail(
         };
         query = next;
     }
-    let mut folder = merged.ok_or_else(failures::server_not_found)?;
+    let mut folder =
+        merged.ok_or_else(|| failures::unexpected_reply("folder pages produced no folder"))?;
     folder.children.offset = 0;
     folder.children.limit = folder.children.items.len();
     folder.children.has_more = false;
