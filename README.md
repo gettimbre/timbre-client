@@ -5,27 +5,41 @@
 <h1 align="center">Timbre</h1>
 
 <p align="center">
-  Native GPU-rendered desktop client for the <strong>Timbre</strong> music server.<br />
-  Built in Rust with GPUI, post-quantum TLS, and a real-time-safe gapless audio engine.
+  Native GPU desktop front end for the <strong>Timbre</strong> personal music platform.<br />
+  Rust and GPUI, post-quantum TLS 1.3 to the server, a real-time-safe gapless audio engine.
+</p>
+
+<p align="center">
+  <img src="docs/assets/timbre_01_albums_framed.png" alt="Album grid with sidebar, queue panel, and floating player bar" width="880" />
 </p>
 
 ---
+
+Timbre is a personal music platform: a server that unifies a local lossless library with out-of-process provider plugins and falls back across sources when one fails. This repository is its desktop client. It speaks the native `/api/v1` over TLS 1.3 with hybrid post-quantum key exchange, mirrors the library into local SQLite for offline use, and decodes and renders everything itself: no web view, no system media framework.
 
 ## Interface
 
 Three themes share one layout: obsidian monochrome **Pure**, artwork-derived **Aura** (a deterministic 3-stop smoked palette extracted from the active cover), and porcelain **Light**.
 
-The shell is Obsidian Glass: a slate-violet gradient with drifting tint blobs behind a translucent content card and a floating player bar, each edged by a single hairline and a 1px specular top highlight. On Windows the shell sits over acrylic blur on a console session and turns opaque over remote desktop. When the server plays a track from a different source than the one requested, a pill next to Now Playing says which one.
+The shell is Obsidian Acrylic: a slate-violet gradient with drifting tint blobs behind a translucent content card and a floating player bar, each edged by one hairline and a 1px specular top highlight. On Windows it sits over acrylic blur on a console session and turns opaque over remote desktop, where the blur is unavailable. When the server falls back to a different source than the one requested, a pill next to Now Playing names it.
+
+<p align="center">
+  <img src="docs/assets/timbre_03_album_detail_framed.png" alt="Album detail page with track list" width="440" />
+  <img src="docs/assets/timbre_05_settings_framed.png" alt="Settings popover with theme, ReplayGain, motion, and output device" width="440" />
+</p>
+
+Settings holds the theme (Pure / Aura / Light), ReplayGain (Off / Track / Album), motion (Standard / Reduced), and the output device.
 
 ---
 
 ## Highlights
 
-- **GPU-native UI (`GPUI`)** — Smooth high-refresh-rate wheel and fractional touchpad scrolling, cached catalog panes, animated 3D acoustic status sphere, spring-physics synced lyrics, and tri-pool bounded GPU cover caches (`384` mini, `128` thumbnail, `16` hero).
-- **Gapless RT-safe audio pipeline** — Pure-Rust decoding via `symphonia` (`opt-simd`) and `opus-pure` (FLAC, ALAC, WAV, AIFF, MP3, AAC, Vorbis, Ogg Opus), continuous `rubato` sample-rate conversion, peak-clamped ReplayGain with C1 soft-clipping, lock-free `rtrb` SPSC rings, and zero-allocation `cpal` callbacks on a dedicated non-UI OS thread with click-free output switching and auto-pause on device disconnect.
-- **Native `/api/v1` + post-quantum TLS** — HTTP/1.1 and HTTP/2 over `rustls` (`aws-lc-rs`), OS certificate verification with SHA-256 LAN TOFU pinning, cancelable byte-range streaming, and automatic Opus stall-recovery splicing.
-- **Local-first mirror & offline bundles** — Per-server SQLite WAL mirror with versioned migrations, content-addressed offline track downloads, bounded 256 MiB disk artwork LRU (protecting offline covers), OS keychain credential storage, and an offline-safe coalescing mutation outbox.
-- **Strict zero-`unsafe` codebase** — `#![forbid(unsafe_code)]`, no `unwrap`/`expect`/`panic!` outside tests, 400-line file ceiling, and strict layered crate boundaries enforced by `just ci`.
+- **GPU-native UI (`GPUI`)** - Wheel and fractional touchpad scrolling at display rate, catalog panes behind `.cached()` boundaries, spring-physics synced lyrics, and a 3D status sphere capped at ~30 fps (33 ms frame interval): a sphere repaint dirties every ancestor view, so it stays off the display rate.
+- **Artwork lanes** - A bulk lane of 10 concurrent fetches for list rows and grids plus 2 slots only focal covers may take, so the now-playing cover never waits behind a page of thumbnails. Fetches are epoch-gated, bounded-queued, and back off on transient failures; decoded covers live in tri-pool GPU caches (`384` mini, `128` thumbnail, `16` hero).
+- **Gapless RT-safe audio DSP** - Pure-Rust decoding via `symphonia` (`opt-simd`) and `opus-pure` (FLAC, ALAC, WAV, AIFF, MP3, AAC, Vorbis, Ogg Opus), exact gapless delay/padding trim, BS.775 stereo downmix, continuous `rubato` sample-rate conversion, peak-clamped ReplayGain (track or album) ramped over 4 ms with C1 safety soft-clipping, 8 ms cosine fades on pause and resume, and lock-free `rtrb` PCM and timeline rings feeding zero-allocation `cpal` callbacks on a dedicated non-UI OS thread, with click-free output switching and auto-pause on device disconnect.
+- **Native `/api/v1` + post-quantum TLS** - Pooled HTTP/1.1 and HTTP/2 (PING keep-alive) over `rustls` (`aws-lc-rs`) restricted to TLS 1.3 with hybrid `X25519MLKEM768` as the only key exchange, OS certificate verification with SHA-256 LAN TOFU pinning, cancelable byte-range streaming, and automatic Opus stall-recovery splicing.
+- **Local-first mirror & offline bundles** - Per-server SQLite WAL mirror with versioned migrations, content-addressed offline track downloads, bounded 256 MiB disk artwork LRU (protecting offline covers), OS keychain credential storage, and an offline-safe coalescing mutation outbox.
+- **Zero `unsafe`** - `unsafe_code = "forbid"` workspace-wide, no `unwrap`/`expect`/`panic!` outside tests, 400-line file ceiling, and strict layered crate boundaries enforced by `just ci`.
 
 ---
 
@@ -34,7 +48,7 @@ The shell is Obsidian Glass: a slate-violet gradient with drifting tint blobs be
 | Tier | Crates | Role |
 | :--- | :--- | :--- |
 | **Tier 0** | `crates/kernel`, `crates/core` | Pure Rust `std` only. Domain types, lock-free `PlaybackClock`, port traits, sync coordinator, search index, lyrics spring, ambient and 3D sphere math, outbox, and recovery routing. |
-| **Tier 1** | `crates/edge/*`, `crates/backends/timbre_api` | External adapters implementing kernel ports: `http` (PQ TLS / TOFU / proxy), `storage` (SQLite WAL mirror, offline bundles, art cache), `keychain`, `palette`, `audio_dsp`, `audio_desktop`, and native Timbre `/api/v1` backend. |
+| **Tier 1** | `crates/edge/*`, `crates/backends/timbre_api` | External adapters implementing kernel ports: `http` (PQ TLS / TOFU / proxy), `storage` (SQLite WAL mirror, offline bundles, art cache), `keychain`, `auth` (OAuth loopback and browser-session account linking), `palette`, `audio_dsp`, `audio_desktop`, and native Timbre `/api/v1` backend. |
 | **Tier 2** | `crates/ui_gpui` | GPUI desktop shell, custom animated elements, visual tokens, and backend-decoupled `AppHost` port. |
 | **App** | `apps/timbre-desktop` | Thin composition root wiring workspace crates with zero direct external dependencies, plus pure-`std` Windows `.ico` / `VS_VERSION_INFO` embedding (`build.rs`). |
 | **Tooling** | `xtask` | Workspace architecture, dependency tier, file-size, naming, banned-phrase, and commit-style checks. |
@@ -43,7 +57,7 @@ The shell is Obsidian Glass: a slate-violet gradient with drifting tint blobs be
 
 ## Keyboard Shortcuts
 
-Single-key shortcuts stay inactive while any text field is focused. Physical key bindings work across Latin and Russian JCUKEN layouts.
+Single-key and `Ctrl`+arrow shortcuts stay inactive while a text field is focused; `Ctrl+K`, `Ctrl+B` and `Ctrl+,` work everywhere. `Cmd` substitutes for `Ctrl` on macOS. Physical key bindings work across Latin and Russian JCUKEN layouts.
 
 | Shortcut | Action |
 | :--- | :--- |
@@ -91,6 +105,8 @@ On Windows, release builds attach the native icon and hide the console subsystem
 powershell -ExecutionPolicy Bypass -File docs\install-windows-shortcut.ps1
 ```
 
+Dev and test builds keep only line tables for workspace crates and no debug info for dependencies, which keeps `target/` small while backtraces still carry file and line.
+
 ### Quality Gate
 
 Install the pinned gate tools and activate repository git hooks once per clone:
@@ -106,4 +122,4 @@ just ci
 
 ## License
 
-Licensed under [MIT](LICENSE). The [Timbre server](https://github.com/gettimbre/timbre) it talks to is a separate project under AGPL-3.0-only.
+Licensed under [MIT](LICENSE). Source: [gettimbre/timbre-client](https://github.com/gettimbre/timbre-client). The [Timbre server](https://github.com/gettimbre/timbre) it talks to is a separate project under AGPL-3.0-only.
