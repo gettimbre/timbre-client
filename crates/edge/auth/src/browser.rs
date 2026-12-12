@@ -34,7 +34,8 @@ pub enum CaptureError {
     Cancelled,
     /// The deadline passed.
     TimedOut,
-    /// Launch or `DevTools` failure.
+    /// Launch or `DevTools` failure. The text is for logs only; `Display`
+    /// never shows it.
     Protocol(String),
 }
 
@@ -50,7 +51,9 @@ impl fmt::Display for CaptureError {
             Self::Closed => f.write_str("The sign-in window was closed before sign-in finished."),
             Self::Cancelled => f.write_str("Sign-in was cancelled."),
             Self::TimedOut => f.write_str("Sign-in timed out. Try again."),
-            Self::Protocol(err) => write!(f, "The sign-in window failed: {err}"),
+            Self::Protocol(_) => {
+                f.write_str("The sign-in window could not start or stopped answering.")
+            }
         }
     }
 }
@@ -127,6 +130,10 @@ fn launch(browser: &Path, url: &str) -> Result<Session, CaptureError> {
         .map_or(0, |d| d.as_nanos());
     let profile = std::env::temp_dir().join(format!("timbre-login-{}-{nanos}", std::process::id()));
     private_dir(&profile).map_err(|e| CaptureError::Protocol(e.to_string()))?;
+    // Accepted risk: while this window is open, any local process of any user
+    // can attach to the loopback DevTools port and read the login cookies.
+    // `--remote-debugging-pipe` would close that, but passing it fds 3/4 needs
+    // unsafe code; the window lives only until the value is captured.
     let child = Command::new(browser)
         .arg(format!("--user-data-dir={}", profile.display()))
         .args([

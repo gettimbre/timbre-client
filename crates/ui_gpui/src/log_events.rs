@@ -11,6 +11,8 @@ pub const APP_WINDOW_OPENED: LogEvent = LogEvent::new("ui.app_window_opened");
 pub const WINDOW_OPEN_FAILED: LogEvent = LogEvent::new("ui.window_open_failed");
 /// User switched active client theme mode.
 pub const THEME_CHANGED: LogEvent = LogEvent::new("ui.theme_changed");
+/// An interactive sign-in failed below the UI (socket, browser, `DevTools`).
+pub const SIGN_IN_FAILED: LogEvent = LogEvent::new("ui.sign_in_failed");
 /// User triggered a recovery surface action.
 pub const RECOVERY_ACTION: LogEvent = LogEvent::new("ui.recovery_action");
 /// Playback transitioned into or out of Opus 160 stall fallback.

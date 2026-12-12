@@ -99,3 +99,11 @@ fn denial_and_missing_code_are_named() {
     );
     assert!(query_for_path("/other?code=1", "/cb").is_none());
 }
+
+#[test]
+fn raw_errors_stay_out_of_user_text() {
+    let io = CallbackError::Io("os error 10048 at 127.0.0.1:53682".to_owned());
+    assert!(!io.to_string().contains("10048"));
+    let cap = timbre_edge_auth::CaptureError::Protocol("ws://127.0.0.1:9222/x".to_owned());
+    assert!(!cap.to_string().contains("9222"));
+}

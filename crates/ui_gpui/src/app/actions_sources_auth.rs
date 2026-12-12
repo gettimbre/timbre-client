@@ -7,6 +7,8 @@ use crate::app::TimbreApp;
 use crate::app::motion::SEARCH_BODY_OMEGA;
 use crate::app::state::sources_setup::{AuthFlow, AuthFlowKind};
 use crate::app::widgets_links::open_link;
+use crate::host::AppHost;
+use crate::log_events::SIGN_IN_FAILED;
 use gpui::{ClipboardItem, Context, Window};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -15,15 +17,27 @@ use timbre_client_core::auth_flows::{
     DevicePollEnd, configure_first, first_help_url, is_safe_link, redirect_plan, run_device_poll,
 };
 use timbre_client_kernel::{
-    AuthHint, BrowserSessionHint, LinkCompletion, LinkPoll, LinkStart, ProviderStatus, Secret,
+    AuthHint, BrowserSessionHint, Level, LinkCompletion, LinkPoll, LinkStart, LogValue,
+    ProviderStatus, Secret,
 };
-use timbre_edge_auth::{CaptureError, LoopbackListener, capture_session, find_browser};
+use timbre_edge_auth::{
+    CallbackError, CaptureError, LoopbackListener, capture_session, find_browser,
+};
 
 const LOOPBACK_WAIT: Duration = Duration::from_secs(300);
 const WINDOW_WAIT: Duration = Duration::from_secs(600);
 
 const PASTE_FALLBACK: &str = "Paste the access token.";
 const BAD_LINK: &str = "The source returned a sign-in link Timbre will not open.";
+
+/// Raw socket and browser errors go to the log; the user sees the safe text.
+fn log_sign_in_failure(host: &dyn AppHost, step: &str, detail: &str) {
+    host.logger().emit(
+        Level::Warn,
+        SIGN_IN_FAILED,
+        &[("step", step.log_value()), ("detail", detail.log_value())],
+    );
+}
 
 impl TimbreApp {
     /// Start the sign-in method `hint_idx` (the preferred one when `None`).
@@ -170,8 +184,9 @@ impl TimbreApp {
             move |host| {
                 let listener = LoopbackListener::bind(plan.port, &plan.path, plan.allow_fallback)
                     .map_err(|e| {
+                    log_sign_in_failure(host.as_ref(), "loopback_bind", &e.to_string());
                     format!(
-                        "Port {} is busy, so sign-in cannot listen for the browser: {e}",
+                        "Port {} is busy, so sign-in cannot listen for the browser.",
                         plan.port
                     )
                 })?;
@@ -205,7 +220,12 @@ impl TimbreApp {
                     move |host| {
                         let code = listener
                             .wait_for_code(&state, &cancel, Instant::now() + LOOPBACK_WAIT)
-                            .map_err(|e| e.to_string())?;
+                            .map_err(|e| {
+                                if let CallbackError::Io(detail) = &e {
+                                    log_sign_in_failure(host.as_ref(), "loopback_wait", detail);
+                                }
+                                e.to_string()
+                            })?;
                         let completion = LinkCompletion {
                             method: "oauth_pkce".to_owned(),
                             secret: code,
@@ -307,6 +327,9 @@ impl TimbreApp {
             move |host| {
                 let secret = capture_session(&hint, &worker_cancel, Instant::now() + WINDOW_WAIT)
                     .map_err(|e| {
+                    if let CaptureError::Protocol(detail) = &e {
+                        log_sign_in_failure(host.as_ref(), "browser_window", detail);
+                    }
                     (e == CaptureError::Cancelled, e.to_string(), Box::new(hint))
                 })?;
                 let completion = LinkCompletion {

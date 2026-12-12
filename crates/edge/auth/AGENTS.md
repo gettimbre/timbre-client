@@ -24,6 +24,12 @@ DevTools protocol.
 - The capture window runs in a fresh temporary profile that is deleted after
   the window closes; the DevTools port is loopback-only and lives only as long
   as that window. Captured values are returned to the caller and never logged.
+- Accepted risk: loopback is not a boundary between local users or processes.
+  While the window is open, any local process can attach to its DevTools port
+  and read the login cookies. `--remote-debugging-pipe` would close this but
+  needs inherited fds 3/4, which std cannot set up without `unsafe`.
+- `Display` of `CaptureError` and `CallbackError` never includes raw OS or
+  DevTools text; that detail stays in the variant for logs.
 - Nothing reads an existing browser profile, password store, or cookie jar.
 - `capture_session` opens only a plain `https` login URL with a host, no
   userinfo, and no whitespace or control characters.

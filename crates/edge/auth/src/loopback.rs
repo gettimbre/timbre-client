@@ -23,7 +23,7 @@ pub enum CallbackError {
     Denied(String),
     /// The redirect carried neither `code` nor `error`.
     MissingCode,
-    /// Socket failure.
+    /// Socket failure. The text is for logs only; `Display` never shows it.
     Io(String),
 }
 
@@ -37,7 +37,7 @@ impl fmt::Display for CallbackError {
             }
             Self::Denied(reason) => write!(f, "The provider refused sign-in: {reason}"),
             Self::MissingCode => f.write_str("The sign-in response carried no code."),
-            Self::Io(err) => write!(f, "Local sign-in listener failed: {err}"),
+            Self::Io(_) => f.write_str("The local sign-in listener failed."),
         }
     }
 }
