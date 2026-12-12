@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 use timbre_client_kernel::{SmokedPalette, ThemeMode};
 
-const TRANSPORT_BAR_HEIGHT_PX: f32 = 76.0;
+const TRANSPORT_BAR_HEIGHT_PX: f32 = 80.0;
 const SHEET_SHADOW_CLEARANCE_PX: f32 = 44.0;
 const BAR_CROSSOVER_PROGRESS: f32 = 0.10;
 const CONTROLS_CROSSOVER_PROGRESS: f32 = 0.90;
@@ -264,7 +264,7 @@ impl Render for ExpandSheetView {
                     .bg(expand_backdrop(expand_theme, expand_pal)),
             );
 
-        // Clip Expand's focal cover and metadata strictly above the 76px
+        // Clip Expand's focal cover and metadata strictly above the 80px
         // transport bar so the artwork emerges cleanly out of the bar edge
         // without sliding behind the Play button or scrubber during flight.
         let sheet_content = div()

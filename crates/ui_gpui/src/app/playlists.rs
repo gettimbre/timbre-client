@@ -181,7 +181,7 @@ impl TimbreApp {
                             div()
                                 .text_size(px(28.0))
                                 .line_height(px(32.0))
-                                .font_weight(FontWeight::BOLD)
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(tokens.ink_primary)
                                 .child_ellipsis(summary.name.clone()),
                         )

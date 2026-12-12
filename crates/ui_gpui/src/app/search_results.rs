@@ -184,7 +184,7 @@ impl TimbreApp {
                     .child(
                         div()
                             .text_size(px(20.0))
-                            .font_weight(FontWeight::BOLD)
+                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(tokens.ink_primary)
                             .child_ellipsis(album.name.clone()),
                     )
@@ -339,7 +339,7 @@ impl TimbreApp {
                     .child(
                         div()
                             .text_size(px(18.0))
-                            .font_weight(FontWeight::BOLD)
+                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(tokens.ink_primary)
                             .child_ellipsis(top.title.clone()),
                     )

@@ -67,7 +67,7 @@ pub(crate) fn enable_switch(
         .when(busy, |d| d.opacity(0.55))
         .when(!busy, gpui::Styled::cursor_pointer)
         .child(div().w(px(14.0)).h(px(14.0)).rounded(px(7.0)).bg(if on {
-            tokens.surface
+            tokens.veil
         } else {
             tokens.ink_faint
         }))

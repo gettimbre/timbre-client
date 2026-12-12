@@ -145,7 +145,7 @@ pub(crate) fn render_cover_box_with_shadow_scale(
         .inset_0()
         .rounded(px(radius_px))
         .border_1()
-        .border_color(tokens.surface_line);
+        .border_color(tokens.image_outline);
 
     if let Some(render_img) = art {
         return frame

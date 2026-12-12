@@ -143,7 +143,7 @@ impl TimbreApp {
             let sample = self.state.sources.setup.configure_motion.sample(now);
             let veil: Background = sample.map_or_else(
                 || gpui::transparent_black().into(),
-                |(_, alpha)| tokens.surface.opacity(alpha).into(),
+                |(_, alpha)| tokens.veil.opacity(alpha).into(),
             );
             let section = self.render_configure_section(provider, tokens, cx);
             col = col.child(motion_wrap_flow(section, sample, veil, 12.0));
@@ -159,7 +159,7 @@ impl TimbreApp {
             let sample = self.state.sources.setup.flow_motion.sample(now);
             let veil: Background = sample.map_or_else(
                 || gpui::transparent_black().into(),
-                |(_, alpha)| tokens.surface.opacity(alpha).into(),
+                |(_, alpha)| tokens.veil.opacity(alpha).into(),
             );
             let card = self.render_auth_flow_card(&flow, now, tokens, cx);
             col = col.child(motion_wrap_flow(card, sample, veil, 12.0));

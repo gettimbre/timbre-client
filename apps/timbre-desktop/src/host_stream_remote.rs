@@ -4,8 +4,9 @@
 use crate::host::DesktopHost;
 use crate::playback_gate::{ActiveStreamMeta, StreamMode};
 use crate::range_source::HttpRangeMediaSource;
-use std::sync::Arc;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use timbre_backend_api::TimbreApiBackend;
 use timbre_client_kernel::{
     Backend, CacheStore, ClientFailure, Delivery, Fallible, RecoveryKind, ServerId, StreamHead,
@@ -15,6 +16,34 @@ use timbre_edge_audio_dsp::{
     AudioSource, DEFAULT_STREAM_BUFFER_BYTES, LoadTrack, PreloadTrack, StreamSource, StreamWriter,
 };
 use timbre_edge_http::StreamConsumer;
+
+/// Fallback sources the server named for the last few opened track keys, so a
+/// gapless-promoted preload still reports where it plays from.
+#[derive(Default)]
+pub(crate) struct PlaybackSources(Mutex<VecDeque<(u64, String)>>);
+
+impl PlaybackSources {
+    const KEEP: usize = 4;
+
+    fn record(&self, track_key: u64, source: Option<String>) {
+        let mut slots = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        slots.retain(|(key, _)| *key != track_key);
+        if let Some(source) = source {
+            if slots.len() >= Self::KEEP {
+                slots.pop_front();
+            }
+            slots.push_back((track_key, source));
+        }
+    }
+
+    pub(crate) fn get(&self, track_key: u64) -> Option<String> {
+        let slots = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        slots
+            .iter()
+            .find(|(key, _)| *key == track_key)
+            .map(|(_, source)| source.clone())
+    }
+}
 
 struct StreamWriterConsumer {
     writer: StreamWriter,
@@ -94,7 +123,7 @@ impl DesktopHost {
         match self.known_remote_delivery(server_id, track) {
             Some(Delivery::ClientDrm) => return Err(client_drm_failure()),
             Some(Delivery::Timed) => {
-                return open_timed_track_source(
+                return self.open_timed_recorded(
                     server_id,
                     &backend,
                     track,
@@ -109,8 +138,10 @@ impl DesktopHost {
             StreamHead::Bytes {
                 total_size,
                 content_type,
+                playback_source,
                 ..
             } => {
+                self.playback_sources.record(track_key, playback_source);
                 let media = HttpRangeMediaSource::new(
                     backend,
                     track.id.clone(),
@@ -138,9 +169,23 @@ impl DesktopHost {
                 ))
             }
             StreamHead::Timed { .. } => {
-                open_timed_track_source(server_id, &backend, track, track_key, start_offset_ms)
+                self.open_timed_recorded(server_id, &backend, track, track_key, start_offset_ms)
             }
         }
+    }
+
+    fn open_timed_recorded(
+        &self,
+        server_id: &ServerId,
+        backend: &TimbreApiBackend,
+        track: &Track,
+        track_key: u64,
+        start_offset_ms: u64,
+    ) -> Fallible<(LoadTrack, ActiveStreamMeta)> {
+        let (load, meta, source) =
+            open_timed_with_source(server_id, backend, track, track_key, start_offset_ms)?;
+        self.playback_sources.record(track_key, source);
+        Ok((load, meta))
     }
 
     /// Preload the next remote track cleanly for gapless transitions.
@@ -176,6 +221,17 @@ pub(crate) fn open_timed_track_source(
     track_key: u64,
     start_offset_ms: u64,
 ) -> Fallible<(LoadTrack, ActiveStreamMeta)> {
+    open_timed_with_source(server_id, backend, track, track_key, start_offset_ms)
+        .map(|(load, meta, _)| (load, meta))
+}
+
+fn open_timed_with_source(
+    server_id: &ServerId,
+    backend: &TimbreApiBackend,
+    track: &Track,
+    track_key: u64,
+    start_offset_ms: u64,
+) -> Fallible<(LoadTrack, ActiveStreamMeta, Option<String>)> {
     let (writer, stream_source) = StreamSource::bounded_channel(None, DEFAULT_STREAM_BUFFER_BYTES);
     let cancel = Arc::new(AtomicBool::new(false));
     let cancel_check = Arc::clone(&cancel);
@@ -209,5 +265,6 @@ pub(crate) fn open_timed_track_source(
             origin_ms: opened.actual_start_ms,
             mode: StreamMode::Timed { cancel },
         },
+        opened.playback_source,
     ))
 }

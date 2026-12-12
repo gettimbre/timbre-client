@@ -1,4 +1,5 @@
-//! Crisp neutral material tokens for Pure, Aura, and Light themes.
+//! Obsidian Glass tokens for Pure, Aura, and Light themes: translucent
+//! achromatic layers over the ambient shell, hierarchy carried by ink brightness.
 
 use crate::theme_color::{derive_accent, palette_wash_impl, rgba_u8};
 use gpui::{Hsla, hsla};
@@ -7,10 +8,16 @@ use timbre_client_kernel::{SmokedPalette, ThemeMode};
 /// Neutral glass surface, hairline, control, ink, and accent tokens.
 #[derive(Clone, Copy, Debug)]
 pub struct ThemeTokens {
-    /// Raised content card background over the ambient Acrylic shell.
+    /// Translucent glass fill of the content card and the floating player bar.
     pub surface: Hsla,
+    /// Brighter top edge of the glass fill, faded into `surface`.
+    pub surface_hi: Hsla,
+    /// Opaque approximation of `surface` over the shell for transition veils and knobs.
+    pub veil: Hsla,
     /// Single subtle 1px architectural hairline around the content card and cover edges.
     pub surface_line: Hsla,
+    /// Neutral 1px outline drawn inside cover art.
+    pub image_outline: Hsla,
     /// Borderless control background fill (search trigger, hero buttons, inputs).
     pub control_fill: Hsla,
     /// Hover fill on selectable rows and borderless icon controls.
@@ -70,16 +77,19 @@ pub fn tokens_for_with_palette(
     let accent = derive_accent(theme, song_palette, is_light);
     if is_light {
         ThemeTokens {
-            surface: rgba_u8(255, 255, 255, 0.92),
-            surface_line: hsla(0.0, 0.0, 0.0, 0.07),
-            control_fill: hsla(0.0, 0.0, 0.0, 0.05),
-            hover_fill: hsla(0.0, 0.0, 0.0, 0.05),
-            active_fill: hsla(0.0, 0.0, 0.0, 0.06),
+            surface: hsla(0.0, 0.0, 1.0, 0.58),
+            surface_hi: hsla(0.0, 0.0, 1.0, 0.74),
+            veil: rgba_u8(249, 250, 252, 1.0),
+            surface_line: hsla(0.0, 0.0, 0.0, 0.06),
+            image_outline: hsla(0.0, 0.0, 0.0, 0.10),
+            control_fill: hsla(0.0, 0.0, 0.0, 0.04),
+            hover_fill: hsla(0.0, 0.0, 0.0, 0.04),
+            active_fill: hsla(0.0, 0.0, 0.0, 0.065),
             pane_popover: rgba_u8(250, 251, 253, 1.0),
-            scrubber_track: hsla(0.0, 0.0, 0.0, 0.12),
+            scrubber_track: hsla(0.0, 0.0, 0.0, 0.10),
             ink_primary: rgba_u8(21, 23, 28, 1.0),
-            ink_secondary: rgba_u8(91, 96, 107, 1.0),
-            ink_faint: rgba_u8(138, 143, 153, 1.0),
+            ink_secondary: rgba_u8(96, 101, 112, 1.0),
+            ink_faint: rgba_u8(146, 151, 160, 1.0),
             accent: accent.accent,
             accent_soft_fill: accent.soft_fill,
             on_accent: accent.on_accent,
@@ -89,16 +99,19 @@ pub fn tokens_for_with_palette(
         }
     } else {
         ThemeTokens {
-            surface: rgba_u8(33, 33, 33, 0.94),
-            surface_line: hsla(0.0, 0.0, 1.0, 0.07),
-            control_fill: hsla(0.0, 0.0, 1.0, 0.06),
-            hover_fill: hsla(0.0, 0.0, 1.0, 0.05),
-            active_fill: hsla(0.0, 0.0, 1.0, 0.07),
-            pane_popover: rgba_u8(42, 42, 42, 1.0),
-            scrubber_track: hsla(0.0, 0.0, 1.0, 0.14),
+            surface: hsla(0.0, 0.0, 1.0, 0.03),
+            surface_hi: hsla(0.0, 0.0, 1.0, 0.055),
+            veil: rgba_u8(22, 22, 22, 1.0),
+            surface_line: hsla(0.0, 0.0, 1.0, 0.075),
+            image_outline: hsla(0.0, 0.0, 1.0, 0.10),
+            control_fill: hsla(0.0, 0.0, 1.0, 0.05),
+            hover_fill: hsla(0.0, 0.0, 1.0, 0.045),
+            active_fill: hsla(0.0, 0.0, 1.0, 0.08),
+            pane_popover: rgba_u8(36, 36, 36, 1.0),
+            scrubber_track: hsla(0.0, 0.0, 1.0, 0.12),
             ink_primary: rgba_u8(245, 245, 245, 1.0),
-            ink_secondary: rgba_u8(163, 163, 163, 1.0),
-            ink_faint: rgba_u8(115, 115, 115, 1.0),
+            ink_secondary: rgba_u8(153, 153, 153, 1.0),
+            ink_faint: rgba_u8(107, 107, 107, 1.0),
             accent: accent.accent,
             accent_soft_fill: accent.soft_fill,
             on_accent: accent.on_accent,
@@ -153,10 +166,12 @@ mod tests {
         assert!(light.on_accent.l > 0.99);
         assert!(pure.ink_primary.l > 0.9);
         assert!(light.ink_primary.l < 0.15);
-        assert!(pure.surface.a >= 0.90);
-        assert!(light.surface.a >= 0.90);
+        assert!(pure.surface.a < 0.10);
+        assert!(pure.surface_hi.a > pure.surface.a);
+        assert!(light.surface.a < 0.80);
+        assert!(pure.veil.a >= 0.99 && light.veil.a >= 0.99);
         assert!(pure.pane_popover.a >= 0.99);
-        assert!(pure.pane_popover.l > pure.surface.l);
+        assert!(pure.pane_popover.l > pure.veil.l);
         assert!(light.pane_popover.a >= 0.99);
 
         let dim = lyric_word_color(ThemeMode::Mono, 0.0, 1.0, 1.0);

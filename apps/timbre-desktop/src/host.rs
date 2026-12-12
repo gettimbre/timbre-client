@@ -4,6 +4,7 @@
 use crate::coalescing::CoalescingSlot;
 use crate::events::{failures, log_events};
 use crate::host_outbox::flush_outbox_for_session;
+use crate::host_stream_remote::PlaybackSources;
 use crate::host_trait::reopen_default_output_blocking;
 use crate::playback_gate::{AudioEngineState, PlaybackGate};
 use crate::prefs;
@@ -47,6 +48,7 @@ pub(crate) struct DesktopHost {
     pub(crate) art_limiter: Arc<ArtFetchLimiter<Option<Vec<u8>>>>,
     pub(crate) session: Arc<RwLock<Option<ActiveServer>>>,
     pub(crate) playback_gate: PlaybackGate,
+    pub(crate) playback_sources: PlaybackSources,
     pub(crate) prefs_writer: Arc<CoalescingSlot<ClientPrefsRecord>>,
     pub(crate) play_queue_writer: Arc<CoalescingSlot<RemotePlayQueueJob>>,
     pub(crate) outbox_flusher: Arc<CoalescingSlot<ServerId>>,
@@ -167,6 +169,7 @@ impl DesktopHost {
             art_limiter,
             session,
             playback_gate: PlaybackGate::new(),
+            playback_sources: PlaybackSources::default(),
             prefs_writer,
             play_queue_writer,
             outbox_flusher,

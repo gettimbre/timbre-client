@@ -167,6 +167,8 @@ pub struct PlaybackUiState {
     pub device_switch_seq: u64,
     /// Coalesces burst thumbnail `ArtLoaded` events into one deferred repaint per frame.
     pub art_notify_pending: bool,
+    /// `(track_key, label)` of the server-reported fallback source of the active track.
+    pub playback_source: Option<(u64, String)>,
 }
 
 impl Default for PlaybackUiState {
@@ -191,6 +193,7 @@ impl Default for PlaybackUiState {
             play_request_seq: 0,
             device_switch_seq: 0,
             art_notify_pending: false,
+            playback_source: None,
         }
     }
 }

@@ -258,3 +258,29 @@ fn drm_skip_budget_bounds_auto_skip_and_reconcile_clears_removed_providers() {
     assert_eq!(sources.search_scope, SearchScope::Library);
     assert!(sources.selected_provider.is_none());
 }
+
+#[test]
+fn playback_source_pill_names_fallbacks_and_hides_the_requested_source() {
+    let sources = SourcesUiState {
+        providers: vec![sample_provider("beta", ProviderHealth::Ready, true)],
+        ..SourcesUiState::default()
+    };
+    let remote = TrackId::new("alpha~t.1").unwrap();
+    let local = TrackId::new("tr-1").unwrap();
+
+    assert_eq!(
+        sources.playback_source_label(&remote, "beta").as_deref(),
+        Some("via Fixture Source")
+    );
+    assert_eq!(
+        sources.playback_source_label(&remote, "gamma").as_deref(),
+        Some("via gamma")
+    );
+    assert_eq!(
+        sources.playback_source_label(&remote, "library").as_deref(),
+        Some("Library")
+    );
+    assert_eq!(sources.playback_source_label(&remote, "alpha"), None);
+    assert_eq!(sources.playback_source_label(&local, "library"), None);
+    assert_eq!(sources.playback_source_label(&remote, " "), None);
+}

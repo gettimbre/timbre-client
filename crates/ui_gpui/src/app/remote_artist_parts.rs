@@ -111,7 +111,7 @@ impl TimbreApp {
         }
         let veil: Background = sample.map_or_else(
             || gpui::transparent_black().into(),
-            |(_, alpha)| tokens.surface.opacity(alpha).into(),
+            |(_, alpha)| tokens.veil.opacity(alpha).into(),
         );
         let mut tabs = div().flex().items_center().gap(px(14.0));
         if !albums.is_empty() && !singles.is_empty() {

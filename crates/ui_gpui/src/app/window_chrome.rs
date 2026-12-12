@@ -5,16 +5,37 @@
 use crate::app::TimbreApp;
 use crate::app::drawer::{DRAWER_HEADER_HEIGHT_PX, DRAWER_NOW_STRIP_HEIGHT_PX};
 use crate::app::layout::{CARD_RIGHT_MARGIN_PX, COLLAPSED_SIDEBAR_GUTTER_PX, SIDEBAR_WIDTH_PX};
-use crate::app::surface::content_surface;
+use crate::app::surface::{CARD_RADIUS_PX, content_surface};
 use crate::icons::{Icon, icon};
 use crate::theme::{ThemeTokens, palette_detail_wash_top};
 use crate::views::{cached_fill, cached_fixed, cached_fixed_h};
-use gpui::{AnyElement, AnyView, Context, Hsla, Rgba, WindowControlArea, div, prelude::*, px};
+use gpui::{
+    AnyElement, AnyView, Context, Hsla, Rgba, WindowControlArea, div, linear_color_stop,
+    linear_gradient, prelude::*, px,
+};
 use timbre_client_core::RightTab;
 use timbre_client_kernel::ThemeMode;
 
 const WINDOW_CONTROLS_WIDTH_PX: f32 = 138.0;
-const TRANSPORT_BAR_HEIGHT_PX: f32 = 76.0;
+const TRANSPORT_BAR_HEIGHT_PX: f32 = 80.0;
+
+fn floating_glass(child: AnyElement, tokens: &ThemeTokens) -> AnyElement {
+    div()
+        .size_full()
+        .rounded(px(CARD_RADIUS_PX))
+        .overflow_hidden()
+        .border_1()
+        .border_color(tokens.surface_line)
+        .bg(linear_gradient(
+            180.0,
+            linear_color_stop(tokens.surface_hi, 0.0),
+            linear_color_stop(tokens.surface, 0.55),
+        ))
+        .flex()
+        .items_center()
+        .child(child)
+        .into_any_element()
+}
 
 pub(crate) fn render_window_controls(
     tokens: &ThemeTokens,
@@ -192,7 +213,9 @@ impl TimbreApp {
                     .right_0()
                     .bottom_0()
                     .h(px(TRANSPORT_BAR_HEIGHT_PX))
-                    .child(transport_bar),
+                    .px(px(CARD_RIGHT_MARGIN_PX))
+                    .pb(px(CARD_RIGHT_MARGIN_PX))
+                    .child(floating_glass(transport_bar, &bar_tokens)),
             )
             .child(div().absolute().top_0().right_0().child(controls))
             .into_any_element()
@@ -206,7 +229,7 @@ impl TimbreApp {
         let sidebar_open = self.state.sidebar_open;
         let sidebar = sidebar_open.then(|| self.render_sidebar_slot());
         let topbar = self.render_workspace_topbar(tokens, cx);
-        let wash = self.album_detail_card_wash(tokens, cx);
+        let wash = self.album_detail_card_wash(cx);
         let stage_cached = AnyView::from(self.stage_pane.clone())
             .cached(cached_fill())
             .into_any_element();
@@ -229,7 +252,7 @@ impl TimbreApp {
         } else {
             stage_cached
         };
-        let card = content_surface(stage_host, wash, self.state.theme, tokens);
+        let card = content_surface(stage_host, wash, tokens);
         let right_drawer = self
             .state
             .right_drawer_open
@@ -335,11 +358,7 @@ impl TimbreApp {
         .into_any_element()
     }
 
-    pub(crate) fn album_detail_card_wash(
-        &self,
-        tokens: &ThemeTokens,
-        cx: &Context<Self>,
-    ) -> Option<Hsla> {
+    pub(crate) fn album_detail_card_wash(&self, cx: &Context<Self>) -> Option<Hsla> {
         if self.state.theme != ThemeMode::Song
             || !self.state.route.is_album_detail()
             || self.state.recovery.full_page.is_some()
@@ -361,7 +380,7 @@ impl TimbreApp {
                     .and_then(|a| a.cover_art_id.as_ref())
             })?;
         let pal = self.art_cache.read(cx).palette(art_id)?;
-        Some(palette_detail_wash_top(pal, false, tokens.surface.a))
+        Some(palette_detail_wash_top(pal, false, 0.30))
     }
 
     fn render_workspace_topbar(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {

@@ -333,7 +333,7 @@ fn render_album_hero_meta(
             div()
                 .text_size(px(32.0))
                 .line_height(px(36.0))
-                .font_weight(FontWeight::BOLD)
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(tokens.ink_primary)
                 .child(album.name.clone()),
         )

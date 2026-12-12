@@ -33,10 +33,10 @@ impl TimbreApp {
         let right_controls = self.render_transport_right(bar_theme, tokens, cx);
 
         div()
-            .h(px(76.0))
+            .h_full()
             .w_full()
             .flex_shrink_0()
-            .px(px(20.0))
+            .px(px(14.0))
             .flex()
             .items_center()
             .justify_between()
@@ -61,6 +61,7 @@ impl TimbreApp {
         let fav = self.state.catalog.is_track_favorite(&track.id);
         let tid = track.id.clone();
         let preview = self.state.sources.is_preview_only(&track.id);
+        let source_pill = self.active_source_pill(track);
         let subtitle_row = render_transport_subtitle(track, &self.state.sources, tokens, cx);
         let expand_tip = if self.state.expand_open {
             "Close Expand (F)"
@@ -89,7 +90,7 @@ impl TimbreApp {
                         track.art_seed(),
                         &track.album,
                         48.0,
-                        6.0,
+                        8.0,
                         false,
                         theme,
                         tokens,
@@ -127,7 +128,10 @@ impl TimbreApp {
                                     }))
                                     .child_ellipsis(track.title.clone()),
                             )
-                            .children(preview.then(|| render_meta_chip("Preview", false, tokens))),
+                            .children(preview.then(|| render_meta_chip("Preview", false, tokens)))
+                            .children(
+                                source_pill.map(|label| render_meta_chip(label, false, tokens)),
+                            ),
                     )
                     .child(subtitle_row),
             )

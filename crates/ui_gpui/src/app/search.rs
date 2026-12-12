@@ -51,7 +51,7 @@ impl TimbreApp {
         let sample = self.state.search_motion.sample(Instant::now());
         let veil_bg: Background = sample.map_or_else(
             || gpui::transparent_black().into(),
-            |(_, alpha)| tokens.surface.opacity(alpha).into(),
+            |(_, alpha)| tokens.veil.opacity(alpha).into(),
         );
         let body = motion_wrap_flow(raw_body, sample, veil_bg, 8.0);
 

@@ -1,5 +1,5 @@
 //! Responsive multi-column Cover Gallery for `Albums` (`176..232px` cards,
-//! `24x28px` gaps, `8px` radius, two-line caption, and circular Play button)
+//! `28x32px` gaps, `8px` radius, two-line caption, and circular Play button)
 //! backed by zero-clone `Arc<[Album]>` and `Arc<[u32]>` index slices.
 
 use crate::app::TimbreApp;
@@ -52,8 +52,8 @@ impl TimbreApp {
             self.state.right_drawer_open,
             self.measured_stage_width_px.get(),
         );
-        let gap_x = 24.0_f32;
-        let gap_y = 28.0_f32;
+        let gap_x = 28.0_f32;
+        let gap_y = 32.0_f32;
         let (cols, cover_side) = fluid_album_grid(avail_w, gap_x);
         let row_h = (cover_side + 46.0 + gap_y).ceil();
 

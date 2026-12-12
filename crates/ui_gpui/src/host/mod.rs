@@ -342,6 +342,11 @@ pub trait AppHost: ProviderHost + Send + Sync {
     /// Drain pending lock-free audio engine events without blocking.
     fn drain_audio_events(&self) -> Vec<AudioEvent>;
 
+    /// Source the server reported in `X-Timbre-Playback-Source` for `track_key`.
+    fn playback_source(&self, _track_key: u64) -> Option<String> {
+        None
+    }
+
     /// Shared lock-free [`PlaybackClock`] read directly by zero-rebuild GPUI elements.
     fn clock(&self) -> Arc<PlaybackClock>;
 

@@ -209,11 +209,16 @@ pub enum StreamHead {
         etag: Option<String>,
         /// Response MIME `Content-Type`.
         content_type: String,
+        /// Fallback source named by `X-Timbre-Playback-Source`, when the
+        /// server answers a remote id from somewhere else.
+        playback_source: Option<String>,
     },
     /// Time-seekable stream (`Accept-Ranges: none`, no `Content-Length`).
     Timed {
         /// Response MIME `Content-Type`.
         content_type: String,
+        /// Fallback source named by `X-Timbre-Playback-Source`.
+        playback_source: Option<String>,
     },
 }
 

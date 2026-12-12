@@ -56,7 +56,7 @@ impl TimbreApp {
                 div()
                     .text_size(px(30.0))
                     .line_height(px(34.0))
-                    .font_weight(FontWeight::BOLD)
+                    .font_weight(FontWeight::SEMIBOLD)
                     .text_color(tokens.ink_primary)
                     .child(title.to_owned()),
             )

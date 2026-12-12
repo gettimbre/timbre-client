@@ -17,6 +17,9 @@ impl TimbreApp {
         let events = self.host.drain_audio_events();
         let snap = self.host.clock().snapshot();
         let mut dirty = self.process_audio_events(&events, snap, cx);
+        if !events.is_empty() {
+            dirty |= self.refresh_playback_source();
+        }
 
         // If TrackEnded waited one tick for a gapless TrackStarted that never arrived
         // (for example because preload decoding errored), fall back to advancing now.
@@ -106,6 +109,26 @@ impl TimbreApp {
             self.sync_leaf_views(cx);
             cx.notify();
         }
+    }
+
+    fn refresh_playback_source(&mut self) -> bool {
+        let key = self.playback.active_track_key();
+        let next = self.host.playback_source(key).map(|label| (key, label));
+        if next == self.state.playback.playback_source {
+            return false;
+        }
+        self.state.playback.playback_source = next;
+        true
+    }
+
+    pub(crate) fn active_source_pill(&self, track: &Track) -> Option<String> {
+        let (key, reported) = self.state.playback.playback_source.as_ref()?;
+        if *key != self.playback.active_track_key() {
+            return None;
+        }
+        self.state
+            .sources
+            .playback_source_label(&track.id, reported)
     }
 
     fn process_audio_events(

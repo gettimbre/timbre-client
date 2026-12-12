@@ -30,7 +30,7 @@ impl TimbreApp {
         let sample = self.state.sources.picker_motion.sample(Instant::now());
         let veil_bg: Background = sample.map_or_else(
             || gpui::transparent_black().into(),
-            |(_, alpha)| tokens.surface.opacity(alpha).into(),
+            |(_, alpha)| tokens.veil.opacity(alpha).into(),
         );
         let provider_targets = self
             .state

@@ -114,7 +114,7 @@ impl TimbreApp {
                     .child(
                         div()
                             .text_size(px(19.0))
-                            .font_weight(FontWeight::BOLD)
+                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(tokens.ink_primary)
                             .child(full.title.clone()),
                     )

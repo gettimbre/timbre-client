@@ -1,8 +1,8 @@
 //! Artwork, playback decision, direct byte-range stream, and transcode endpoints.
 
 use crate::client::{
-    MAX_MEDIA_TRANSFER_BYTES, MEDIA_TRANSFER_TIMEOUT, RANGE_CHUNK_TIMEOUT, TimbreApiBackend,
-    TransferOpts, encode_json_body,
+    MAX_MEDIA_TRANSFER_BYTES, MEDIA_TRANSFER_TIMEOUT, PLAYBACK_SOURCE, RANGE_CHUNK_TIMEOUT,
+    TimbreApiBackend, TransferOpts, encode_json_body, fallback_source,
 };
 use crate::events::invalid_response;
 use crate::wire::{StreamDecisionRequestWire, StreamDecisionWire};
@@ -25,6 +25,8 @@ pub struct OpenedTimedStream {
     pub content_type: String,
     /// Optional explicit container hint reported by `X-Timbre-Container`.
     pub container: Option<String>,
+    /// Fallback source reported by `X-Timbre-Playback-Source`.
+    pub playback_source: Option<String>,
 }
 
 impl TimbreApiBackend {
@@ -102,11 +104,15 @@ impl TimbreApiBackend {
             .header("content-type")
             .unwrap_or("application/octet-stream")
             .to_owned();
+        let playback_source = fallback_source(resp.header(PLAYBACK_SOURCE));
         if resp
             .header("accept-ranges")
             .is_some_and(|v| v.trim().eq_ignore_ascii_case("none"))
         {
-            return Ok(StreamHead::Timed { content_type });
+            return Ok(StreamHead::Timed {
+                content_type,
+                playback_source,
+            });
         }
         let total_size = resp
             .header("content-length")
@@ -118,6 +124,7 @@ impl TimbreApiBackend {
             total_size,
             etag,
             content_type,
+            playback_source,
         })
     }
 
@@ -227,6 +234,7 @@ impl TimbreApiBackend {
                     actual_start_ms,
                     content_type,
                     container,
+                    playback_source: fallback_source(resp.header(PLAYBACK_SOURCE)),
                 })
             }
         }

@@ -110,7 +110,7 @@ impl TimbreApp {
         let link_sample = self.state.sources.link_flow_motion.sample(now);
         let link_veil: Background = link_sample.map_or_else(
             || gpui::transparent_black().into(),
-            |(_, alpha)| tokens.surface.opacity(alpha).into(),
+            |(_, alpha)| tokens.veil.opacity(alpha).into(),
         );
         let active_link = self.state.sources.active_link.clone();
         let providers = self.state.sources.providers.clone();
@@ -311,7 +311,7 @@ impl TimbreApp {
         let sample = self.state.sources.collections_motion.sample(now);
         let veil_bg: Background = sample.map_or_else(
             || gpui::transparent_black().into(),
-            |(_, alpha)| tokens.surface.opacity(alpha).into(),
+            |(_, alpha)| tokens.veil.opacity(alpha).into(),
         );
 
         let typed = self.state.sources.has_typed_library(&provider_id);

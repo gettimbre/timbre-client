@@ -303,6 +303,10 @@ impl AppHost for DesktopHost {
             .drain_events()
     }
 
+    fn playback_source(&self, track_key: u64) -> Option<String> {
+        self.playback_sources.get(track_key)
+    }
+
     fn clock(&self) -> Arc<PlaybackClock> {
         Arc::clone(&self.clock)
     }

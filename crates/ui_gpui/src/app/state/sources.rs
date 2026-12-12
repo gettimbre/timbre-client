@@ -182,6 +182,23 @@ impl SourcesUiState {
         )
     }
 
+    /// Pill text for the source a track actually plays from, or `None` when it
+    /// plays from the source it was requested from.
+    pub fn playback_source_label(&self, track_id: &TrackId, reported: &str) -> Option<String> {
+        let reported = reported.trim();
+        let requested = track_id.provider_id();
+        if reported.eq_ignore_ascii_case("library") {
+            return requested.map(|_| "Library".to_owned());
+        }
+        if reported.is_empty() || requested == Some(reported) {
+            return None;
+        }
+        let name = self
+            .provider(reported)
+            .map_or_else(|| reported.to_owned(), |p| p.display_name.clone());
+        Some(format!("via {name}"))
+    }
+
     /// Return `true` if a `ProviderAuthRequired` toast should be shown now,
     /// suppressing burst duplicates within [`RELINK_TOAST_COOLDOWN`].
     pub fn should_show_relink_toast(&mut self, now: Instant) -> bool {

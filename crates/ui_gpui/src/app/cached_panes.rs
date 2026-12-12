@@ -87,13 +87,13 @@ impl Render for StagePaneView {
             let raw = app.render_main_stage(window, &tokens, cx);
             let sample = app.state.stage_motion.sample(Instant::now());
             let veil_bg: Background = if let Some((_, alpha)) = sample {
-                match app.album_detail_card_wash(&tokens, cx) {
+                match app.album_detail_card_wash(cx) {
                     Some(wash_top) => linear_gradient(
                         180.0,
                         linear_color_stop(wash_top.opacity(alpha), 0.0),
-                        linear_color_stop(tokens.surface.opacity(alpha), 0.60),
+                        linear_color_stop(tokens.veil.opacity(alpha), 0.60),
                     ),
-                    None => tokens.surface.opacity(alpha).into(),
+                    None => tokens.veil.opacity(alpha).into(),
                 }
             } else {
                 gpui::transparent_black().into()

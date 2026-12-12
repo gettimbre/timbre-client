@@ -14,6 +14,15 @@ use timbre_client_kernel::{
 use timbre_edge_http::{HttpClient, HttpRequest, HttpResponse};
 use url::Url;
 
+/// Response header naming the source a remote id actually plays from.
+pub(crate) const PLAYBACK_SOURCE: &str = "x-timbre-playback-source";
+
+pub(crate) fn fallback_source(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
 /// Default `X-Timbre-Client` label sent on outbound requests.
 pub const DEFAULT_CLIENT_LABEL: &str = "timbre-client";
 /// Generous body byte ceiling for direct audio range / transcode transfers (`256 MiB`).
