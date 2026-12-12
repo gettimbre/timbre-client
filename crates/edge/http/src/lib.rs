@@ -8,6 +8,7 @@ mod events;
 pub mod prefetch;
 mod proxy;
 pub mod tls;
+mod tls_policy;
 
 pub use art_limiter::{ArtFetchLimiter, ArtKey, DEFAULT_MAX_CONCURRENT_ART};
 pub use client::{

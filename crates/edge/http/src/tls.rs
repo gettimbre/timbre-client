@@ -1,6 +1,8 @@
-//! Post-quantum TLS (`aws-lc-rs`) with OS CA verification and LAN TOFU pinning.
+//! Post-quantum TLS (`aws-lc-rs`, TLS 1.3 with `X25519MLKEM768` only) with OS CA
+//! verification and LAN TOFU pinning.
 
 use crate::events::{failures, log_events};
+use crate::tls_policy::{PROTOCOL_VERSIONS, handshake_failed_message, pq_provider};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
 use rustls::{
@@ -35,7 +37,7 @@ impl TlsContext {
         pin_store: Option<Arc<dyn TofuPinStore>>,
         logger: Arc<dyn Logger>,
     ) -> Fallible<Self> {
-        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let provider = Arc::new(pq_provider());
         let platform = PlatformVerifier::new(Arc::clone(&provider)).map_err(|err| {
             Box::new(
                 ClientFailure::new(
@@ -54,7 +56,7 @@ impl TlsContext {
         })
     }
 
-    /// Perform a TLS 1.3/1.2 handshake with ALPN `h2` / `http/1.1` and LAN TOFU fallback.
+    /// Perform a TLS 1.3 `X25519MLKEM768` handshake with ALPN `h2` / `http/1.1` and LAN TOFU fallback.
     pub(crate) async fn connect<S>(
         &self,
         host: &str,
@@ -76,7 +78,7 @@ impl TlsContext {
         });
 
         let mut config = ClientConfig::builder_with_provider(Arc::clone(&self.provider))
-            .with_safe_default_protocol_versions()
+            .with_protocol_versions(PROTOCOL_VERSIONS)
             .map_err(|err| {
                 Box::new(
                     ClientFailure::new(
@@ -138,7 +140,7 @@ impl TlsContext {
                     ClientFailure::new(
                         failures::TLS_FAILED,
                         RecoveryKind::ServerUnreachable,
-                        format!("TLS handshake with {host_port} failed."),
+                        handshake_failed_message(&host_port, &io_err.to_string()),
                     )
                     .with_detail(io_err.to_string()),
                 ))
