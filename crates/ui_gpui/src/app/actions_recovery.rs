@@ -240,6 +240,19 @@ impl TimbreApp {
         }
     }
 
+    /// Drop a visible "link your account" toast once an account got linked.
+    pub(crate) fn clear_relink_toast(&mut self) {
+        let relink = self
+            .state
+            .recovery
+            .toast
+            .as_ref()
+            .is_some_and(|t| t.actions.contains(&RecoveryAction::OpenSources));
+        if relink {
+            self.state.clear_toast();
+        }
+    }
+
     pub(crate) fn route_failure(&mut self, failure: &ClientFailure, cx: &mut Context<Self>) {
         if failure.recovery == RecoveryKind::ProviderAuthRequired {
             if !self.state.sources.should_show_relink_toast(Instant::now()) {

@@ -117,6 +117,7 @@ impl TimbreApp {
         match res {
             Ok(LinkPoll::Linked(status)) => {
                 self.state.sources.setup.end_flow();
+                self.clear_relink_toast();
                 self.provider_link_input
                     .update(cx, |input, cx| input.set_value("", cx));
                 self.state.needs_root_focus = true;

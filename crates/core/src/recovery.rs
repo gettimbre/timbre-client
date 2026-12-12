@@ -155,7 +155,7 @@ impl RecoveryRouter {
             if code == "library.root_invalid" {
                 return RecoveryKind::LibraryPermission;
             }
-            if code == PROVIDER_NOT_SUPPORTED {
+            if code == PROVIDER_NOT_SUPPORTED || source_failure_title(code).is_some() {
                 return RecoveryKind::Internal;
             }
         }
@@ -269,7 +269,12 @@ impl RecoveryRouter {
             }),
             RecoveryKind::Internal => RecoverySurface::Toast(ToastRecovery {
                 sphere_mode: SphereMode::Drifting,
-                title: "Action could not complete".to_owned(),
+                title: failure
+                    .server_code
+                    .as_deref()
+                    .and_then(source_failure_title)
+                    .unwrap_or("Action could not complete")
+                    .to_owned(),
                 detail: failure.public_message.clone(),
                 actions: vec![RecoveryAction::Dismiss],
             }),
@@ -310,8 +315,23 @@ fn route_tls_dialog(failure: &ClientFailure, ctx: &RecoveryContext) -> RecoveryS
 /// A provider answers `501` for a capability it lacks; that is not an outage.
 const PROVIDER_NOT_SUPPORTED: &str = "providers.not_supported";
 
+/// Toast title for a failure inside a provider plugin, or `None` for any other
+/// server code. These arrive as `5xx` from a server that is up.
+#[must_use]
+pub fn source_failure_title(code: &str) -> Option<&'static str> {
+    match code {
+        "plugin.timeout" => Some("Source timed out"),
+        "providers.busy" => Some("Source is busy"),
+        "providers.unavailable" | "providers.upstream_error" => Some("Source failed"),
+        _ if code.starts_with("plugin.") => Some("Source failed"),
+        _ => None,
+    }
+}
+
 fn effective_recovery_kind(failure: &ClientFailure) -> RecoveryKind {
-    if failure.server_code.as_deref() == Some(PROVIDER_NOT_SUPPORTED) {
+    if let Some(code) = failure.server_code.as_deref()
+        && (code == PROVIDER_NOT_SUPPORTED || source_failure_title(code).is_some())
+    {
         return failure.recovery;
     }
     match failure.http_status {

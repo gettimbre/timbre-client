@@ -11,6 +11,7 @@ pub mod queue;
 mod queue_types;
 pub mod recovery;
 pub mod search;
+pub mod source_notes;
 pub mod sphere;
 pub mod sync;
 

@@ -10,6 +10,7 @@ use crate::theme::ThemeTokens;
 use crate::views::cached_fixed;
 use gpui::{AnyElement, AnyView, Context, FontWeight, div, hsla, prelude::*, px};
 use std::time::Instant;
+use timbre_client_core::source_notes::degraded_caption;
 use timbre_client_kernel::{ProviderHealth, ProviderStatus};
 
 impl TimbreApp {
@@ -231,18 +232,19 @@ impl TimbreApp {
                     ),
             );
         }
-        if let Some(note) = &self.state.sources.remote_search_degraded {
+        if let Some(caption) = self
+            .state
+            .sources
+            .remote_search_degraded
+            .as_deref()
+            .and_then(degraded_caption)
+        {
             col = col.child(
                 div()
-                    .px(px(12.0))
-                    .py(px(8.0))
-                    .rounded(px(10.0))
-                    .bg(tokens.control_fill)
-                    .border_1()
-                    .border_color(tokens.surface_line)
-                    .text_size(px(12.0))
-                    .text_color(tokens.ink_secondary)
-                    .child(note.clone()),
+                    .px(px(2.0))
+                    .text_size(px(11.5))
+                    .text_color(tokens.ink_faint)
+                    .child(caption),
             );
         }
         if let Some(err) = &self.state.sources.remote_search_error {

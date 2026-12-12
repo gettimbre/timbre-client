@@ -86,17 +86,6 @@ impl Element for EllipsisText {
                 .shape_line(self.text.clone(), font_size, &[run], None)
         });
         let natural_w = natural.as_ref().map_or(px(0.0), |line| line.width.ceil());
-        let ellipsis_w = if self.text.is_empty() {
-            px(0.0)
-        } else {
-            let ell = SharedString::new_static("\u{2026}");
-            let run = text_style.to_run(ell.len());
-            window
-                .text_system()
-                .shape_line(ell, font_size, &[run], None)
-                .width
-                .ceil()
-        };
 
         let style = Style {
             flex_shrink: 1.0,
@@ -104,16 +93,10 @@ impl Element for EllipsisText {
             ..Style::default()
         };
         let layout_id = window.request_measured_layout(style, move |known, avail, _, _| {
-            let width = if let Some(k) = known.width {
-                k.max(px(0.0))
-            } else {
-                match avail.width {
-                    AvailableSpace::Definite(a) => natural_w.min(a.max(px(0.0))),
-                    AvailableSpace::MaxContent => natural_w,
-                    AvailableSpace::MinContent => natural_w.min(ellipsis_w),
-                }
-            };
-            size(width, line_height)
+            size(
+                measured_width(known.width, avail.width, natural_w),
+                line_height,
+            )
         });
 
         let state = EllipsisLayoutState {
@@ -191,6 +174,23 @@ impl Element for EllipsisText {
     }
 }
 
+/// Width the line asks for. Min-content is the full line, as for CSS
+/// `white-space: nowrap`: taffy 0.9 keeps a min-content measurement as the
+/// final size of a flex row with `align-items` inside a flex column, so an
+/// ellipsis-wide answer there painted bare ellipses. `min_w(0)` on the
+/// wrappers still lets the line shrink.
+pub(crate) fn measured_width(
+    known: Option<Pixels>,
+    avail: AvailableSpace,
+    natural: Pixels,
+) -> Pixels {
+    match (known, avail) {
+        (Some(k), _) => k.max(px(0.0)),
+        (None, AvailableSpace::Definite(a)) => natural.min(a.max(px(0.0))),
+        (None, AvailableSpace::MaxContent | AvailableSpace::MinContent) => natural,
+    }
+}
+
 /// Replace `\r\n`, `\r`, and `\n` with spaces without allocating when clean.
 pub(crate) fn sanitize_single_line(text: &str) -> Cow<'_, str> {
     if !text.contains(['\n', '\r']) {
@@ -216,6 +216,31 @@ pub(crate) fn sanitize_single_line(text: &str) -> Cow<'_, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn min_content_keeps_the_whole_line() {
+        let natural = px(127.0);
+        assert_eq!(
+            measured_width(None, AvailableSpace::MinContent, natural),
+            natural
+        );
+        assert_eq!(
+            measured_width(None, AvailableSpace::MaxContent, natural),
+            natural
+        );
+        assert_eq!(
+            measured_width(None, AvailableSpace::Definite(px(90.0)), natural),
+            px(90.0)
+        );
+        assert_eq!(
+            measured_width(None, AvailableSpace::Definite(px(400.0)), natural),
+            natural
+        );
+        assert_eq!(
+            measured_width(Some(px(40.0)), AvailableSpace::MinContent, natural),
+            px(40.0)
+        );
+    }
 
     #[test]
     fn sanitize_single_line_avoids_allocation_on_clean_utf8_and_flattens_newlines() {

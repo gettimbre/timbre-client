@@ -292,3 +292,38 @@ fn provider_feature_501_is_a_toast_not_a_server_outage() {
         RecoverySurface::FullPage(_)
     ));
 }
+
+#[test]
+fn plugin_failures_toast_the_real_cause_instead_of_relink_or_outage() {
+    for (status, code, title) in [
+        (504, "plugin.timeout", "Source timed out"),
+        (502, "providers.upstream_error", "Source failed"),
+        (503, "plugin.unavailable", "Source failed"),
+        (503, "providers.busy", "Source is busy"),
+    ] {
+        assert_eq!(
+            RecoveryRouter::classify_http(status, Some(code)),
+            RecoveryKind::Internal,
+            "{code}"
+        );
+        let failure = ClientFailure::new(
+            codes::PORT_UNAVAILABLE,
+            RecoveryKind::Internal,
+            "The source did not answer in time.",
+        )
+        .with_http_status(status)
+        .with_server_code(code);
+        match RecoveryRouter::route(&failure, &RecoveryContext::default()) {
+            RecoverySurface::Toast(toast) => {
+                assert_eq!(toast.title, title);
+                assert_eq!(toast.detail, "The source did not answer in time.");
+                assert!(!toast.actions.contains(&RecoveryAction::OpenSources));
+            }
+            other => panic!("expected a source toast for {code}, got {other:?}"),
+        }
+    }
+    assert_eq!(
+        RecoveryRouter::classify_http(504, None),
+        RecoveryKind::ServerUnreachable
+    );
+}

@@ -49,6 +49,10 @@ fn route(method: &str, path: &str) -> Response<Full<bytes::Bytes>> {
             StatusCode::CONFLICT,
             &[("x-timbre-error-code", "providers.track_unavailable")],
         ),
+        ("HEAD", "/api/v1/stream/sc~t.slow") => empty(
+            StatusCode::GATEWAY_TIMEOUT,
+            &[("x-timbre-error-code", "plugin.timeout")],
+        ),
         ("HEAD", "/api/v1/stream/sc~t.old") => empty(StatusCode::CONFLICT, &[]),
         ("GET", "/api/v1/stream/sc~t.old") => json(StatusCode::CONFLICT, unavailable.to_owned()),
         ("GET", "/api/v1/providers/sc/albums/sc~al.9") => json(
@@ -154,6 +158,18 @@ fn stream_head_error_code_header_classifies_unavailable_without_probe() {
     );
     assert_eq!(err.http_status, Some(409));
     assert!(recorded(&log).iter().all(|r| r.method == "HEAD"));
+}
+
+#[test]
+fn stream_head_plugin_timeout_is_a_source_failure_not_relink_or_outage() {
+    let (backend, _log) = backend();
+    let err = backend
+        .stream_head(&TrackId::new("sc~t.slow").unwrap())
+        .expect_err("504 HEAD");
+    assert_eq!(err.recovery, RecoveryKind::Internal);
+    assert_eq!(err.server_code.as_deref(), Some("plugin.timeout"));
+    assert_eq!(err.http_status, Some(504));
+    assert!(err.public_message.contains("did not answer in time"));
 }
 
 #[test]

@@ -152,6 +152,7 @@ impl TimbreApp {
             move |app, res, cx| match res {
                 Ok(updated) => {
                     app.state.sources.active_link = None;
+                    app.clear_relink_toast();
                     app.state.sources.link_flow_motion.clear();
                     app.state.sources.needs_link_focus = false;
                     app.provider_link_input

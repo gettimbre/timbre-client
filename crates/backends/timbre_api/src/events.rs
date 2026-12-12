@@ -26,6 +26,9 @@ pub mod failures {
     pub const LIBRARY_PERMISSION: FailureCode = FailureCode::new("timbre_api.library_permission");
     /// Server returned `408`, `429`, or `5xx`.
     pub const SERVER_UNAVAILABLE: FailureCode = FailureCode::new("timbre_api.server_unavailable");
+    /// A provider plugin timed out, crashed, or its upstream failed; the Timbre
+    /// server itself answered.
+    pub const SOURCE_FAILED: FailureCode = FailureCode::new("timbre_api.source_failed");
     /// Server rejected the request with another `4xx` status.
     pub const REQUEST_REJECTED: FailureCode = FailureCode::new("timbre_api.request_rejected");
     /// Server response JSON, identifier, or header could not be parsed.
@@ -104,16 +107,21 @@ pub(crate) fn classify_error_code(
         // must not read as a server outage.
         (
             _,
-            Some(
-                "providers.forbidden"
-                | "providers.bad_request"
-                | "providers.vault_unavailable"
-                | "providers.unavailable",
-            ),
+            Some("providers.forbidden" | "providers.bad_request" | "providers.vault_unavailable"),
         ) => (
             failures::REQUEST_REJECTED,
             RecoveryKind::Internal,
             "The source refused this setup request.",
+        ),
+        (_, Some("plugin.timeout")) => (
+            failures::SOURCE_FAILED,
+            RecoveryKind::Internal,
+            "The source did not answer in time. Try again in a moment.",
+        ),
+        (_, Some(code)) if is_source_failure_code(code) => (
+            failures::SOURCE_FAILED,
+            RecoveryKind::Internal,
+            "The source failed to answer this request.",
         ),
         (401, _) | (_, Some("api.unauthorized" | "api.auth_conflict" | "api.auth_unsupported")) => {
             (
@@ -150,6 +158,16 @@ pub(crate) fn classify_error_code(
         failure = failure.with_server_code(sc);
     }
     Box::new(failure)
+}
+
+/// Plugin-side failures behind a healthy Timbre server; the 5xx they carry must
+/// not read as a server outage.
+fn is_source_failure_code(code: &str) -> bool {
+    code.starts_with("plugin.")
+        || matches!(
+            code,
+            "providers.unavailable" | "providers.upstream_error" | "providers.busy"
+        )
 }
 
 pub(crate) fn invalid_response(detail: impl Into<String>) -> Box<ClientFailure> {
