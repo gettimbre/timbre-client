@@ -148,7 +148,7 @@ fn build_blobs(t: f32, stops: [[f32; 3]; 3], theme: ThemeMode) -> [Blob; 3] {
     let h = f32::from(u16::try_from(AMBIENT_HEIGHT).unwrap_or(100));
     let (a0, a1, a2) = match theme {
         ThemeMode::Light => (0.26, 0.22, 0.18),
-        ThemeMode::Mono => (0.60, 0.22, 0.20),
+        ThemeMode::Mono => (0.46, 0.22, 0.18),
         ThemeMode::Song => (0.18, 0.18, 0.12),
     };
     [
