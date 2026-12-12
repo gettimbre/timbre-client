@@ -35,7 +35,7 @@ jobs:
             pkg-config
       - name: Install Rust
         run: rustup toolchain install
-      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: just@1.55.1,cargo-deny@0.20.2,cargo-machete@0.10.1,typos@1.52.2
       - run: cargo install --locked committed@1.1.12
