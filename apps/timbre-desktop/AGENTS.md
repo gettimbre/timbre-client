@@ -23,6 +23,8 @@ application for Windows, macOS, and Linux.
   `~/Library/Application Support/Timbre`).
 - Runs `cpal` audio output on a dedicated non-UI OS thread and auto-pauses on
   headphone or Bluetooth disconnect.
+- `DesktopLogger` logs at `info` unless `TIMBRE_LOG` names another level, and
+  writes from one background thread; callers never wait on disk.
 - Every `FailureCode` and `LogEvent` constant declared here carries the
   `desktop.` prefix.
 
