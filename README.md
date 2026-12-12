@@ -120,4 +120,4 @@ just ci
 
 ## License
 
-Licensed under [AGPL-3.0-only](LICENSE).
+Licensed under [MIT](LICENSE). The Timbre server it talks to is a separate project under AGPL-3.0-only.
