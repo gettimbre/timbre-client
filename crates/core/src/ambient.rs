@@ -40,7 +40,7 @@ impl AmbientField {
     /// Allocate the reusable pixel buffer once.
     pub fn new() -> Self {
         Self {
-            current_stops: palette_to_f32(SmokedPalette::MONO_DARK),
+            current_stops: palette_to_f32(SmokedPalette::OBSIDIAN),
             pixels: vec![0; AMBIENT_BYTE_LEN],
         }
     }
@@ -139,7 +139,7 @@ pub fn target_palette(theme: ThemeMode, song_palette: Option<SmokedPalette>) -> 
     match theme {
         ThemeMode::Light => SmokedPalette::MONO_LIGHT,
         ThemeMode::Song => song_palette.map_or(SmokedPalette::MONO_DARK, SmokedPalette::velvet),
-        ThemeMode::Mono => SmokedPalette::MONO_DARK,
+        ThemeMode::Mono => SmokedPalette::OBSIDIAN,
     }
 }
 
@@ -148,7 +148,7 @@ fn build_blobs(t: f32, stops: [[f32; 3]; 3], theme: ThemeMode) -> [Blob; 3] {
     let h = f32::from(u16::try_from(AMBIENT_HEIGHT).unwrap_or(100));
     let (a0, a1, a2) = match theme {
         ThemeMode::Light => (0.26, 0.22, 0.18),
-        ThemeMode::Mono => (0.28, 0.24, 0.16),
+        ThemeMode::Mono => (0.42, 0.32, 0.24),
         ThemeMode::Song => (0.18, 0.18, 0.12),
     };
     [
@@ -240,7 +240,7 @@ fn resolve_base_stops(theme: ThemeMode, primary_stop: [f32; 3]) -> [[f32; 3]; 3]
             [243.0, 245.0, 249.0],
         ];
     }
-    let pure = [[10.0, 10.0, 10.0], [8.0, 8.0, 8.0], [12.0, 12.0, 12.0]];
+    let pure = [[12.0, 13.0, 17.0], [8.0, 9.0, 12.0], [14.0, 15.0, 20.0]];
     if theme != ThemeMode::Song {
         return pure;
     }

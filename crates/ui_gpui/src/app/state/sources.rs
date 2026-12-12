@@ -188,7 +188,7 @@ impl SourcesUiState {
         let reported = reported.trim();
         let requested = track_id.provider_id();
         if reported.eq_ignore_ascii_case("library") {
-            return requested.map(|_| "Library".to_owned());
+            return requested.map(|_| "from Library".to_owned());
         }
         if reported.is_empty() || requested == Some(reported) {
             return None;

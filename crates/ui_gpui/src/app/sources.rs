@@ -9,7 +9,7 @@ use crate::app::motion::{LOADING_HINT_DELAY, motion_wrap_flow};
 use crate::app::sources_link::{provider_account_summary, provider_health_pill};
 use crate::app::sources_setup::{setup_badge_pill, source_capabilities_line};
 use crate::app::sources_setup_card::has_wizard;
-use crate::app::surface::card_page_header;
+use crate::app::surface::{SCROLL_END_PAD_PX, card_page_header};
 use crate::app::tooltip::TipExt;
 use crate::app::widgets::{borderless_icon_button, empty_stage, ghost_button, with_tnum};
 use crate::icons::Icon;
@@ -82,7 +82,7 @@ impl TimbreApp {
                     .overflow_y_scroll()
                     .px(px(24.0))
                     .pt(px(6.0))
-                    .pb(px(28.0))
+                    .pb(px(SCROLL_END_PAD_PX))
                     .child(
                         div()
                             .w_full()

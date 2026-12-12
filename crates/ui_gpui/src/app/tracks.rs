@@ -5,7 +5,7 @@ use crate::app::TimbreApp;
 use crate::app::art_cache::ArtSize;
 use crate::app::layout::content_card_width;
 use crate::app::state::{TrackSort, format_track_count};
-use crate::app::surface::card_page_header;
+use crate::app::surface::{SCROLL_END_PAD_PX, card_page_header};
 use crate::app::tracks_row::{RemoteBadges, TrackRowCtx, render_track_list_row};
 use crate::app::widgets::{empty_stage, flex_grow_weight, text_tab};
 use crate::icons::{Icon, icon};
@@ -100,6 +100,7 @@ impl TimbreApp {
             })
         })
         .size_full()
+        .pb(px(SCROLL_END_PAD_PX))
         .track_scroll(scroll);
 
         div()

@@ -169,6 +169,13 @@ impl SmokedPalette {
         Rgb::new(42, 42, 42),
     );
 
+    /// Cool slate-violet smoke behind the `Mono` shell.
+    pub const OBSIDIAN: Self = Self::new(
+        Rgb::new(38, 41, 54),
+        Rgb::new(16, 17, 23),
+        Rgb::new(58, 55, 76),
+    );
+
     /// Default cool pearl-fog mist palette (`Light`).
     pub const MONO_LIGHT: Self = Self::new(
         Rgb::new(241, 242, 245),

@@ -18,6 +18,10 @@ pub struct ThemeTokens {
     pub surface_line: Hsla,
     /// Neutral 1px outline drawn inside cover art.
     pub image_outline: Hsla,
+    /// Peak of the 1px specular highlight along the top edge of glass surfaces.
+    pub specular: Hsla,
+    /// Top stop of the floating player bar fill, a step lighter than `surface_hi`.
+    pub bar_top: Hsla,
     /// Borderless control background fill (search trigger, hero buttons, inputs).
     pub control_fill: Hsla,
     /// Hover fill on selectable rows and borderless icon controls.
@@ -82,6 +86,8 @@ pub fn tokens_for_with_palette(
             veil: rgba_u8(249, 250, 252, 1.0),
             surface_line: hsla(0.0, 0.0, 0.0, 0.06),
             image_outline: hsla(0.0, 0.0, 0.0, 0.10),
+            specular: hsla(0.0, 0.0, 1.0, 0.95),
+            bar_top: hsla(0.0, 0.0, 1.0, 0.86),
             control_fill: hsla(0.0, 0.0, 0.0, 0.04),
             hover_fill: hsla(0.0, 0.0, 0.0, 0.04),
             active_fill: hsla(0.0, 0.0, 0.0, 0.065),
@@ -101,9 +107,11 @@ pub fn tokens_for_with_palette(
         ThemeTokens {
             surface: hsla(0.0, 0.0, 1.0, 0.03),
             surface_hi: hsla(0.0, 0.0, 1.0, 0.055),
-            veil: rgba_u8(22, 22, 22, 1.0),
+            veil: rgba_u8(21, 22, 27, 1.0),
             surface_line: hsla(0.0, 0.0, 1.0, 0.075),
             image_outline: hsla(0.0, 0.0, 1.0, 0.10),
+            specular: hsla(0.0, 0.0, 1.0, 0.30),
+            bar_top: hsla(0.0, 0.0, 1.0, 0.12),
             control_fill: hsla(0.0, 0.0, 1.0, 0.05),
             hover_fill: hsla(0.0, 0.0, 1.0, 0.045),
             active_fill: hsla(0.0, 0.0, 1.0, 0.08),

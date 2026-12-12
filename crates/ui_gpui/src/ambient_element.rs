@@ -7,6 +7,7 @@
 //! unmounted or when the host window closes.
 
 use crate::frame_clock::{RepaintSlot, schedule_repaint};
+use crate::shell_backdrop::{remote_session, shell_alpha};
 use gpui::{
     App, AppContext, Bounds, Corners, Element, ElementId, Entity, GlobalElementId,
     InspectorElementId, IntoElement, LayoutId, Length, Pixels, RenderImage, Style, Window, point,
@@ -216,11 +217,7 @@ impl Element for AmbientGradientElement {
                 } else {
                     0.033
                 };
-                // GPUI's DX11 swapchain is premultiplied with additive alpha
-                // (SrcBlendAlpha = ONE, DestBlendAlpha = ONE). Dark uses 246
-                // (0.965) and Light uses 240 (0.941) so bright windows behind
-                // the app cannot invert shell elevation or cut dark glyph halos.
-                let alpha = if theme == ThemeMode::Light { 240 } else { 246 };
+                let alpha = shell_alpha(theme, remote_session());
                 let bgra = step_ambient_field(
                     &mut state.field,
                     state.last_theme,
@@ -371,7 +368,7 @@ mod tests {
         assert_eq!(img.as_bytes(0).map(<[u8]>::len), Some(AMBIENT_BYTE_LEN));
         assert!(stops_converged(
             field.current_stops(),
-            SmokedPalette::MONO_DARK
+            SmokedPalette::OBSIDIAN
         ));
 
         let raw = Bounds {

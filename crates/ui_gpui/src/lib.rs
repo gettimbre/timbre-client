@@ -16,6 +16,7 @@ pub mod lyrics_paint;
 mod rail_isolation_test;
 pub mod scroll_thumb;
 pub mod scrubber_element;
+mod shell_backdrop;
 pub mod smooth_scroll;
 pub mod sphere_element;
 #[cfg(feature = "spike")]

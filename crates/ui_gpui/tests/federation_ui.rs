@@ -278,7 +278,7 @@ fn playback_source_pill_names_fallbacks_and_hides_the_requested_source() {
     );
     assert_eq!(
         sources.playback_source_label(&remote, "library").as_deref(),
-        Some("Library")
+        Some("from Library")
     );
     assert_eq!(sources.playback_source_label(&remote, "alpha"), None);
     assert_eq!(sources.playback_source_label(&local, "library"), None);

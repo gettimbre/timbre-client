@@ -8,6 +8,7 @@ use crate::app::cover_art::render_cover_box;
 use crate::app::ellipsis::EllipsisExt;
 use crate::app::layout::{content_card_inner_width, fluid_album_grid};
 use crate::app::state::format_track_count;
+use crate::app::surface::SCROLL_END_PAD_PX;
 use crate::icons::{Icon, icon};
 use crate::smooth_scroll::smooth_scroll_list;
 use crate::theme::ThemeTokens;
@@ -116,6 +117,7 @@ impl TimbreApp {
             rows
         })
         .size_full()
+        .pb(px(SCROLL_END_PAD_PX - 32.0))
         .track_scroll(scroll);
 
         div()

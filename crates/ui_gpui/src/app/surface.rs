@@ -21,7 +21,8 @@ pub(crate) fn content_surface(
         .rounded(px(CARD_RADIUS_PX))
         .overflow_hidden()
         .border_1()
-        .border_color(tokens.surface_line);
+        .border_color(tokens.surface_line)
+        .relative();
     let top = wash_top.unwrap_or(tokens.surface_hi);
     card.bg(linear_gradient(
         180.0,
@@ -29,8 +30,41 @@ pub(crate) fn content_surface(
         linear_color_stop(tokens.surface, if wash_top.is_some() { 0.60 } else { 0.22 }),
     ))
     .child(child)
+    .child(specular_edge(tokens))
     .into_any_element()
 }
+
+/// 1px highlight along the top edge of a glass surface, brightest at the
+/// center and fading out before the rounded corners. The parent must be
+/// `relative`.
+pub(crate) fn specular_edge(tokens: &ThemeTokens) -> AnyElement {
+    let clear = Hsla {
+        a: 0.0,
+        ..tokens.specular
+    };
+    div()
+        .absolute()
+        .top_0()
+        .left(px(CARD_RADIUS_PX))
+        .right(px(CARD_RADIUS_PX))
+        .h(px(1.0))
+        .flex()
+        .child(div().flex_1().h_full().bg(linear_gradient(
+            90.0,
+            linear_color_stop(clear, 0.0),
+            linear_color_stop(tokens.specular, 1.0),
+        )))
+        .child(div().flex_1().h_full().bg(linear_gradient(
+            90.0,
+            linear_color_stop(tokens.specular, 0.0),
+            linear_color_stop(clear, 1.0),
+        )))
+        .into_any_element()
+}
+
+/// Bottom padding at the end of every scrolling page so the last row clears
+/// the card edge and the floating player bar below it.
+pub(crate) const SCROLL_END_PAD_PX: f32 = 44.0;
 
 /// Corner radius shared by the content card and the floating player bar.
 pub(crate) const CARD_RADIUS_PX: f32 = 14.0;

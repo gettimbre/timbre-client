@@ -5,7 +5,7 @@
 use crate::app::TimbreApp;
 use crate::app::drawer::{DRAWER_HEADER_HEIGHT_PX, DRAWER_NOW_STRIP_HEIGHT_PX};
 use crate::app::layout::{CARD_RIGHT_MARGIN_PX, COLLAPSED_SIDEBAR_GUTTER_PX, SIDEBAR_WIDTH_PX};
-use crate::app::surface::{CARD_RADIUS_PX, content_surface};
+use crate::app::surface::{CARD_RADIUS_PX, content_surface, specular_edge};
 use crate::icons::{Icon, icon};
 use crate::theme::{ThemeTokens, palette_detail_wash_top};
 use crate::views::{cached_fill, cached_fixed, cached_fixed_h};
@@ -26,14 +26,16 @@ fn floating_glass(child: AnyElement, tokens: &ThemeTokens) -> AnyElement {
         .overflow_hidden()
         .border_1()
         .border_color(tokens.surface_line)
+        .relative()
         .bg(linear_gradient(
             180.0,
-            linear_color_stop(tokens.surface_hi, 0.0),
-            linear_color_stop(tokens.surface, 0.55),
+            linear_color_stop(tokens.bar_top, 0.0),
+            linear_color_stop(tokens.surface_hi, 1.0),
         ))
         .flex()
         .items_center()
         .child(child)
+        .child(specular_edge(tokens))
         .into_any_element()
 }
 

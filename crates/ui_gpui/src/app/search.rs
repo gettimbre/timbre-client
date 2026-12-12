@@ -7,7 +7,7 @@ use crate::app::layout::content_card_inner_width;
 use crate::app::motion::motion_wrap_flow;
 use crate::app::search_results::ensure_cached_search;
 use crate::app::state::{SearchFilter, SearchScope};
-use crate::app::surface::card_page_header;
+use crate::app::surface::{SCROLL_END_PAD_PX, card_page_header};
 use crate::app::widgets::{borderless_icon_button, secondary_button, section_heading, text_tab};
 use crate::icons::{Icon, icon};
 use crate::smooth_scroll::smooth_scroll_div;
@@ -75,7 +75,7 @@ impl TimbreApp {
                     .overflow_y_scroll()
                     .px(px(24.0))
                     .pt(px(4.0))
-                    .pb(px(28.0))
+                    .pb(px(SCROLL_END_PAD_PX))
                     .child(
                         div()
                             .w_full()
