@@ -13,12 +13,13 @@ mod host_seek;
 mod host_stream;
 mod host_stream_remote;
 mod host_trait;
+mod logger;
 mod playback_gate;
 mod prefs;
 mod range_source;
 
-use events::DesktopLogger;
 use host::DesktopHost;
+use logger::DesktopLogger;
 use std::backtrace::Backtrace;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -87,7 +88,8 @@ fn main() {
     }
 
     let data_dir = default_data_dir();
-    let logger: Arc<dyn Logger> = Arc::new(DesktopLogger::new(&data_dir));
+    let desktop_logger = Arc::new(DesktopLogger::new(&data_dir));
+    let logger: Arc<dyn Logger> = Arc::clone(&desktop_logger) as Arc<dyn Logger>;
     install_panic_hook(Arc::clone(&logger));
     match DesktopHost::new(&data_dir, Arc::clone(&logger)) {
         Ok(desktop_host) => {
@@ -107,4 +109,5 @@ fn main() {
             );
         }
     }
+    desktop_logger.flush();
 }
