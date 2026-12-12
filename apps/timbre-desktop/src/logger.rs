@@ -47,11 +47,18 @@ impl LogFileState {
     }
 
     fn reopen(&mut self) {
-        let file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)
-            .ok();
+        let mut options = OpenOptions::new();
+        options.create(true).append(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = options.open(&self.path).ok();
+        // `mode` applies only on create; a log left by an older build keeps
+        // its old bits otherwise.
+        #[cfg(unix)]
+        if let Some(f) = file.as_ref() {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = f.set_permissions(fs::Permissions::from_mode(0o600));
+        }
         self.written_bytes = file
             .as_ref()
             .and_then(|f| f.metadata().ok())
@@ -253,6 +260,22 @@ mod tests {
         logger.flush();
         let contents = fs::read_to_string(dir.join("logs").join("timbre.log")).expect("log file");
         assert!(contents.contains("[Info] desktop.host_started ok=Bool(true)"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn log_file_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("mode");
+        let logger = DesktopLogger::with_threshold(&dir, Level::Info);
+        logger.flush();
+        let mode = fs::metadata(dir.join("logs").join("timbre.log"))
+            .expect("log file")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+        drop(logger);
         let _ = fs::remove_dir_all(&dir);
     }
 
