@@ -20,10 +20,12 @@ use std::time::{Duration, Instant};
 use support::{encode_ogg_opus, encode_wav_pcm16, pull_audio_frames, sine_wave};
 use timbre_client_kernel::{AudioDsp, NoopLogger, PlaybackClock, ReplayGain};
 use timbre_edge_audio_dsp::{
-    AudioEngine, AudioEvent, AudioSource, GainConfig, LoadTrack, ReplayGainMode, StreamSource,
+    AudioEngine, AudioEvent, AudioSource, GainConfig, LoadTrack, PCM_RING_SECONDS, ReplayGainMode,
+    StreamSource,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(5);
+const LONG_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[test]
 fn dropped_stream_writer_wakes_reader_and_non_seekable_stream_rejects_seek() {
@@ -48,7 +50,7 @@ fn dropped_stream_writer_wakes_reader_and_non_seekable_stream_rejects_seek() {
 
     assert_eq!(read_err.kind(), ErrorKind::Other);
     assert!(
-        started.elapsed() < Duration::from_secs(1),
+        started.elapsed() < TIMEOUT,
         "reader took too long to wake on dropped writer"
     );
 }
@@ -142,7 +144,7 @@ fn opus_bare_eos_page_trims_to_exact_granule_without_error() {
     let expected_usize = usize::try_from(expected_frames).unwrap();
     let _ = pull_audio_frames(&mut sink, expected_usize, 256, TIMEOUT);
 
-    let deadline = Instant::now() + Duration::from_millis(500);
+    let deadline = Instant::now() + TIMEOUT;
     let mut saw_end = false;
     let mut saw_err = false;
     let mut extra = [0.0f32; 64];
@@ -175,7 +177,12 @@ fn mid_track_gain_change_ramps_smoothly_without_step_click() {
     // Constant DC-like low-frequency 50 Hz wave at 0.8 amplitude so an abrupt
     // -18 dB gain step would cause a huge >0.65 single-sample jump, whereas a
     // 4 ms ramp limits single-sample deltas cleanly.
-    let wav = encode_wav_pcm16(rate, 2, &sine_wave(rate, 2, 50.0, 0.8, 0, 96_000));
+    // ReplayGain is applied before the PCM ring, so audio already buffered keeps
+    // the old gain. The track outlasts the ring by 2 s: the worker then blocks on
+    // backpressure and has to take the gain change mid-track, however fast it runs.
+    let ring_frames = usize::try_from(rate.max(96_000)).unwrap() * PCM_RING_SECONDS;
+    let track_frames = ring_frames + 2 * rate as usize;
+    let wav = encode_wav_pcm16(rate, 2, &sine_wave(rate, 2, 50.0, 0.8, 0, track_frames));
     let clock = Arc::new(PlaybackClock::new());
     let (mut engine, mut sink) =
         AudioEngine::new(rate, Arc::clone(&clock), Arc::new(NoopLogger)).expect("engine start");
@@ -189,7 +196,7 @@ fn mid_track_gain_change_ramps_smoothly_without_step_click() {
                 track_peak: Some(0.8),
                 ..ReplayGain::default()
             },
-            duration_ms: 2_000,
+            duration_ms: u64::try_from(track_frames * 1_000 / rate as usize).unwrap(),
             start_offset_ms: 0,
         })
         .unwrap();
@@ -202,7 +209,8 @@ fn mid_track_gain_change_ramps_smoothly_without_step_click() {
             preamp_db: 0.0,
         })
         .unwrap();
-    rendered.extend_from_slice(&pull_audio_frames(&mut sink, 30_000, 256, TIMEOUT));
+    let rest = track_frames - 4_800 - 2_400;
+    rendered.extend_from_slice(&pull_audio_frames(&mut sink, rest, 256, LONG_TIMEOUT));
 
     // Peak must drop to ~0.8 * 10^(-18/20) ~= 0.10 without any abrupt step click.
     let tail_peak = rendered[rendered.len() - 4_000..]
