@@ -9,6 +9,8 @@ use crate::app::motion::{LOADING_HINT_DELAY, motion_wrap_flow};
 use crate::app::sources_link::{
     provider_account_summary, provider_health_pill, source_capability_pill,
 };
+use crate::app::sources_setup::setup_badge_pill;
+use crate::app::sources_setup_card::has_wizard;
 use crate::app::surface::card_page_header;
 use crate::app::widgets::{
     borderless_icon_button, empty_stage, primary_button, secondary_button, secondary_icon_button,
@@ -19,6 +21,7 @@ use crate::smooth_scroll::smooth_scroll_div;
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Background, Context, FontWeight, div, prelude::*, px};
 use std::time::Instant;
+use timbre_client_core::auth_flows::SetupBadge;
 use timbre_client_kernel::model_federation::capability;
 use timbre_client_kernel::{ProviderHealth, ProviderStatus};
 
@@ -121,6 +124,7 @@ impl TimbreApp {
                 let card = self.render_link_flow_card(flow, now, tokens, cx);
                 col = col.child(motion_wrap_flow(card, link_sample, link_veil, 12.0));
             }
+            col = self.push_setup_panels(col, provider, now, tokens, cx);
         }
         col.into_any_element()
     }
@@ -132,7 +136,20 @@ impl TimbreApp {
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let health_pill = provider_health_pill(provider.health, tokens);
+        let health_pill = if matches!(
+            provider.health,
+            ProviderHealth::Starting | ProviderHealth::Degraded
+        ) {
+            div()
+                .flex()
+                .gap(px(6.0))
+                .child(setup_badge_pill(&SetupBadge::of(provider), tokens))
+                .child(provider_health_pill(provider.health, tokens))
+                .into_any_element()
+        } else {
+            setup_badge_pill(&SetupBadge::of(provider), tokens)
+        };
+        let card_note = self.setup_card_note(provider, tokens);
         let account_line = provider_account_summary(provider);
 
         let is_browsing = self.state.sources.selected_provider.as_deref() == Some(&provider.id);
@@ -197,7 +214,8 @@ impl TimbreApp {
                             .text_color(tokens.ink_secondary)
                             .child_ellipsis(account_line),
                     )
-                    .child(tags),
+                    .child(tags)
+                    .when_some(card_note, gpui::ParentElement::child),
             )
             .child(actions)
             .into_any_element()
@@ -244,6 +262,11 @@ impl TimbreApp {
                         this.action_start_station(pid_wave.clone(), None, "My wave".to_owned(), cx);
                     })),
             );
+        }
+        if has_wizard(provider) {
+            return self
+                .append_wizard_actions(actions, idx, provider, tokens, cx)
+                .into_any_element();
         }
         if provider.auth_kind.requires_account() {
             if provider.account_linked {

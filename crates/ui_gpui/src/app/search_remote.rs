@@ -61,7 +61,7 @@ impl TimbreApp {
             let active = self.state.sources.search_scope == SearchScope::Provider(pid.clone());
             let dot = match health {
                 ProviderHealth::Ready if usable => Some(hsla(0.39, 0.62, 0.48, 0.90)),
-                ProviderHealth::Ready => Some(tokens.ink_faint),
+                ProviderHealth::Ready | ProviderHealth::Disabled => Some(tokens.ink_faint),
                 ProviderHealth::Starting | ProviderHealth::Degraded => {
                     Some(hsla(0.11, 0.85, 0.56, 0.90))
                 }

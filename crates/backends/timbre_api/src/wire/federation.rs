@@ -40,6 +40,8 @@ pub(crate) struct ProviderStatusWire {
     pub(crate) capabilities: Vec<String>,
     #[serde(default)]
     pub(crate) account_optional: bool,
+    #[serde(flatten)]
+    pub(crate) setup: super::provider_setup::ProviderSetupWire,
 }
 
 #[derive(Serialize)]
@@ -241,6 +243,7 @@ pub(crate) fn convert_provider_status(wire: ProviderStatusWire) -> Fallible<Prov
         account_display: wire.account_display,
         capabilities: wire.capabilities,
         account_optional: wire.account_optional,
+        setup: super::provider_setup::convert_setup(wire.setup),
     })
 }
 

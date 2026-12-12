@@ -1,6 +1,6 @@
 //! External provider status, linking, and ephemeral search/browse models.
 
-use super::{Delivery, EntityKind, EntityMetadata};
+use super::{Delivery, EntityKind, EntityMetadata, ProviderSetup};
 use crate::secret::Secret;
 
 /// Authentication mechanism supported by a configured external provider.
@@ -48,6 +48,8 @@ pub enum ProviderHealth {
     Degraded,
     /// Plugin crash-looped past supervisor thresholds.
     Failed,
+    /// Operator switched the plugin off.
+    Disabled,
 }
 
 impl ProviderHealth {
@@ -58,6 +60,7 @@ impl ProviderHealth {
             "starting" => Some(Self::Starting),
             "degraded" => Some(Self::Degraded),
             "failed" => Some(Self::Failed),
+            "disabled" => Some(Self::Disabled),
             _ => None,
         }
     }
@@ -69,6 +72,7 @@ impl ProviderHealth {
             Self::Starting => "starting",
             Self::Degraded => "degraded",
             Self::Failed => "failed",
+            Self::Disabled => "disabled",
         }
     }
 }
@@ -104,6 +108,8 @@ pub struct ProviderStatus {
     pub capabilities: Vec<String>,
     /// Browsing and playback work without a linked account.
     pub account_optional: bool,
+    /// Setup wizard view (fields, hints, state).
+    pub setup: ProviderSetup,
 }
 
 /// Capability names advertised in [`ProviderStatus::capabilities`].

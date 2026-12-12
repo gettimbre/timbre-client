@@ -241,7 +241,10 @@ impl TimbreApp {
             &self.search_input,
             &self.new_playlist_input,
             &self.provider_link_input,
-        ] {
+        ]
+        .into_iter()
+        .chain(self.setup_inputs.iter().map(|(_, i)| i))
+        {
             input.update(cx, |input, cx| {
                 input.set_theme_and_palette(theme, accent_pal, cx);
             });

@@ -6438,6 +6438,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "timbre-edge-auth"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+ "timbre-client-kernel",
+ "url",
+]
+
+[[package]]
 name = "timbre-edge-http"
 version = "0.0.0"
 dependencies = [
@@ -6492,6 +6501,7 @@ dependencies = [
  "image",
  "timbre-client-core",
  "timbre-client-kernel",
+ "timbre-edge-auth",
  "timbre-edge-palette",
 ]
 

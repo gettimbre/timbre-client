@@ -36,7 +36,7 @@ pub struct ClientMediaCaps {
 }
 
 /// Protocol-agnostic music server backend port aligned with Timbre `/api/v1`.
-pub trait Backend: super::ProviderCatalog + Send + Sync {
+pub trait Backend: super::ProviderCatalog + super::ProviderSetupPort + Send + Sync {
     /// Discover public server capabilities (`GET /api/v1/capabilities`).
     ///
     /// # Errors

@@ -4,6 +4,7 @@ mod metadata;
 mod ops;
 mod pages;
 mod providers;
+mod setup;
 
 pub use metadata::{AudioFormat, EntityMetadata, Loudness, PreviewInfo};
 pub use ops::{effective_entity_delivery, unavailable_track_stub};
@@ -14,6 +15,10 @@ pub use pages::{
 pub use providers::{
     LinkCompletion, LinkStart, ProviderArtist, ProviderAuthKind, ProviderHealth, ProviderItem,
     ProviderSearchPage, ProviderStatus, capability,
+};
+pub use setup::{
+    AuthHint, BrowserSessionHint, CaptureKind, ConfigField, ConfigRequirement, ConfigUpdate,
+    LinkPoll, ProviderConfig, ProviderSetup, ProviderSetupState,
 };
 
 use crate::sync::SyncCursor;

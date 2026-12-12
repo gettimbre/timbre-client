@@ -6,6 +6,7 @@ members = [
     "crates/core",
     "crates/edge/audio_desktop",
     "crates/edge/audio_dsp",
+    "crates/edge/auth",
     "crates/edge/http",
     "crates/edge/keychain",
     "crates/edge/palette",
@@ -50,6 +51,7 @@ timbre-client-core = { path = "crates/core" }
 timbre-client-kernel = { path = "crates/kernel" }
 timbre-edge-audio-desktop = { path = "crates/edge/audio_desktop" }
 timbre-edge-audio-dsp = { path = "crates/edge/audio_dsp" }
+timbre-edge-auth = { path = "crates/edge/auth" }
 timbre-edge-http = { path = "crates/edge/http" }
 timbre-edge-keychain = { path = "crates/edge/keychain" }
 timbre-edge-palette = { path = "crates/edge/palette" }

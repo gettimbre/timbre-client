@@ -30,6 +30,7 @@ fn sample_provider(id: &str, health: ProviderHealth, linked: bool) -> ProviderSt
         account_display: linked.then(|| "listener@example".to_owned()),
         capabilities: Vec::new(),
         account_optional: false,
+        setup: timbre_client_kernel::ProviderSetup::default(),
     }
 }
 

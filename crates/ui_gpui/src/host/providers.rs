@@ -3,10 +3,10 @@
 
 use crate::failures::PROVIDERS_UNSUPPORTED;
 use timbre_client_kernel::{
-    ClientFailure, EntityKind, Fallible, FederatedEntity, LinkCompletion, LinkStart, Page,
-    PageQuery, PlaylistId, PlaylistSummary, ProviderAlbumPage, ProviderArtistPage,
-    ProviderCollectionKind, ProviderItem, ProviderSearchPage, ProviderStatus, RecoveryKind,
-    StationBatch, StationRequest, TrackId,
+    ClientFailure, ConfigUpdate, EntityKind, Fallible, FederatedEntity, LinkCompletion, LinkPoll,
+    LinkStart, Page, PageQuery, PlaylistId, PlaylistSummary, ProviderAlbumPage, ProviderArtistPage,
+    ProviderCollectionKind, ProviderConfig, ProviderItem, ProviderSearchPage, ProviderStatus,
+    RecoveryKind, StationBatch, StationRequest, TrackId,
 };
 
 fn providers_unsupported() -> Box<ClientFailure> {
@@ -47,6 +47,67 @@ pub trait ProviderHost: Send + Sync {
         _provider: &str,
         _completion: &LinkCompletion,
     ) -> Fallible<ProviderStatus> {
+        Err(providers_unsupported())
+    }
+
+    /// Read the setup view of `provider` (`providers.manage`).
+    ///
+    /// # Errors
+    /// Returns `providers.forbidden` for non-managers, or a backend failure.
+    fn provider_config(&self, _provider: &str) -> Fallible<ProviderConfig> {
+        Err(providers_unsupported())
+    }
+
+    /// Store config values and restart only this plugin.
+    ///
+    /// # Errors
+    /// Returns a validation, vault, or backend failure.
+    fn put_provider_config(
+        &self,
+        _provider: &str,
+        _update: &ConfigUpdate,
+    ) -> Fallible<ProviderConfig> {
+        Err(providers_unsupported())
+    }
+
+    /// Remove one stored config value.
+    ///
+    /// # Errors
+    /// Returns a backend failure.
+    fn delete_provider_config_key(&self, _provider: &str, _key: &str) -> Fallible<ProviderConfig> {
+        Err(providers_unsupported())
+    }
+
+    /// Switch the plugin on or off.
+    ///
+    /// # Errors
+    /// Returns a backend failure.
+    fn set_provider_enabled(&self, _provider: &str, _enabled: bool) -> Fallible<ProviderConfig> {
+        Err(providers_unsupported())
+    }
+
+    /// Start a wizard link flow with an optional loopback redirect.
+    ///
+    /// # Errors
+    /// Returns a backend, offline, or provider failure.
+    fn start_provider_auth(
+        &self,
+        _provider: &str,
+        _method: Option<&str>,
+        _redirect_uri: Option<&str>,
+    ) -> Fallible<LinkStart> {
+        Err(providers_unsupported())
+    }
+
+    /// Complete or poll a wizard link flow.
+    ///
+    /// # Errors
+    /// Returns a backend failure other than a device-flow wait.
+    fn poll_provider_auth(
+        &self,
+        _provider: &str,
+        _completion: &LinkCompletion,
+    ) -> Fallible<LinkPoll> {
         Err(providers_unsupported())
     }
 

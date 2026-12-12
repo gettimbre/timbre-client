@@ -2,10 +2,12 @@
 
 mod backend;
 mod provider_catalog;
+mod provider_setup;
 mod storage;
 
 pub use backend::{Backend, ClientMediaCaps};
 pub use provider_catalog::ProviderCatalog;
+pub use provider_setup::ProviderSetupPort;
 pub use storage::CacheStore;
 
 use crate::clock::PlaybackState;

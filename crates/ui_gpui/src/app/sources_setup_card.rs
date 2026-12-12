@@ -1,0 +1,158 @@
+//! Setup wizard additions to a provider card: Configure / Sign in / enable
+//! switch actions, the card error line, and the spring-revealed panels below
+//! the card.
+
+use crate::app::TimbreApp;
+use crate::app::ellipsis::EllipsisExt;
+use crate::app::motion::motion_wrap_flow;
+use crate::app::sources_setup::enable_switch;
+use crate::app::widgets::{primary_button, secondary_button, secondary_icon_button};
+use crate::icons::Icon;
+use crate::theme::ThemeTokens;
+use gpui::{AnyElement, Background, Context, Div, div, prelude::*, px};
+use std::time::Instant;
+use timbre_client_core::auth_flows::{primary_hint, sign_in_label};
+use timbre_client_kernel::{ProviderSetupState, ProviderStatus};
+
+/// Whether the server described this provider for the setup wizard.
+pub(crate) fn has_wizard(p: &ProviderStatus) -> bool {
+    !p.setup.config_fields.is_empty()
+        || !p.setup.auth_hints.is_empty()
+        || !p.setup.enabled
+        || matches!(
+            p.setup.setup_state,
+            ProviderSetupState::NeedsConfig
+                | ProviderSetupState::Error
+                | ProviderSetupState::Disabled
+        )
+}
+
+impl TimbreApp {
+    pub(crate) fn append_wizard_actions(
+        &self,
+        mut actions: Div,
+        idx: usize,
+        provider: &ProviderStatus,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let setup = &self.state.sources.setup;
+        let manage = setup.may_manage(&provider.id);
+        let enabled = provider.setup.enabled;
+        if enabled && manage && !provider.setup.config_fields.is_empty() {
+            let open = setup.expanded.as_deref() == Some(&provider.id);
+            let pid = provider.id.clone();
+            actions = actions.child(
+                secondary_icon_button(
+                    ("src-config", idx),
+                    Icon::Sliders,
+                    "Configure",
+                    open,
+                    tokens,
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.action_toggle_configure(pid.clone(), window, cx);
+                })),
+            );
+        }
+        let wants_account =
+            provider.auth_kind.requires_account() || !provider.setup.auth_hints.is_empty();
+        let flow_here = setup
+            .flow
+            .as_ref()
+            .is_some_and(|f| f.provider_id == provider.id);
+        if enabled && wants_account && !flow_here {
+            let pid = provider.id.clone();
+            if provider.account_linked {
+                actions = actions.child(
+                    secondary_button(("src-unlink", idx), "Disconnect", false, tokens).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.action_unlink_provider(pid.clone(), cx);
+                        }),
+                    ),
+                );
+            } else {
+                let label =
+                    primary_hint(&provider.setup.auth_hints).map_or("Connect", sign_in_label);
+                actions =
+                    actions.child(primary_button(("src-signin", idx), label, tokens).on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.action_start_sign_in(pid.clone(), None, window, cx);
+                        }),
+                    ));
+            }
+        }
+        if manage {
+            let busy = setup.toggling.contains(&provider.id);
+            let pid = provider.id.clone();
+            let mut switch = enable_switch(idx, enabled, busy, tokens);
+            if !busy {
+                switch = switch.on_click(cx.listener(move |this, _, _, cx| {
+                    this.action_toggle_provider_enabled(pid.clone(), cx);
+                }));
+            }
+            actions = actions.child(switch);
+        }
+        actions
+    }
+
+    pub(crate) fn setup_card_note(
+        &self,
+        provider: &ProviderStatus,
+        tokens: &ThemeTokens,
+    ) -> Option<AnyElement> {
+        let card_error = self
+            .state
+            .sources
+            .setup
+            .card_error
+            .as_ref()
+            .filter(|(id, _)| *id == provider.id)
+            .map(|(_, msg)| msg.clone());
+        let text = card_error.or_else(|| provider.setup.last_error.clone())?;
+        Some(
+            div()
+                .min_w(px(0.0))
+                .text_size(px(11.5))
+                .text_color(tokens.heart_active)
+                .child_ellipsis(text)
+                .into_any_element(),
+        )
+    }
+
+    pub(crate) fn push_setup_panels(
+        &mut self,
+        mut col: Div,
+        provider: &ProviderStatus,
+        now: Instant,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        if self.state.sources.setup.expanded.as_deref() == Some(&provider.id) {
+            let sample = self.state.sources.setup.configure_motion.sample(now);
+            let veil: Background = sample.map_or_else(
+                || gpui::transparent_black().into(),
+                |(_, alpha)| tokens.surface.opacity(alpha).into(),
+            );
+            let section = self.render_configure_section(provider, tokens, cx);
+            col = col.child(motion_wrap_flow(section, sample, veil, 12.0));
+        }
+        let flow = self
+            .state
+            .sources
+            .setup
+            .flow
+            .clone()
+            .filter(|f| f.provider_id == provider.id);
+        if let Some(flow) = flow {
+            let sample = self.state.sources.setup.flow_motion.sample(now);
+            let veil: Background = sample.map_or_else(
+                || gpui::transparent_black().into(),
+                |(_, alpha)| tokens.surface.opacity(alpha).into(),
+            );
+            let card = self.render_auth_flow_card(&flow, now, tokens, cx);
+            col = col.child(motion_wrap_flow(card, sample, veil, 12.0));
+        }
+        col
+    }
+}

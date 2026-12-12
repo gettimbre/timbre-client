@@ -1,5 +1,4 @@
-//! Pure headless-testable UI state container (`AppViewState`) split into
-//! cohesive navigation, catalog, connection, playback, and recovery sub-structs.
+//! Pure headless-testable UI state container (`AppViewState`) split into cohesive sub-structs.
 
 pub mod catalog;
 mod format;
@@ -9,6 +8,7 @@ pub mod remote;
 pub mod selection;
 pub mod sources;
 pub mod sources_library;
+pub mod sources_setup;
 pub mod station;
 mod substates;
 

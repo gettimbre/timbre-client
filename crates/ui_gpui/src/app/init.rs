@@ -28,6 +28,10 @@ const POLL_INTERVAL: Duration = Duration::from_millis(180);
 
 impl TimbreApp {
     /// Construct the desktop application view wired to `host`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one composition root that wires every child view and input"
+    )]
     pub fn new(host: Arc<dyn AppHost>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let ui_prefs = host.load_ui_prefs();
         let theme = ui_prefs.session.theme;
@@ -107,6 +111,7 @@ impl TimbreApp {
             search_input: inputs.search,
             new_playlist_input: inputs.new_playlist,
             provider_link_input: inputs.provider_link,
+            setup_inputs: Vec::new(),
             album_grid_scroll: UniformListScrollHandle::new(),
             artists_scroll: UniformListScrollHandle::new(),
             tracks_scroll: UniformListScrollHandle::new(),
@@ -362,7 +367,7 @@ fn wire_input_callbacks(inputs: &InputEntities, cx: &mut Context<TimbreApp>) {
     inputs.provider_link.update(cx, |input, _| {
         input.set_on_escape(refocus_root);
         input.set_on_submit(Arc::new(move |_, _window, cx| {
-            let _ = weak_link.update(cx, TimbreApp::action_complete_provider_link);
+            let _ = weak_link.update(cx, TimbreApp::action_submit_link_input);
         }));
     });
 }

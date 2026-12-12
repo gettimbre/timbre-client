@@ -20,8 +20,11 @@ mod actions_queue;
 mod actions_recovery;
 mod actions_remote;
 mod actions_sources;
+mod actions_sources_auth;
+mod actions_sources_auth_flow;
 mod actions_sources_items;
 mod actions_sources_library;
+mod actions_sources_setup;
 mod actions_station;
 mod actions_stream;
 mod album_detail;
@@ -74,9 +77,12 @@ mod sidebar;
 mod sidebar_nav;
 mod sidebar_pinned;
 mod sources;
+mod sources_auth;
 mod sources_collections;
 mod sources_library;
 mod sources_link;
+mod sources_setup;
+mod sources_setup_card;
 pub mod state;
 mod station_panel;
 mod surface;
@@ -158,6 +164,8 @@ pub struct TimbreApp {
     pub(crate) search_input: Entity<TextInput>,
     pub(crate) new_playlist_input: Entity<TextInput>,
     pub(crate) provider_link_input: Entity<TextInput>,
+    /// Inputs of the open Configure section, keyed by config field key.
+    pub(crate) setup_inputs: Vec<(String, Entity<TextInput>)>,
     pub(crate) album_grid_scroll: UniformListScrollHandle,
     pub(crate) artists_scroll: UniformListScrollHandle,
     pub(crate) tracks_scroll: UniformListScrollHandle,
@@ -182,6 +190,10 @@ impl TimbreApp {
             || self.search_input.read(cx).is_focused(window)
             || self.new_playlist_input.read(cx).is_focused(window)
             || self.provider_link_input.read(cx).is_focused(window)
+            || self
+                .setup_inputs
+                .iter()
+                .any(|(_, i)| i.read(cx).is_focused(window))
     }
 
     fn has_stranded_input_focus(&self, window: &Window, cx: &Context<Self>) -> bool {

@@ -26,6 +26,7 @@ fn provider(id: &str, capabilities: &[&str]) -> ProviderStatus {
         account_display: None,
         capabilities: capabilities.iter().map(|c| (*c).to_owned()).collect(),
         account_optional: false,
+        setup: timbre_client_kernel::ProviderSetup::default(),
     }
 }
 

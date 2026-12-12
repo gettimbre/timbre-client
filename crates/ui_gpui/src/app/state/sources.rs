@@ -101,6 +101,8 @@ pub struct SourcesUiState {
     pub consecutive_drm_skips: usize,
     /// Provider album, artist, related, station, and write state.
     pub remote: RemoteBrowseState,
+    /// Setup wizard: Configure section and interactive sign-in.
+    pub setup: super::sources_setup::SetupWizardState,
 }
 
 impl SourcesUiState {
@@ -121,14 +123,15 @@ impl SourcesUiState {
 
     /// Returns `true` when the active link flow mounts `provider_link_input`.
     pub fn active_link_needs_input(&self) -> bool {
-        matches!(
-            &self.active_link,
-            Some(flow)
-                if matches!(
-                    flow.start,
-                    LinkStart::OAuthUrl { .. } | LinkStart::TokenPrompt { .. }
-                )
-        )
+        self.setup.needs_input()
+            || matches!(
+                &self.active_link,
+                Some(flow)
+                    if matches!(
+                        flow.start,
+                        LinkStart::OAuthUrl { .. } | LinkStart::TokenPrompt { .. }
+                    )
+            )
     }
 
     /// Replace mirrored remote entities from local storage.
@@ -251,6 +254,16 @@ impl SourcesUiState {
         {
             self.remote.station = None;
             self.remote.station_motion.clear();
+        }
+        if let Some(flow) = &self.setup.flow
+            && !self.providers.iter().any(|p| p.id == flow.provider_id)
+        {
+            self.setup.end_flow();
+        }
+        if let Some(id) = &self.setup.expanded
+            && !self.providers.iter().any(|p| &p.id == id)
+        {
+            self.setup.collapse();
         }
         if let Some(link) = &self.active_link
             && !self.providers.iter().any(|p| p.id == link.provider_id)

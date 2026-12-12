@@ -6,10 +6,11 @@ use crate::host::DesktopHost;
 use std::sync::PoisonError;
 use timbre_backend_api::TimbreApiBackend;
 use timbre_client_kernel::{
-    Backend, CacheStore, EntityKind, Fallible, FederatedEntity, LinkCompletion, LinkStart, Page,
-    PageQuery, PlaylistId, PlaylistSummary, PlaylistUpdate, ProviderAlbumPage, ProviderArtistPage,
-    ProviderCatalog, ProviderCollectionKind, ProviderItem, ProviderSearchPage, ProviderStatus,
-    ServerId, StationBatch, StationRequest, Track, TrackId, unavailable_track_stub,
+    Backend, CacheStore, ConfigUpdate, EntityKind, Fallible, FederatedEntity, LinkCompletion,
+    LinkPoll, LinkStart, Page, PageQuery, PlaylistId, PlaylistSummary, PlaylistUpdate,
+    ProviderAlbumPage, ProviderArtistPage, ProviderCatalog, ProviderCollectionKind, ProviderConfig,
+    ProviderItem, ProviderSearchPage, ProviderSetupPort, ProviderStatus, ServerId, StationBatch,
+    StationRequest, Track, TrackId, unavailable_track_stub,
 };
 use timbre_ui_gpui::host::ProviderHost;
 
@@ -78,6 +79,49 @@ impl ProviderHost for DesktopHost {
     ) -> Fallible<ProviderStatus> {
         let (_, backend) = self.require_online_backend()?;
         backend.complete_provider_link(provider, completion)
+    }
+
+    fn provider_config(&self, provider: &str) -> Fallible<ProviderConfig> {
+        let (_, backend) = self.require_online_backend()?;
+        backend.provider_config(provider)
+    }
+
+    fn put_provider_config(
+        &self,
+        provider: &str,
+        update: &ConfigUpdate,
+    ) -> Fallible<ProviderConfig> {
+        let (_, backend) = self.require_online_backend()?;
+        backend.put_provider_config(provider, update)
+    }
+
+    fn delete_provider_config_key(&self, provider: &str, key: &str) -> Fallible<ProviderConfig> {
+        let (_, backend) = self.require_online_backend()?;
+        backend.delete_provider_config_key(provider, key)
+    }
+
+    fn set_provider_enabled(&self, provider: &str, enabled: bool) -> Fallible<ProviderConfig> {
+        let (_, backend) = self.require_online_backend()?;
+        backend.set_provider_enabled(provider, enabled)
+    }
+
+    fn start_provider_auth(
+        &self,
+        provider: &str,
+        method: Option<&str>,
+        redirect_uri: Option<&str>,
+    ) -> Fallible<LinkStart> {
+        let (_, backend) = self.require_online_backend()?;
+        backend.start_provider_auth(provider, method, redirect_uri)
+    }
+
+    fn poll_provider_auth(
+        &self,
+        provider: &str,
+        completion: &LinkCompletion,
+    ) -> Fallible<LinkPoll> {
+        let (_, backend) = self.require_online_backend()?;
+        backend.poll_provider_auth(provider, completion)
     }
 
     fn unlink_provider(&self, provider: &str) -> Fallible {

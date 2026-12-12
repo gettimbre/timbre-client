@@ -343,6 +343,7 @@ pub(crate) fn provider_health_pill(health: ProviderHealth, tokens: &ThemeTokens)
         ProviderHealth::Starting => (hsla(0.11, 0.85, 0.56, 1.0), "Starting"),
         ProviderHealth::Degraded => (hsla(0.11, 0.85, 0.56, 1.0), "Degraded"),
         ProviderHealth::Failed => (tokens.heart_active, "Offline"),
+        ProviderHealth::Disabled => (tokens.ink_faint, "Disabled"),
     };
     div()
         .flex()

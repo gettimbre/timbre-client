@@ -277,6 +277,7 @@ mod tests {
             account_display: None,
             capabilities: Vec::new(),
             account_optional: false,
+            setup: crate::model_federation::ProviderSetup::default(),
         }
     }
 

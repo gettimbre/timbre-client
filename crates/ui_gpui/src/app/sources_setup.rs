@@ -1,0 +1,297 @@
+//! Setup wizard pieces of `Route::Sources`: status badge, enable switch, and
+//! the spring-revealed Configure section built from server `config_fields`.
+
+use crate::app::TimbreApp;
+use crate::app::widgets::{
+    borderless_icon_button, popover_shadow, primary_button, secondary_button, secondary_icon_button,
+};
+use crate::icons::{Icon, icon};
+use crate::theme::ThemeTokens;
+use gpui::{AnyElement, Context, FontWeight, Hsla, div, hsla, prelude::*, px};
+use timbre_client_core::auth_flows::{SetupBadge, group_fields};
+use timbre_client_kernel::{ConfigField, ConfigRequirement, ProviderStatus};
+
+pub(crate) fn setup_badge_pill(badge: &SetupBadge, tokens: &ThemeTokens) -> AnyElement {
+    let amber = hsla(0.11, 0.85, 0.56, 1.0);
+    let green = hsla(0.39, 0.62, 0.48, 1.0);
+    let color: Hsla = match badge {
+        SetupBadge::Disabled => tokens.ink_faint,
+        SetupBadge::NeedsSetup | SetupBadge::PlaybackKeyMissing => amber,
+        SetupBadge::Ready | SetupBadge::Connected(_) => green,
+        SetupBadge::Error => tokens.heart_active,
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(px(5.0))
+        .px(px(7.0))
+        .py(px(2.0))
+        .rounded(px(6.0))
+        .bg(color.opacity(0.12))
+        .child(div().w(px(6.0)).h(px(6.0)).rounded(px(3.0)).bg(color))
+        .child(
+            div()
+                .text_size(px(11.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(tokens.ink_secondary)
+                .child(badge.label()),
+        )
+        .into_any_element()
+}
+
+pub(crate) fn enable_switch(
+    idx: usize,
+    on: bool,
+    busy: bool,
+    tokens: &ThemeTokens,
+) -> gpui::Stateful<gpui::Div> {
+    let track = if on {
+        tokens.accent
+    } else {
+        tokens.control_fill
+    };
+    div()
+        .id(("src-enable", idx))
+        .w(px(36.0))
+        .h(px(20.0))
+        .flex_shrink_0()
+        .rounded(px(10.0))
+        .bg(track)
+        .border_1()
+        .border_color(tokens.surface_line)
+        .flex()
+        .items_center()
+        .when(on, gpui::Styled::justify_end)
+        .px(px(2.0))
+        .when(busy, |d| d.opacity(0.55))
+        .when(!busy, gpui::Styled::cursor_pointer)
+        .child(div().w(px(14.0)).h(px(14.0)).rounded(px(7.0)).bg(if on {
+            tokens.surface
+        } else {
+            tokens.ink_faint
+        }))
+}
+
+fn group_title(req: ConfigRequirement) -> &'static str {
+    match req {
+        ConfigRequirement::Required => "Required",
+        ConfigRequirement::Playback => "Needed for playback",
+        ConfigRequirement::Optional => "Optional",
+    }
+}
+
+impl TimbreApp {
+    pub(crate) fn render_configure_section(
+        &self,
+        provider: &ProviderStatus,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let setup = &self.state.sources.setup;
+        let groups = group_fields(&provider.setup.config_fields);
+        let mut body = div().w_full().flex().flex_col().gap(px(16.0));
+        if groups.is_empty() {
+            body = body.child(
+                div()
+                    .text_size(px(12.5))
+                    .text_color(tokens.ink_faint)
+                    .child("This source declares no settings yet. Enable it once so it can describe them."),
+            );
+        }
+        let mut field_idx = 0_usize;
+        for (req, fields) in groups {
+            let mut col = div().flex().flex_col().gap(px(12.0)).child(
+                div()
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(tokens.ink_faint)
+                    .child(group_title(req).to_uppercase()),
+            );
+            for field in fields {
+                col = col.child(self.render_config_field(field_idx, field, tokens, cx));
+                field_idx += 1;
+            }
+            body = body.child(col);
+        }
+        let saving = setup.saving;
+        let mut save = primary_button(
+            "setup-save",
+            if saving { "Saving..." } else { "Save & Reload" },
+            tokens,
+        );
+        save = if saving {
+            save.opacity(0.6).cursor_default()
+        } else {
+            save.on_click(cx.listener(|this, _, _, cx| this.action_save_provider_config(cx)))
+        };
+        let pid_close = provider.id.clone();
+        div()
+            .w_full()
+            .p(px(16.0))
+            .rounded(px(12.0))
+            .bg(tokens.pane_popover)
+            .border_1()
+            .border_color(tokens.surface_line)
+            .shadow(popover_shadow(self.state.theme))
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(px(14.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(tokens.ink_primary)
+                            .child(format!("Configure {}", provider.display_name)),
+                    )
+                    .child(
+                        borderless_icon_button(
+                            "setup-close",
+                            Icon::Close,
+                            13.0,
+                            28.0,
+                            false,
+                            tokens,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.action_toggle_configure(pid_close.clone(), window, cx);
+                            },
+                        )),
+                    ),
+            )
+            .child(body)
+            .when_some(setup.config_error.clone(), |col, err| {
+                col.child(inline_note(err, true, tokens))
+            })
+            .when_some(setup.config_notice.clone(), |col, note| {
+                col.child(inline_note(note, false, tokens))
+            })
+            .child(
+                div().flex().items_center().gap(px(8.0)).child(save).child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(tokens.ink_faint)
+                        .child("Secrets are sealed in the server vault and never shown again."),
+                ),
+            )
+            .into_any_element()
+    }
+
+    fn render_config_field(
+        &self,
+        idx: usize,
+        field: &ConfigField,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let input = self
+            .setup_inputs
+            .iter()
+            .find(|(k, _)| *k == field.key)
+            .map(|(_, i)| i.clone());
+        let mut head = div().flex().items_center().gap(px(8.0)).child(
+            div()
+                .text_size(px(13.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(tokens.ink_primary)
+                .child(field.label.clone()),
+        );
+        if field.is_set {
+            head = head.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(3.0))
+                    .text_size(px(11.0))
+                    .text_color(tokens.ink_faint)
+                    .child(icon(Icon::Check, 11.0, tokens.ink_faint))
+                    .child(if field.secret { "Configured" } else { "Set" }),
+            );
+        }
+        let mut row = div().w_full().flex().items_center().gap(px(8.0));
+        if let Some(input) = input {
+            row = row.child(div().flex_1().min_w(px(0.0)).child(input));
+        }
+        if field.is_set {
+            let key = field.key.clone();
+            row = row.child(
+                secondary_button(("setup-clear", idx), "Clear", false, tokens).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.action_reset_config_key(key.clone(), cx);
+                    }),
+                ),
+            );
+        }
+        if let Some(url) = field.help_url.clone() {
+            row = row.child(
+                secondary_icon_button(
+                    ("setup-help", idx),
+                    Icon::ArrowRight,
+                    "Open Dashboard",
+                    false,
+                    tokens,
+                )
+                .on_click(move |_, _, cx| cx.open_url(&url)),
+            );
+        }
+        let mut col = div().w_full().flex().flex_col().gap(px(6.0)).child(head);
+        if let Some(help) = field.help_text.clone() {
+            col = col.child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(tokens.ink_secondary)
+                    .child(help),
+            );
+        }
+        col = col.child(row);
+        if !field.setup_steps.is_empty() {
+            let mut steps = div().flex().flex_col().gap(px(3.0)).pl(px(2.0));
+            for (n, step) in field.setup_steps.iter().take(10).enumerate() {
+                steps = steps.child(
+                    div()
+                        .flex()
+                        .gap(px(8.0))
+                        .text_size(px(12.0))
+                        .child(
+                            div()
+                                .w(px(14.0))
+                                .text_color(tokens.ink_faint)
+                                .child(format!("{}.", n + 1)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_color(tokens.ink_secondary)
+                                .child(step.clone()),
+                        ),
+                );
+            }
+            col = col.child(steps);
+        }
+        col.into_any_element()
+    }
+}
+
+pub(crate) fn inline_note(text: String, error: bool, tokens: &ThemeTokens) -> AnyElement {
+    let color = if error {
+        tokens.heart_active
+    } else {
+        hsla(0.39, 0.62, 0.48, 1.0)
+    };
+    div()
+        .px(px(10.0))
+        .py(px(7.0))
+        .rounded(px(8.0))
+        .bg(color.opacity(0.11))
+        .border_1()
+        .border_color(color.opacity(0.28))
+        .text_size(px(12.0))
+        .text_color(if error { color } else { tokens.ink_secondary })
+        .child(text)
+        .into_any_element()
+}

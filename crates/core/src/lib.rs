@@ -3,6 +3,7 @@
 //! `timbre-client-core` depends strictly on `timbre-client-kernel` and `std`.
 
 pub mod ambient;
+pub mod auth_flows;
 pub mod lyrics;
 pub mod outbox;
 pub mod playback;

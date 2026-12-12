@@ -100,6 +100,21 @@ pub(crate) fn classify_error_code(
             RecoveryKind::Conflict,
             "Resource was modified on another device.",
         ),
+        // Setup refusals stay inline in the wizard; a 503 from a lost vault key
+        // must not read as a server outage.
+        (
+            _,
+            Some(
+                "providers.forbidden"
+                | "providers.bad_request"
+                | "providers.vault_unavailable"
+                | "providers.unavailable",
+            ),
+        ) => (
+            failures::REQUEST_REJECTED,
+            RecoveryKind::Internal,
+            "The source refused this setup request.",
+        ),
         (401, _) | (_, Some("api.unauthorized" | "api.auth_conflict" | "api.auth_unsupported")) => {
             (
                 failures::UNAUTHORIZED,

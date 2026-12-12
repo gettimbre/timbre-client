@@ -135,6 +135,7 @@ fn stub_err() -> Box<ClientFailure> {
 }
 
 impl timbre_client_kernel::ProviderCatalog for FakeBackend {}
+impl timbre_client_kernel::ProviderSetupPort for FakeBackend {}
 
 impl Backend for FakeBackend {
     fn capabilities(&self) -> Fallible<Capabilities> {
