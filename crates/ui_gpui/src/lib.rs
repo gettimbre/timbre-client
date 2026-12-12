@@ -185,7 +185,7 @@ pub fn run_spike() {
                     .with_detail(err.to_string());
                     logger.emit(
                         Level::Error,
-                        SPIKE_WINDOW_OPENED,
+                        LOG_WINDOW_OPEN_FAILED,
                         &[
                             ("code", Value::Str(failure.code.as_str())),
                             (

@@ -168,21 +168,13 @@ impl SqliteStorage {
 mod tests {
     use crate::SqliteStorage;
     use std::sync::Arc;
-    use timbre_client_kernel::{Level, LogEvent, Logger, Value};
-
-    struct NoopLog;
-    impl Logger for NoopLog {
-        fn enabled(&self, _: Level, _: LogEvent) -> bool {
-            false
-        }
-        fn emit(&self, _: Level, _: LogEvent, _: &[(&'static str, Value<'_>)]) {}
-    }
+    use timbre_client_kernel::NoopLogger;
 
     #[test]
     fn corrupt_client_prefs_is_backed_up_before_error() {
         let dir = std::env::temp_dir().join(format!("timbre_prefs_corrupt_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let storage = SqliteStorage::new(&dir, Arc::new(NoopLog)).expect("storage");
+        let storage = SqliteStorage::new(&dir, Arc::new(NoopLogger)).expect("storage");
         std::fs::write(dir.join("client_prefs.json"), b"{not-json").expect("write");
         assert!(storage.load_client_prefs().is_err());
         assert!(!dir.join("client_prefs.json").exists());
