@@ -166,6 +166,7 @@ impl TimbreApp {
                     d.child(linked_text("auth-instr", instructions, 12.5, tokens.ink_secondary, tokens))
                 })
                 .child(waiting(format!("Waiting for sign-in  {elapsed}"), tokens))
+                .child(render_sso_hint(&flow.provider_id, tokens, cx))
                 .into_any_element(),
             AuthFlowKind::BrowserPaste {
                 login_url,
@@ -328,5 +329,34 @@ fn where_to_get(url: &str, tokens: &ThemeTokens) -> AnyElement {
         .text_color(tokens.ink_faint)
         .child("Where to get it:")
         .child(url_link("auth-help-url", url, 12.0, tokens))
+        .into_any_element()
+}
+
+/// Automated browser windows get refused by some single sign-on pages;
+/// the way out is the user's own browser plus the paste step.
+fn render_sso_hint(
+    provider_id: &str,
+    tokens: &ThemeTokens,
+    cx: &mut Context<TimbreApp>,
+) -> AnyElement {
+    let pid = provider_id.to_owned();
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(8.0))
+        .child(
+            div()
+                .text_size(px(12.0))
+                .text_color(tokens.ink_faint)
+                .child(
+                    "Google or another single sign-on blocked here? Sign in in your usual browser and paste the cookie or token.",
+                ),
+        )
+        .child(
+            secondary_button("auth-own-browser", "Use my browser", false, tokens).on_click(
+                cx.listener(move |this, _, _, cx| this.action_paste_manually(&pid, cx)),
+            ),
+        )
         .into_any_element()
 }

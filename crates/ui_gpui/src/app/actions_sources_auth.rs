@@ -90,31 +90,38 @@ impl TimbreApp {
             return;
         };
         let hints = &provider.setup.auth_hints;
-        let kind = if let Some(AuthHint::PasteSecret { instructions }) = hints
-            .iter()
-            .find(|h| matches!(h, AuthHint::PasteSecret { .. }))
-        {
-            AuthFlowKind::Paste {
+        let browser = hints.iter().find_map(|h| match h {
+            AuthHint::BrowserSession(b) => Some(b),
+            _ => None,
+        });
+        let paste = hints.iter().find_map(|h| match h {
+            AuthHint::PasteSecret { instructions } => Some(instructions),
+            _ => None,
+        });
+        // Leaving the login window means the session lives in the user's own
+        // browser now, so its cookie paste wins over a token paste.
+        let from_window = self.state.sources.setup.flow.as_ref().is_some_and(|f| {
+            f.provider_id == provider_id && matches!(f.kind, AuthFlowKind::Window { .. })
+        });
+        let browser_paste = |b: &BrowserSessionHint| AuthFlowKind::BrowserPaste {
+            login_url: b.login_url.clone(),
+            instructions: b.instructions.clone(),
+        };
+        let kind = match (browser, paste) {
+            (Some(b), _) if from_window => browser_paste(b),
+            (_, Some(instructions)) => AuthFlowKind::Paste {
                 instructions: instructions
                     .clone()
                     .unwrap_or_else(|| PASTE_FALLBACK.to_owned()),
                 help_url: first_help_url(&provider.setup.config_fields),
                 method: "paste_secret".to_owned(),
-            }
-        } else if let Some(AuthHint::BrowserSession(b)) = hints
-            .iter()
-            .find(|h| matches!(h, AuthHint::BrowserSession(_)))
-        {
-            AuthFlowKind::BrowserPaste {
-                login_url: b.login_url.clone(),
-                instructions: b.instructions.clone(),
-            }
-        } else {
-            AuthFlowKind::Paste {
+            },
+            (Some(b), None) => browser_paste(b),
+            (None, None) => AuthFlowKind::Paste {
                 instructions: PASTE_FALLBACK.to_owned(),
                 help_url: first_help_url(&provider.setup.config_fields),
                 method: "paste_secret".to_owned(),
-            }
+            },
         };
         self.action_cancel_provider_link(cx);
         self.state.sources.setup.end_flow();
