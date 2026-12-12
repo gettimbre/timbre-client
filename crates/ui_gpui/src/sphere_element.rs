@@ -4,19 +4,25 @@
 //! paints crisp foreshortened quads via `window.paint_quad` with zero bitmap
 //! upscaling and zero `Entity::notify()` rebuilds.
 
+use crate::frame_clock::{RepaintSlot, schedule_repaint};
 use crate::theme::tokens_for_with_palette;
 use gpui::{
     App, Bounds, Corners, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
     LayoutId, Length, Pixels, Style, Window, fill, point, px, size,
 };
 use std::panic::Location;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use timbre_client_core::{SphereProjector, SphereQuad};
 use timbre_client_kernel::{SmokedPalette, SphereMode, ThemeMode};
+
+/// A repaint marks every ancestor view dirty, the root included, so the
+/// sphere runs at 30 fps rather than at the display rate.
+const SPHERE_FRAME_INTERVAL: Duration = Duration::from_millis(33);
 
 struct SphereState {
     started_at: Instant,
     quads: Vec<SphereQuad>,
+    repaint: RepaintSlot,
 }
 
 impl SphereState {
@@ -24,6 +30,7 @@ impl SphereState {
         Self {
             started_at: Instant::now(),
             quads: Vec::with_capacity(49),
+            repaint: RepaintSlot::default(),
         }
     }
 }
@@ -118,7 +125,7 @@ impl Element for MatrixSphereElement {
         _request_layout: &mut Self::RequestLayoutState,
         _prepaint: &mut Self::PrepaintState,
         window: &mut Window,
-        _cx: &mut App,
+        cx: &mut App,
     ) {
         let Some(global_id) = id else {
             return;
@@ -127,7 +134,7 @@ impl Element for MatrixSphereElement {
         let tokens = tokens_for_with_palette(self.theme, self.song_palette);
         let animate = self.animate;
 
-        window.with_element_state::<SphereState, ()>(global_id, |prev, window| {
+        let next = window.with_element_state::<SphereState, _>(global_id, |prev, window| {
             let mut state = prev.unwrap_or_else(SphereState::new);
             let now = Instant::now();
             let time_secs = now
@@ -149,11 +156,12 @@ impl Element for MatrixSphereElement {
                 );
             }
 
-            if animate {
-                window.request_animation_frame();
-            }
-            ((), state)
+            let next = animate.then(|| (state.repaint.clone(), now + SPHERE_FRAME_INTERVAL));
+            (next, state)
         });
+        if let Some((slot, due)) = next {
+            schedule_repaint(window, cx, &slot, due);
+        }
     }
 }
 
