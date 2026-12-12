@@ -58,9 +58,20 @@ use std::sync::Arc;
 use timbre_client_kernel::Logger;
 use timbre_client_kernel::{ClientFailure, Level, RecoveryKind, Value};
 
+/// Screenshot and automation runs set this to open the window hidden and
+/// unfocused; the harness then shows it off-screen with `SWP_NOACTIVATE`.
+/// gpui shows windows through `SetWindowPlacement`, which pulls off-screen
+/// bounds back onto a monitor, so bounds alone cannot keep it out of sight.
+pub const TEST_WINDOW_ENV: &str = "TIMBRE_TEST_WINDOW";
+
+fn test_window_requested() -> bool {
+    std::env::var_os(TEST_WINDOW_ENV).is_some_and(|value| !value.is_empty())
+}
+
 /// Launch the Timbre desktop GPUI application wired to `host`.
 pub fn run_app(host: Arc<dyn AppHost>) {
     let logger = host.logger();
+    let test_window = test_window_requested();
     Application::new()
         .with_assets(EmbeddedIcons)
         .run(move |cx: &mut App| {
@@ -84,6 +95,8 @@ pub fn run_app(host: Arc<dyn AppHost>) {
                         ..TitlebarOptions::default()
                     }),
                     app_id: Some("app.timbre.desktop".to_owned()),
+                    show: !test_window,
+                    focus: !test_window,
                     ..WindowOptions::default()
                 },
                 |window, cx| {
@@ -113,7 +126,9 @@ pub fn run_app(host: Arc<dyn AppHost>) {
                         APP_WINDOW_OPENED,
                         &[("width", Value::Int(1360)), ("height", Value::Int(840))],
                     );
-                    cx.activate(true);
+                    if !test_window {
+                        cx.activate(true);
+                    }
                 }
                 Err(err) => {
                     let failure = ClientFailure::new(
