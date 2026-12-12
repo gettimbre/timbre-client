@@ -56,6 +56,16 @@ fn cookie_value_waits_for_a_named_non_empty_cookie() {
         plain(evaluate_cookies(&h, &after)).as_deref(),
         Some("s3cret")
     );
+
+    let both = [
+        cookie("sid2", "second", ".example.com"),
+        cookie("sid", "first", ".example.com"),
+    ];
+    assert_eq!(
+        plain(evaluate_cookies(&h, &both)).as_deref(),
+        Some("first"),
+        "bare value of the first name in hint order, not a joined header"
+    );
 }
 
 #[test]

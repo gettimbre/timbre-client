@@ -87,7 +87,8 @@ pub struct ConfigField {
 /// What a browser session flow captures.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CaptureKind {
-    /// Value of the first present cookie in `cookie_names`.
+    /// Bare value (no `name=`) of the first cookie in `cookie_names` that is
+    /// set, the same text a user pastes by hand for that provider.
     CookieValue,
     /// Full `Cookie` header for `cookie_domain`.
     CookieHeader,

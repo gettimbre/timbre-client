@@ -58,6 +58,9 @@ pub fn domain_matches(cookie_domain: &str, hint_domain: &str) -> bool {
 
 /// Captured secret for cookie-based hints, once the login produced it.
 ///
+/// `CookieValue` yields the bare value of the first named cookie that is set,
+/// never `name=value`; providers read the same text from a manual paste.
+///
 /// `CookieHeader` without `cookie_names` never matches here: there is no
 /// signal that login finished, so the caller keeps [`cookie_header`] and uses
 /// it when the user closes the window.
