@@ -76,7 +76,32 @@ Single-key and `Ctrl`+arrow shortcuts stay inactive while a text field is focuse
 
 ---
 
-## Building from Source
+## Install
+
+The repository is private: the installer scripts and the release downloads both need a GitHub token with read access to `gettimbre/timbre-client`. Put it in `GH_TOKEN` or `GITHUB_TOKEN` (`gh auth token` prints one). Without a token the installers fall back to an authenticated `gh` CLI, and otherwise stop with an unauthorized error.
+
+Linux x86_64 and macOS arm64:
+
+```sh
+export GH_TOKEN="$(gh auth token)"
+curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+  https://raw.githubusercontent.com/gettimbre/timbre-client/main/install.sh | sh
+```
+
+Windows x64 (PowerShell 5.1 or 7):
+
+```powershell
+$env:GH_TOKEN = gh auth token
+irm -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } https://raw.githubusercontent.com/gettimbre/timbre-client/main/install.ps1 | iex
+```
+
+The installers take the latest release, or the tag in `TIMBRE_VERSION`, and check the archive against the release's `SHA256SUMS.txt`, aborting on a mismatch. They put `timbre-desktop` in `$HOME/.local/bin` or `%LOCALAPPDATA%\timbre\bin`, or in `TIMBRE_INSTALL_DIR` when it is set. The Windows installer adds that directory to the user PATH when it is missing there; the shell installer prints the line to add.
+
+Release archives hold the bare binary plus `LICENSE` and `README.md`; macOS gets no app bundle. The Linux binary is built on the current Ubuntu runner and loads the same ALSA, Fontconfig, Vulkan, Wayland, XCB and `libxkbcommon` libraries at run time that the build needs as headers.
+
+---
+
+## Build from Source
 
 ### Prerequisites
 

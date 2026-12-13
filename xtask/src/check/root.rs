@@ -19,6 +19,8 @@ const ALLOWED: &[&str] = &[
     "deny.toml",
     "deps.allow",
     "docs",
+    "install.ps1",
+    "install.sh",
     "justfile",
     "rust-toolchain.toml",
     "rustfmt.toml",
