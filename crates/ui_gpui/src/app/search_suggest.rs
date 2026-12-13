@@ -27,12 +27,12 @@ impl TimbreApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if self.state.catalog.tracks.is_empty() {
-            return self.render_search_idle_card(tokens);
+            return Self::render_search_idle_card(tokens);
         }
         self.state.catalog.ensure_suggested_tracks();
         let ids = self.state.catalog.suggested_track_ids.clone();
         if ids.is_empty() {
-            return self.render_search_idle_card(tokens);
+            return Self::render_search_idle_card(tokens);
         }
 
         let header = div()

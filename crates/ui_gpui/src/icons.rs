@@ -59,6 +59,8 @@ pub(crate) enum Icon {
     Sources,
     Wave,
     Ban,
+    BrandWave,
+    BrandWaveEcho,
 }
 
 impl Icon {
@@ -108,6 +110,8 @@ impl Icon {
             Self::Sources => "icons/sources.svg",
             Self::Wave => "icons/wave.svg",
             Self::Ban => "icons/ban.svg",
+            Self::BrandWave => "icons/brand-wave.svg",
+            Self::BrandWaveEcho => "icons/brand-wave-echo.svg",
         }
     }
 
@@ -266,6 +270,12 @@ impl Icon {
             Self::Ban => {
                 r##"<circle cx="10" cy="10" r="6.5" fill="none" stroke="#ffffff" stroke-width="1.45"/><path d="M5.4 14.6l9.2-9.2" fill="none" stroke="#ffffff" stroke-width="1.45"/>"##
             }
+            Self::BrandWave => {
+                r##"<path d="M2 10 C4.11 10 4.63 4 6.95 4 C9.26 4 10.74 16 13.05 16 C15.37 16 15.89 10 18 10" fill="none" stroke="#ffffff" stroke-width="1.79" stroke-linecap="round"/>"##
+            }
+            Self::BrandWaveEcho => {
+                r##"<path d="M2 10 C4.11 10 5.16 7.16 7.26 7.16 C9.37 7.16 10.63 12.84 12.74 12.84 C14.84 12.84 15.89 10 18 10" fill="none" stroke="#ffffff" stroke-width="0.95" stroke-linecap="round"/>"##
+            }
             _ => {
                 r##"<path d="M4.5 10.5l3.5 3.5 7.5-8" fill="none" stroke="#ffffff" stroke-width="1.5"/>"##
             }
@@ -280,7 +290,7 @@ impl Icon {
         Cow::Owned(s.into_bytes())
     }
 
-    const ALL: [Self; 44] = [
+    const ALL: [Self; 46] = [
         Self::Search,
         Self::Albums,
         Self::Artists,
@@ -325,6 +335,8 @@ impl Icon {
         Self::Sources,
         Self::Wave,
         Self::Ban,
+        Self::BrandWave,
+        Self::BrandWaveEcho,
     ];
 }
 

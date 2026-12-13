@@ -40,11 +40,7 @@ pub(crate) struct LeafViews {
     pub(crate) expand_ambient: Entity<AmbientView>,
     pub(crate) brand_sphere: Entity<SphereView>,
     pub(crate) onboarding_sphere: Entity<SphereView>,
-    pub(crate) recovery_full_sphere: Entity<SphereView>,
-    pub(crate) recovery_tls_sphere: Entity<SphereView>,
     pub(crate) recovery_toast_sphere: Entity<SphereView>,
-    pub(crate) recovery_banner_sphere: Entity<SphereView>,
-    pub(crate) search_empty_sphere: Entity<SphereView>,
     pub(crate) drawer_lyrics: Entity<LyricsView>,
     pub(crate) expand_lyrics: Entity<LyricsView>,
     pub(crate) scrubber: Entity<ScrubberView>,
@@ -114,8 +110,6 @@ pub(crate) fn create_leaf_views(
             cx,
         ),
         onboarding_sphere: sp("onboarding-sphere", SphereMode::Exploring, 56.0, false, cx),
-        recovery_full_sphere: sp("recovery-full-sphere", SphereMode::Offline, 64.0, false, cx),
-        recovery_tls_sphere: sp("tls-lock-sphere", SphereMode::Locked, 36.0, false, cx),
         recovery_toast_sphere: sp(
             "recovery-toast-sphere",
             SphereMode::Transcoding,
@@ -123,14 +117,6 @@ pub(crate) fn create_leaf_views(
             false,
             cx,
         ),
-        recovery_banner_sphere: sp(
-            "recovery-banner-sphere",
-            SphereMode::Locked,
-            22.0,
-            false,
-            cx,
-        ),
-        search_empty_sphere: sp("search-empty-sphere", SphereMode::Drifting, 40.0, false, cx),
         drawer_lyrics,
         expand_lyrics,
         scrubber: cx.new(|_| ScrubberView::with_on_seek("bar-scrubber", clock, theme, seek_cb)),
@@ -266,30 +252,12 @@ impl TimbreApp {
         } else {
             SphereMode::Exploring
         };
-        let full_mode = self
-            .state
-            .recovery
-            .full_page
-            .as_ref()
-            .map_or(SphereMode::Offline, |f| f.sphere_mode);
-        let tls_mode = self
-            .state
-            .recovery
-            .tls_prompt
-            .as_ref()
-            .map_or(SphereMode::Locked, |p| p.dialog.sphere_mode);
         let toast_mode = self
             .state
             .recovery
             .toast
             .as_ref()
             .map_or(SphereMode::Transcoding, |t| t.sphere_mode);
-        let banner_mode = self
-            .state
-            .recovery
-            .folder_banner
-            .as_ref()
-            .map_or(SphereMode::Locked, |b| b.sphere_mode);
         let toast_animate =
             !reduce && self.state.recovery.toast.is_some() && should_animate_sphere(toast_mode);
         for (entity, mode, animate) in [
@@ -303,11 +271,7 @@ impl TimbreApp {
                 onboarding_mode,
                 !reduce && should_animate_sphere(onboarding_mode),
             ),
-            (&self.recovery_full_sphere, full_mode, false),
-            (&self.recovery_tls_sphere, tls_mode, false),
             (&self.recovery_toast_sphere, toast_mode, toast_animate),
-            (&self.recovery_banner_sphere, banner_mode, false),
-            (&self.search_empty_sphere, SphereMode::Drifting, false),
         ] {
             entity.update(cx, |v, cx| {
                 v.set_state_with_palette(mode, theme, accent_pal, animate, cx);

@@ -2,6 +2,7 @@
 
 pub mod ambient_element;
 pub mod app;
+mod brand_mark;
 #[cfg(feature = "spike")]
 mod chrome_views;
 pub mod failures;

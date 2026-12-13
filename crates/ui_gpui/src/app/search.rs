@@ -9,13 +9,13 @@ use crate::app::search_results::ensure_cached_search;
 use crate::app::state::{SearchFilter, SearchScope};
 use crate::app::surface::{SCROLL_END_PAD_PX, card_page_header};
 use crate::app::widgets::{borderless_icon_button, secondary_button, section_heading, text_tab};
+use crate::brand_mark::brand_mark;
 use crate::icons::{Icon, icon};
 use crate::smooth_scroll::smooth_scroll_div;
 use crate::theme::ThemeTokens;
-use crate::views::cached_fixed;
 use gpui::{
-    AnyElement, AnyView, Background, Context, FontWeight, MouseButton, Window, div, hsla, point,
-    prelude::*, px,
+    AnyElement, Background, Context, FontWeight, MouseButton, Window, div, hsla, point, prelude::*,
+    px,
 };
 use std::time::Instant;
 use timbre_client_kernel::ThemeMode;
@@ -172,7 +172,7 @@ impl TimbreApp {
         box_el.into_any_element()
     }
 
-    pub(crate) fn render_search_idle_card(&self, tokens: &ThemeTokens) -> AnyElement {
+    pub(crate) fn render_search_idle_card(tokens: &ThemeTokens) -> AnyElement {
         div()
             .w_full()
             .pt(px(136.0))
@@ -187,10 +187,7 @@ impl TimbreApp {
                     .h(px(40.0))
                     .flex_shrink_0()
                     .overflow_hidden()
-                    .child(
-                        AnyView::from(self.search_empty_sphere.clone())
-                            .cached(cached_fixed(40.0, 40.0)),
-                    ),
+                    .child(brand_mark(40.0, tokens)),
             )
             .child(
                 div()
@@ -243,7 +240,7 @@ impl TimbreApp {
         row.into_any_element()
     }
 
-    fn render_search_no_match(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
+    fn render_search_no_match(tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
         div()
             .w_full()
             .pt(px(124.0))
@@ -258,10 +255,7 @@ impl TimbreApp {
                     .h(px(40.0))
                     .flex_shrink_0()
                     .overflow_hidden()
-                    .child(
-                        AnyView::from(self.search_empty_sphere.clone())
-                            .cached(cached_fixed(40.0, 40.0)),
-                    ),
+                    .child(brand_mark(40.0, tokens)),
             )
             .child(
                 div()
@@ -296,12 +290,12 @@ impl TimbreApp {
     ) -> AnyElement {
         ensure_cached_search(&mut self.state, trimmed);
         let Some(cached) = self.state.catalog.cached_search.as_ref() else {
-            return self.render_search_no_match(tokens, cx);
+            return Self::render_search_no_match(tokens, cx);
         };
         let hits = &cached.hits;
         let matching_albums = &cached.albums;
         if hits.is_empty() && matching_albums.is_empty() {
-            return self.render_search_no_match(tokens, cx);
+            return Self::render_search_no_match(tokens, cx);
         }
 
         let tracks_only = self.state.search_filter == SearchFilter::Tracks;

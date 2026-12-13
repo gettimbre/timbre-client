@@ -7,9 +7,9 @@ use crate::app::layout::content_card_inner_width;
 use crate::app::motion::LOADING_HINT_DELAY;
 use crate::app::state::{Route, SearchScope};
 use crate::app::widgets::secondary_button;
+use crate::brand_mark::brand_mark;
 use crate::theme::ThemeTokens;
-use crate::views::cached_fixed;
-use gpui::{AnyElement, AnyView, Context, FontWeight, Window, div, hsla, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, Window, div, hsla, prelude::*, px};
 use std::time::Instant;
 use timbre_client_core::source_notes::degraded_caption;
 use timbre_client_kernel::{ProviderHealth, ProviderStatus};
@@ -169,10 +169,7 @@ impl TimbreApp {
                                 .h(px(40.0))
                                 .flex_shrink_0()
                                 .overflow_hidden()
-                                .child(
-                                    AnyView::from(self.search_empty_sphere.clone())
-                                        .cached(cached_fixed(40.0, 40.0)),
-                                ),
+                                .child(brand_mark(40.0, tokens)),
                         )
                         .child(
                             div()

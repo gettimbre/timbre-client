@@ -7,6 +7,7 @@ use crate::app::widgets::{
     borderless_icon_button, popover_shadow, primary_button, primary_icon_button, secondary_button,
     secondary_icon_button,
 };
+use crate::brand_mark::brand_mark;
 use crate::icons::Icon;
 use crate::theme::ThemeTokens;
 use crate::views::cached_fixed;
@@ -72,7 +73,6 @@ fn recovery_action_button(
 
 impl TimbreApp {
     pub(crate) fn render_full_page_recovery(
-        &self,
         full: &FullPageRecovery,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
@@ -107,10 +107,7 @@ impl TimbreApp {
                     .flex_col()
                     .items_center()
                     .gap(px(14.0))
-                    .child(
-                        AnyView::from(self.recovery_full_sphere.clone())
-                            .cached(cached_fixed(64.0, 64.0)),
-                    )
+                    .child(brand_mark(64.0, tokens))
                     .child(
                         div()
                             .text_size(px(19.0))
@@ -233,7 +230,6 @@ impl TimbreApp {
     }
 
     pub(crate) fn render_banner_recovery(
-        &self,
         banner: &BannerRecovery,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
@@ -260,9 +256,7 @@ impl TimbreApp {
             .flex()
             .items_center()
             .gap(px(10.0))
-            .child(
-                AnyView::from(self.recovery_banner_sphere.clone()).cached(cached_fixed(22.0, 22.0)),
-            )
+            .child(brand_mark(22.0, tokens))
             .child(
                 div()
                     .flex_1()

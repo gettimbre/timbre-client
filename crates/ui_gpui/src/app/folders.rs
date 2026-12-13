@@ -21,10 +21,12 @@ impl TimbreApp {
     ) -> impl IntoElement {
         let roots_tabs = self.render_folder_roots_tabs(tokens, cx);
         let page_header = card_page_header("Folders", None, roots_tabs, tokens);
-        let banner = self.state.recovery.folder_banner.as_ref().map(|b| {
-            self.render_banner_recovery(b, tokens, cx)
-                .into_any_element()
-        });
+        let banner = self
+            .state
+            .recovery
+            .folder_banner
+            .as_ref()
+            .map(|b| Self::render_banner_recovery(b, tokens, cx).into_any_element());
         let body = self.render_folders_body(banner, tokens, cx);
 
         div()

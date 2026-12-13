@@ -3,10 +3,10 @@
 use crate::app::TimbreApp;
 use crate::app::state::{PendingTlsPrompt, format_fingerprint_hex};
 use crate::app::widgets::{popover_shadow, primary_icon_button, secondary_button};
+use crate::brand_mark::brand_mark;
 use crate::icons::Icon;
 use crate::theme::ThemeTokens;
-use crate::views::cached_fixed;
-use gpui::{AnyView, Context, div, prelude::*, px};
+use gpui::{Context, div, prelude::*, px};
 use timbre_client_core::RecoveryAction;
 
 impl TimbreApp {
@@ -51,8 +51,7 @@ impl TimbreApp {
                             .items_center()
                             .gap(px(12.0))
                             .child(
-                                AnyView::from(self.recovery_tls_sphere.clone())
-                                    .cached(cached_fixed(36.0, 36.0)),
+                                brand_mark(36.0, tokens),
                             )
                             .child(
                                 div()

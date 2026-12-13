@@ -28,10 +28,6 @@ const POLL_INTERVAL: Duration = Duration::from_millis(180);
 
 impl TimbreApp {
     /// Construct the desktop application view wired to `host`.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one composition root that wires every child view and input"
-    )]
     pub fn new(host: Arc<dyn AppHost>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let ui_prefs = host.load_ui_prefs();
         let theme = ui_prefs.session.theme;
@@ -95,11 +91,7 @@ impl TimbreApp {
             expand_ambient: leaves.expand_ambient,
             brand_sphere: leaves.brand_sphere,
             onboarding_sphere: leaves.onboarding_sphere,
-            recovery_full_sphere: leaves.recovery_full_sphere,
-            recovery_tls_sphere: leaves.recovery_tls_sphere,
             recovery_toast_sphere: leaves.recovery_toast_sphere,
-            recovery_banner_sphere: leaves.recovery_banner_sphere,
-            search_empty_sphere: leaves.search_empty_sphere,
             drawer_lyrics: leaves.drawer_lyrics,
             expand_lyrics: leaves.expand_lyrics,
             scrubber: leaves.scrubber,

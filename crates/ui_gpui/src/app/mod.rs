@@ -151,11 +151,7 @@ pub struct TimbreApp {
     pub(crate) expand_ambient: Entity<AmbientView>,
     pub(crate) brand_sphere: Entity<SphereView>,
     pub(crate) onboarding_sphere: Entity<SphereView>,
-    pub(crate) recovery_full_sphere: Entity<SphereView>,
-    pub(crate) recovery_tls_sphere: Entity<SphereView>,
     pub(crate) recovery_toast_sphere: Entity<SphereView>,
-    pub(crate) recovery_banner_sphere: Entity<SphereView>,
-    pub(crate) search_empty_sphere: Entity<SphereView>,
     pub(crate) drawer_lyrics: Entity<LyricsView>,
     pub(crate) expand_lyrics: Entity<LyricsView>,
     pub(crate) scrubber: Entity<ScrubberView>,
@@ -279,9 +275,7 @@ impl TimbreApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if let Some(full) = self.state.recovery.full_page.as_ref() {
-            return self
-                .render_full_page_recovery(full, tokens, cx)
-                .into_any_element();
+            return Self::render_full_page_recovery(full, tokens, cx).into_any_element();
         }
         match &self.state.route {
             Route::Albums { detail: Some(_) } => self.render_album_detail_stage(window, tokens, cx),
@@ -346,7 +340,7 @@ impl Render for TimbreApp {
                     div()
                         .flex_1()
                         .min_h(px(0.0))
-                        .child(self.render_full_page_recovery(full, &tokens, cx)),
+                        .child(Self::render_full_page_recovery(full, &tokens, cx)),
                 )
                 .into_any_element()
         } else {
