@@ -129,28 +129,59 @@ impl QueueEngine {
         self.bump_generation();
     }
 
-    /// Restore a persisted queue snapshot preserving its exact track order,
-    /// `current_index`, `shuffled` state, and `repeat` mode without re-shuffling.
+    /// Restore a persisted snapshot keeping its visible order, `current_index`,
+    /// `shuffled` state and `repeat` mode; a malformed `original_order` is ignored.
     pub fn restore_queue(
         &mut self,
         tracks: Vec<TrackId>,
         current_index: Option<usize>,
         shuffled: bool,
+        original_order: &[usize],
         repeat: RepeatMode,
     ) {
         self.original.clear();
         self.uid_index.clear();
-        let mut uids = Vec::with_capacity(tracks.len());
-        for (idx, track) in tracks.into_iter().enumerate() {
-            let uid = self.alloc_uid();
-            self.original.push(QueueItem { uid, track });
-            self.uid_index.insert(uid, idx);
-            uids.push(uid);
+        let len = tracks.len();
+        let uids: Vec<u64> = (0..len).map(|_| self.alloc_uid()).collect();
+        let mut seen = vec![false; len];
+        let is_permutation = shuffled
+            && original_order.len() == len
+            && original_order.iter().all(|idx| {
+                seen.get_mut(*idx)
+                    .is_some_and(|s| !std::mem::replace(s, true))
+            });
+        let order: Vec<usize> = if is_permutation {
+            original_order.to_vec()
+        } else {
+            (0..len).collect()
+        };
+        let mut slots: Vec<Option<TrackId>> = tracks.into_iter().map(Some).collect();
+        for visible in order {
+            if let (Some(track), Some(uid)) = (
+                slots.get_mut(visible).and_then(Option::take),
+                uids.get(visible).copied(),
+            ) {
+                self.uid_index.insert(uid, self.original.len());
+                self.original.push(QueueItem { uid, track });
+            }
         }
         self.shuffled_uids = shuffled.then_some(uids);
         self.current_pos = current_index.filter(|idx| *idx < self.original.len());
         self.repeat = repeat;
         self.bump_generation();
+    }
+
+    /// Visible indices listed in original (unshuffled) order; empty when not shuffled.
+    pub fn original_order(&self) -> Vec<usize> {
+        let Some(uids) = &self.shuffled_uids else {
+            return Vec::new();
+        };
+        let visible: HashMap<u64, usize> = uids.iter().enumerate().map(|(i, u)| (*u, i)).collect();
+        let order = self
+            .original
+            .iter()
+            .filter_map(|item| visible.get(&item.uid).copied());
+        order.collect()
     }
 
     /// Enable or disable non-destructive shuffle.

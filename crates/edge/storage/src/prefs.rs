@@ -79,6 +79,8 @@ pub struct ClientPrefsRecord {
     pub position_ms: u64,
     /// Persisted shuffle state.
     pub shuffle: bool,
+    /// `queue` indices in their unshuffled order; empty when not shuffled.
+    pub queue_original_order: Vec<usize>,
     /// Persisted repeat mode (`"off"`, `"all"`, `"one"`).
     pub repeat: String,
     /// Suppress optional UI motion when enabled.
@@ -101,6 +103,7 @@ impl Default for ClientPrefsRecord {
             current_index: None,
             position_ms: 0,
             shuffle: false,
+            queue_original_order: Vec::new(),
             repeat: "off".to_owned(),
             reduce_motion: false,
         }

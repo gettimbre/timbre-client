@@ -309,6 +309,7 @@ impl PlaybackSession {
             current_index: self.queue.current_index(),
             position_ms,
             shuffle: self.queue.is_shuffled(),
+            original_order: self.queue.original_order(),
             repeat: self.queue.repeat_mode(),
             volume: self.volume,
             theme,
@@ -331,6 +332,7 @@ impl PlaybackSession {
             state.queue.clone(),
             state.current_index,
             state.shuffle,
+            &state.original_order,
             state.repeat,
         );
         self.fallback_active = false;

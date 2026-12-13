@@ -87,6 +87,8 @@ pub struct SessionState {
     pub position_ms: u64,
     /// Whether non-destructive shuffle is enabled.
     pub shuffle: bool,
+    /// `queue` indices in their unshuffled order; empty when not shuffled.
+    pub original_order: Vec<usize>,
     /// Repeat mode (`Off`, `All`, `One`).
     pub repeat: RepeatMode,
     /// Linear UI volume in `0.0..=1.0`.
@@ -115,6 +117,7 @@ impl Default for SessionState {
             current_index: None,
             position_ms: 0,
             shuffle: false,
+            original_order: Vec::new(),
             repeat: RepeatMode::Off,
             volume: 0.85,
             theme: ThemeMode::Mono,

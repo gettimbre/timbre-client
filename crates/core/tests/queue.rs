@@ -144,3 +144,28 @@ fn clearing_the_queue_keeps_shuffle_mode_for_the_next_queue() {
     assert_eq!(q.current_track().map(TrackId::as_str), Some("a4"));
     assert_ne!(q.visible_tracks(), album);
 }
+
+#[test]
+fn unshuffle_after_session_restore_returns_the_original_order() {
+    use timbre_client_core::{PlaybackSession, RightTab};
+    use timbre_client_kernel::ThemeMode;
+
+    let album = tracks(&["t1", "t2", "t3", "t4", "t5", "t6"]);
+    let mut session = PlaybackSession::new();
+    session.queue_mut().set_queue(album.clone(), Some(2), 5);
+    session.queue_mut().set_shuffle(true, 1_337);
+    assert_ne!(session.queue().visible_tracks(), album);
+
+    let snap =
+        session.snapshot_session(None, 0, ThemeMode::Mono, true, false, RightTab::Queue, None);
+    let mut restored = PlaybackSession::new();
+    restored.restore_session(&snap, 1);
+    assert_eq!(restored.queue().visible_tracks(), snap.queue);
+
+    restored.queue_mut().set_shuffle(false, 1);
+    assert_eq!(restored.queue().visible_tracks(), album);
+    assert_eq!(
+        restored.queue().current_track().map(TrackId::as_str),
+        Some("t3")
+    );
+}

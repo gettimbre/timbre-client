@@ -35,6 +35,7 @@ pub(crate) fn from_storage(record: ClientPrefsRecord) -> UiPrefs {
         current_index: record.current_index,
         position_ms: record.position_ms,
         shuffle: record.shuffle,
+        original_order: record.queue_original_order,
         repeat: RepeatMode::parse(&record.repeat).unwrap_or(RepeatMode::Off),
         volume: if record.volume.is_finite() {
             record.volume.clamp(0.0, 1.0)
@@ -91,7 +92,36 @@ pub(crate) fn to_storage(prefs: &UiPrefs) -> ClientPrefsRecord {
         current_index: prefs.session.current_index,
         position_ms: prefs.session.position_ms,
         shuffle: prefs.session.shuffle,
+        queue_original_order: prefs.session.original_order.clone(),
         repeat: prefs.session.repeat.as_str().to_owned(),
         reduce_motion: prefs.session.reduce_motion,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{from_storage, to_storage};
+    use timbre_client_core::SessionState;
+    use timbre_client_kernel::TrackId;
+    use timbre_ui_gpui::host::UiPrefs;
+
+    #[test]
+    fn shuffled_queue_round_trips_its_original_order() {
+        let queue = ["t3", "t1", "t2"]
+            .iter()
+            .filter_map(|id| TrackId::new(*id).ok())
+            .collect();
+        let prefs = UiPrefs {
+            servers: Vec::new(),
+            last_server_id: None,
+            session: SessionState {
+                queue,
+                shuffle: true,
+                original_order: vec![1, 2, 0],
+                ..SessionState::default()
+            },
+        };
+        let restored = from_storage(to_storage(&prefs));
+        assert_eq!(restored.session.original_order, vec![1, 2, 0]);
     }
 }
