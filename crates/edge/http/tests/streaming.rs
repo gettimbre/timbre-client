@@ -70,6 +70,8 @@ fn spawn_stream_server(rt: &tokio::runtime::Handle) -> SocketAddr {
     })
 }
 
+static LARGE_ERROR_PAGE: [u8; 200 * 1024] = [b'x'; 200 * 1024];
+
 fn route(req: &hyper::Request<Incoming>) -> Response<ChannelBody> {
     match req.uri().path() {
         "/chunks" => {
@@ -104,6 +106,11 @@ fn route(req: &hyper::Request<Incoming>) -> Response<ChannelBody> {
             .body(body_from_bytes(
                 br#"{"error":{"code":"stream.client_drm","message":"drm"}}"#,
             ))
+            .unwrap(),
+        "/proxy-401" => Response::builder()
+            .status(StatusCode::UNAUTHORIZED)
+            .header("content-type", "text/html")
+            .body(body_from_bytes(&LARGE_ERROR_PAGE))
             .unwrap(),
         _ => Response::builder()
             .status(StatusCode::NOT_FOUND)
@@ -253,4 +260,27 @@ fn incremental_stream_enforces_idle_timeout_and_mid_stream_cancellation() {
         rx3.recv_timeout(Duration::from_secs(1)),
         Err(mpsc::RecvTimeoutError::Disconnected)
     ));
+}
+
+#[test]
+fn oversized_error_body_keeps_the_status() {
+    let client = HttpClient::new(HttpClientConfig::default()).unwrap();
+    let addr = spawn_stream_server(&client.runtime_handle());
+    let called = Arc::new(Mutex::new(false));
+    let resp = client
+        .open_stream_blocking(
+            req(&format!("http://{addr}/proxy-401")),
+            Duration::from_secs(5),
+            Arc::new(|| false),
+            Box::new(UnusedConsumer(Arc::clone(&called))),
+        )
+        .unwrap();
+    match resp {
+        StreamResponse::Error(resp) => {
+            assert_eq!(resp.status, 401);
+            assert!(!resp.body.is_empty() && resp.body.len() <= 64 * 1024);
+        }
+        StreamResponse::Opened { .. } => panic!("401 must return StreamResponse::Error"),
+    }
+    assert!(!*called.lock().unwrap());
 }

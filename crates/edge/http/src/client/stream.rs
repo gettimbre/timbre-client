@@ -1,7 +1,7 @@
 //! Incremental HTTP response body streaming with per-chunk idle timeout and cancellation.
 
 use super::pool::H1Lease;
-use super::wire::{build_hyper_request, collect_capped_body, map_hyper_err, resolve_target};
+use super::wire::{build_hyper_request, map_hyper_err, resolve_target};
 use super::{HttpClient, HttpRequest, HttpResponse, HttpTransport};
 use crate::events::failures;
 use http::{HeaderMap, Method};
@@ -142,13 +142,14 @@ async fn open_stream_async(
     let status = dispatched.response.status().as_u16();
     let headers = dispatched.response.headers().clone();
     if !(200..300).contains(&status) {
-        let err_body = tokio::time::timeout(
+        let (err_body, complete) = tokio::time::timeout(
             header_timeout,
-            collect_capped_body(dispatched.response.into_body(), MAX_ERROR_BODY_BYTES),
+            collect_error_body(dispatched.response.into_body()),
         )
         .await
         .map_err(|_| timeout_failure())??;
-        if let Some(lease) = dispatched.h1_lease {
+        // A truncated body leaves unread bytes on the HTTP/1.1 connection.
+        if let Some(lease) = dispatched.h1_lease.filter(|_| complete) {
             transport.pool.return_h1_lease(lease);
         }
         return Ok(StreamResponse::Error(HttpResponse {
@@ -236,4 +237,21 @@ fn timeout_failure() -> Box<ClientFailure> {
         RecoveryKind::ServerUnreachable,
         "HTTP request timed out.",
     ))
+}
+
+/// Collects at most [`MAX_ERROR_BODY_BYTES`] of an error body; an error page
+/// from a proxy may be larger, and its status still has to reach the caller.
+async fn collect_error_body(mut body: hyper::body::Incoming) -> Fallible<(bytes::Bytes, bool)> {
+    let mut buf = Vec::new();
+    while let Some(frame) = body.frame().await {
+        let frame = frame.map_err(|err| map_hyper_err(&err))?;
+        if let Some(chunk) = frame.data_ref() {
+            let room = MAX_ERROR_BODY_BYTES.saturating_sub(buf.len());
+            buf.extend_from_slice(chunk.get(..room.min(chunk.len())).unwrap_or_default());
+            if chunk.len() > room {
+                return Ok((bytes::Bytes::from(buf), false));
+            }
+        }
+    }
+    Ok((bytes::Bytes::from(buf), true))
 }
