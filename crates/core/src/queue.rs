@@ -122,7 +122,8 @@ impl QueueEngine {
         }
         self.shuffled_uids = None;
         self.current_pos = start_index.filter(|idx| *idx < self.original.len());
-        if was_shuffled && !self.original.is_empty() {
+        // An empty queue stays shuffled so the mode carries over to the next one.
+        if was_shuffled {
             self.apply_shuffle(shuffle_seed);
         }
         self.bump_generation();

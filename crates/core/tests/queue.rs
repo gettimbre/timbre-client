@@ -128,3 +128,19 @@ fn shuffled_queue_mutations_keep_uid_lookup_and_unshuffle_exact() {
     assert_eq!(q.current_track().map(TrackId::as_str), Some("t2"));
     assert!(restored.iter().any(|id| id.as_str() == "next"));
 }
+
+#[test]
+fn clearing_the_queue_keeps_shuffle_mode_for_the_next_queue() {
+    let mut q = QueueEngine::new();
+    q.set_queue(tracks(&["t1", "t2", "t3"]), Some(0), 7);
+    q.set_shuffle(true, 7);
+
+    q.set_queue(Vec::new(), None, 1);
+    assert!(q.is_shuffled());
+
+    let album = tracks(&["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8"]);
+    q.set_queue(album.clone(), Some(3), 11);
+    assert!(q.is_shuffled());
+    assert_eq!(q.current_track().map(TrackId::as_str), Some("a4"));
+    assert_ne!(q.visible_tracks(), album);
+}
