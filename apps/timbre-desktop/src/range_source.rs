@@ -157,6 +157,14 @@ impl RandomAccessMedia for HttpRangeMediaSource {
 
         // Handle 200 OK full payload gracefully when chunk_start > 0; reject mismatched 206 starts.
         if fetched.content_range_start == 0 && chunk_start > 0 {
+            // A full body that stops before this chunk is a different (replaced)
+            // file; caching the empty slice would read as EOF mid-track.
+            if u64::try_from(fetched.data.len()).map_or(true, |len| len <= chunk_end) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "HTTP 200 body does not cover the requested range",
+                ));
+            }
             let start_u = usize::try_from(chunk_start).unwrap_or(fetched.data.len());
             let end_u = usize::try_from(chunk_end.saturating_add(1))
                 .unwrap_or(fetched.data.len())
@@ -247,5 +255,47 @@ mod tests {
             elapsed < Duration::from_secs(1),
             "cancel must abort stalled range read in < 1s (took {elapsed:?})"
         );
+    }
+
+    #[test]
+    fn short_full_body_answer_fails_instead_of_ending_the_track() {
+        use std::io::{Read, Write};
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock listener");
+        let addr = listener.local_addr().expect("local addr");
+        let server_thread = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut req = [0_u8; 4096];
+                let _ = stream.read(&mut req);
+                let body = vec![7_u8; 1000];
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(&body);
+            }
+        });
+
+        let http = Arc::new(HttpClient::new(HttpClientConfig::default()).expect("http client"));
+        let backend = Arc::new(
+            TimbreApiBackend::new(
+                http,
+                TimbreApiConfig::new(format!("http://{addr}"), AuthCredential::None),
+            )
+            .expect("backend"),
+        );
+        let src = HttpRangeMediaSource::new(
+            backend,
+            TrackId::new("tr-replaced").expect("track id"),
+            1_048_576,
+            Arc::new(NoopLogger),
+        );
+        let token = AbortToken::new(Arc::new(AtomicU64::new(1)), 1);
+        let mut buf = [0_u8; 64];
+        let res = src.read_at(300 * 1024, &mut buf, &token);
+        let _ = server_thread.join();
+
+        let err = res.expect_err("a body that does not cover the range must not read as EOF");
+        assert_eq!(err.kind(), ErrorKind::InvalidData);
     }
 }
