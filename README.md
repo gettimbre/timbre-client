@@ -97,7 +97,9 @@ irm -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } https://raw.githubuserc
 
 The installers take the latest release, or the tag in `TIMBRE_VERSION`, and check the archive against the release's `SHA256SUMS.txt`, aborting on a mismatch. They put `timbre-desktop` in `$HOME/.local/bin` or `%LOCALAPPDATA%\timbre\bin`, or in `TIMBRE_INSTALL_DIR` when it is set. The Windows installer adds that directory to the user PATH when it is missing there; the shell installer prints the line to add.
 
-Release archives hold the bare binary plus `LICENSE` and `README.md`; macOS gets no app bundle. The Linux binary is built on the current Ubuntu runner and loads the same ALSA, Fontconfig, Vulkan, Wayland, XCB and `libxkbcommon` libraries at run time that the build needs as headers.
+The Windows installer also creates the Start Menu shortcut `Timbre.lnk`; on Linux the shell installer writes `~/.local/share/applications/timbre.desktop` with the icon at `~/.local/share/icons/hicolor/256x256/apps/timbre.png` (under `XDG_DATA_HOME` when it is set). `TIMBRE_NO_SHORTCUT=1` skips both, as does `-NoShortcut` when `install.ps1` runs as a file.
+
+Release archives hold the bare binary plus `LICENSE` and `README.md`, and the Linux archive also the 256 px icon `timbre.png`; macOS gets no app bundle. The Linux binary is built on the current Ubuntu runner and loads the same ALSA, Fontconfig, Vulkan, Wayland, XCB and `libxkbcommon` libraries at run time that the build needs as headers.
 
 ---
 

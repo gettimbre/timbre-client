@@ -12,8 +12,16 @@
 # $env:TIMBRE_BASE_URL  a directory holding the archives and SHA256SUMS.txt, used
 #                       instead of the release downloads; for testing this script
 #                       against a local copy
+# $env:TIMBRE_NO_SHORTCUT
+#                       set to 1 to skip the Start Menu shortcut, same as
+#                       -NoShortcut, which `irm | iex` cannot pass
 #
-# The install directory is added to the user PATH when it is not there yet.
+# The install directory is added to the user PATH when it is not there yet, and
+# %APPDATA%\Microsoft\Windows\Start Menu\Programs\Timbre.lnk points at the binary.
+# To pass -NoShortcut to the piped script:
+#
+#   & ([scriptblock]::Create((irm -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } https://raw.githubusercontent.com/gettimbre/timbre-client/main/install.ps1))) -NoShortcut
+param([switch]$NoShortcut)
 
 # Under `iex` an `exit` would close the caller's shell, so failures throw.
 & {
@@ -151,5 +159,28 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
         [void][TimbreInstall.Env]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$result)
         $env:Path = "$env:Path;$dir"
         Write-Host "Added $dir to the user PATH; terminals opened from now on will find timbre-desktop"
+    }
+
+    if ($NoShortcut -or $env:TIMBRE_NO_SHORTCUT -in @('1', 'true', 'yes')) {
+        Write-Host 'Skipped the Start Menu shortcut'
+    } else {
+        # The binary is already in place, so a broken shortcut only warns.
+        try {
+            $exePath = Join-Path $dir 'timbre-desktop.exe'
+            $programs = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
+            New-Item -ItemType Directory -Force -Path $programs | Out-Null
+            $lnkPath = Join-Path $programs 'Timbre.lnk'
+            $shell = New-Object -ComObject WScript.Shell
+            $lnk = $shell.CreateShortcut($lnkPath)
+            $lnk.TargetPath = $exePath
+            $lnk.WorkingDirectory = $dir
+            $lnk.IconLocation = "$exePath,0"
+            $lnk.Description = 'Timbre'
+            $lnk.Save()
+            [void][Runtime.InteropServices.Marshal]::ReleaseComObject($shell)
+            Write-Host "Added the Start Menu shortcut $lnkPath"
+        } catch {
+            Write-Warning "timbre install: could not create the Start Menu shortcut ($_)"
+        }
     }
 }

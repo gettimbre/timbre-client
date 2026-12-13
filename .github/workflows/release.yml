@@ -69,10 +69,14 @@ jobs:
         run: |
           mkdir -p stage dist
           cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" LICENSE README.md stage/
+          # install.sh puts this icon behind the Linux launcher entry.
+          if [ "$RUNNER_OS" = Linux ]; then
+            cp apps/timbre-desktop/assets/timbre.png stage/
+          fi
           if [ "${{ matrix.ext }}" = zip ]; then
             (cd stage && 7z a -tzip "../dist/$STEM.zip" ./* > /dev/null)
           else
-            tar -czf "dist/$STEM.tar.gz" -C stage "${{ matrix.bin }}" LICENSE README.md
+            (cd stage && tar -czf "../dist/$STEM.tar.gz" *)
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

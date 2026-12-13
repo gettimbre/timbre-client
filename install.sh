@@ -13,6 +13,11 @@
 # TIMBRE_BASE_URL    a directory holding the archives and SHA256SUMS.txt, used
 #                    instead of the release downloads; for testing this script
 #                    against a local copy
+# TIMBRE_NO_SHORTCUT set to 1 to skip the Linux launcher entry
+#
+# On Linux the launcher entry goes to $XDG_DATA_HOME/applications/timbre.desktop
+# and its icon to $XDG_DATA_HOME/icons/hicolor/256x256/apps/timbre.png
+# (XDG_DATA_HOME defaults to $HOME/.local/share).
 
 set -eu
 
@@ -137,8 +142,47 @@ chmod 755 "$dir/.timbre-desktop.new"
 mv -f "$dir/.timbre-desktop.new" "$dir/timbre-desktop"
 printf 'Installed %s\n' "$dir/timbre-desktop"
 
+# desktop_exec PATH: PATH as a quoted Exec argument of the desktop entry spec.
+desktop_exec() {
+    printf '"%s"' "$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/["`$]/\\&/g' -e 's/%/%%/g')"
+}
+
+case "$os:${TIMBRE_NO_SHORTCUT:-}" in
+    Linux:1 | Linux:true | Linux:yes) printf 'Skipped the launcher entry\n' ;;
+    Linux:*)
+        data=${XDG_DATA_HOME:-$HOME/.local/share}
+        # Archives up to v0.1.1 carry no icon; the entry then shows a generic one.
+        if [ -f "$tmp/unpacked/timbre.png" ]; then
+            mkdir -p "$data/icons/hicolor/256x256/apps"
+            cp "$tmp/unpacked/timbre.png" "$data/icons/hicolor/256x256/apps/timbre.png"
+            chmod 644 "$data/icons/hicolor/256x256/apps/timbre.png"
+            # Icon theme caches notice a new icon by the theme directory's mtime.
+            touch "$data/icons/hicolor" 2>/dev/null || true
+        fi
+        mkdir -p "$data/applications"
+        cat >"$data/applications/.timbre.desktop.new" <<ENTRY
+[Desktop Entry]
+Type=Application
+Name=Timbre
+GenericName=Music Player
+Comment=Desktop client for a Timbre music server
+Exec=$(desktop_exec "$dir/timbre-desktop")
+Icon=timbre
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+Keywords=music;player;audio;
+StartupWMClass=app.timbre.desktop
+ENTRY
+        mv -f "$data/applications/.timbre.desktop.new" "$data/applications/timbre.desktop"
+        if command -v update-desktop-database >/dev/null 2>&1; then
+            update-desktop-database "$data/applications" >/dev/null 2>&1 || true
+        fi
+        printf 'Added the launcher entry %s\n' "$data/applications/timbre.desktop"
+        ;;
+esac
+
+# shellcheck disable=SC2016 # $PATH is printed for the user to paste.
 case ":$PATH:" in
     *":$dir:"*) ;;
-    # shellcheck disable=SC2016 # $PATH is printed for the user to paste.
     *) printf '%s is not on PATH; add it, e.g.:\n  export PATH="%s:$PATH"\n' "$dir" "$dir" ;;
 esac
