@@ -45,16 +45,22 @@ entry-checked zip and tar.gz reading, package-manager detection, and the
   `Caskroom`, `HOMEBREW_PREFIX`) and shares its rules and vectors with the
   server's `InstallKind::classify`; change both together.
 - The swap holds `<exe>.update.lock` throughout, stages under a unique
-  `<exe>.<pid>-<nanos>.new` that carries the current file's owner, mode
-  (Unix) and access list (Windows), and refuses when that copy fails. On
-  Unix the target is hard-linked to `.old` and the staged file renamed over
-  it, so the target never goes missing; on Windows it is renamed aside
-  first, and a missing target next to an `.old` is restored before the next
-  swap. A locked earlier `.old` is parked under a unique name.
-  `remove_stale` deletes leftovers at start-up unless an update holds the
-  lock.
+  `<exe>.<pid>-<nanos>.new` that carries the current file's owner and mode
+  on Unix, and refuses when that copy fails. On Unix the target is
+  hard-linked to `.old` and the staged file renamed over it, so the target
+  never goes missing; on Windows it is renamed aside first, and a missing
+  target is restored from the newest `.old` or `.<n>.old` before the next
+  swap and at start-up. A locked earlier `.old` is parked under a unique
+  name. `remove_stale` deletes leftovers at start-up unless an update holds
+  the lock.
 - Automatic checks run at most once per 24 h and never when
   `TIMBRE_NO_UPDATE_CHECK` is set or the user turned them off.
+
+## Open items
+
+- Windows: the staged file gets the access list inherited from its
+  directory, so a custom DACL set on `timbre-desktop.exe` is not preserved
+  across an update. Same open item as the server's release swap.
 
 ## Failures
 

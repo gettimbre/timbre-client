@@ -66,7 +66,49 @@ fn write_staged(path: &Path, bytes: &[u8], current: &Path) -> std::io::Result<()
         .open(path)?;
     file.write_all(bytes)?;
     file.sync_all()?;
-    owner::copy_owner(current, path, &file)
+    owner::copy_owner(current, &file)
+}
+
+/// `<exe>.old` or a parked `<exe>.<n>.old`.
+fn is_old_copy(exe_name: &str, candidate: &str) -> bool {
+    candidate
+        .strip_prefix(exe_name)
+        .and_then(|rest| rest.strip_prefix('.'))
+        .and_then(|rest| rest.strip_suffix("old"))
+        .is_some_and(|middle| {
+            middle.is_empty()
+                || middle
+                    .strip_suffix('.')
+                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        })
+}
+
+/// When `exe` is gone but `.old` copies are next to it (a swap stopped
+/// between its two renames), rename the newest one back.
+fn restore_missing(exe: &Path) -> std::io::Result<()> {
+    if fs::symlink_metadata(exe).is_ok() {
+        return Ok(());
+    }
+    let (Some(dir), Some(name)) = (exe.parent(), exe.file_name().and_then(|n| n.to_str())) else {
+        return Ok(());
+    };
+    let newest = fs::read_dir(dir)?
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|n| is_old_copy(name, n))
+        })
+        .filter_map(|entry| {
+            let meta = entry.metadata().ok().filter(fs::Metadata::is_file)?;
+            Some((meta.modified().ok()?, entry.path()))
+        })
+        .max_by_key(|(modified, _)| *modified);
+    match newest {
+        Some((_, old)) => fs::rename(old, exe),
+        None => Ok(()),
+    }
 }
 
 /// Put `bytes` in place of `exe`, keeping the previous file as `<exe>.old`.
@@ -74,7 +116,8 @@ fn write_staged(path: &Path, bytes: &[u8], current: &Path) -> std::io::Result<()
 /// On Unix the target is hard-linked to `.old` and the staged file renamed
 /// over it, so `exe` always exists. Windows cannot rename over a running
 /// executable, so there `exe` is missing between the two renames; a missing
-/// `exe` next to an `.old` is restored before the next swap.
+/// `exe` is restored from the newest `.old` before the next swap and at
+/// start-up.
 ///
 /// # Errors
 /// Returns `update.install_failed`; on a failed final rename the previous
@@ -82,9 +125,7 @@ fn write_staged(path: &Path, bytes: &[u8], current: &Path) -> std::io::Result<()
 pub fn swap_executable(exe: &Path, bytes: &[u8]) -> Fallible {
     let _lock = lock(exe)?;
     let old = sibling(exe, ".old");
-    if !exe.exists() && old.is_file() {
-        fs::rename(&old, exe).map_err(|err| failed("restore .old", &err))?;
-    }
+    restore_missing(exe).map_err(|err| failed("restore .old", &err))?;
     let staged = sibling(exe, &format!(".{}-{}.new", std::process::id(), nanos()));
     if let Err(err) = write_staged(&staged, bytes, exe) {
         let _ = fs::remove_file(&staged);
@@ -118,13 +159,17 @@ pub fn swap_executable(exe: &Path, bytes: &[u8]) -> Fallible {
     Ok(())
 }
 
-/// Remove `<exe>.old`, `<exe>.<n>.old`, and `<exe>.<id>.new` leftovers next
-/// to `exe`, returning how many went away. Files still locked stay for
-/// later, and nothing is removed while another update holds the lock.
+/// Put back an `exe` an interrupted swap left missing, then remove
+/// `<exe>.old`, `<exe>.<n>.old`, and `<exe>.<id>.new` leftovers next to
+/// `exe`, returning how many went away. Files still locked stay for later,
+/// and nothing is touched while another update holds the lock.
 pub fn remove_stale(exe: &Path) -> usize {
     let Ok(_lock) = lock(exe) else {
         return 0;
     };
+    if restore_missing(exe).is_err() {
+        return 0;
+    }
     let (Some(dir), Some(name)) = (exe.parent(), exe.file_name().and_then(|n| n.to_str())) else {
         return 0;
     };

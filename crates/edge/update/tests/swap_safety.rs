@@ -1,6 +1,5 @@
 //! The swap holds a lock, stages under a name of its own, recovers from a
-//! swap cut short, and hands the new file the old one's owner, mode and
-//! access list.
+//! swap cut short, and hands the new file the old one's owner and mode.
 
 #![expect(
     clippy::unwrap_used,
@@ -137,47 +136,21 @@ fn the_target_never_disappears_and_keeps_its_mode() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-#[cfg(windows)]
-fn access_sddl(path: &Path) -> String {
-    let root = std::env::var_os("SystemRoot").unwrap();
-    let out = std::process::Command::new(
-        Path::new(&root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
-    )
-    .args([
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        "[IO.File]::GetAccessControl($env:SDDL_PATH, 'Access').GetSecurityDescriptorSddlForm('Access')",
-    ])
-    .env("SDDL_PATH", path)
-    .env_remove("PSModulePath")
-    .output()
-    .unwrap();
-    assert!(out.status.success());
-    String::from_utf8(out.stdout).unwrap().trim().to_owned()
-}
-
-#[cfg(windows)]
 #[test]
-fn an_explicit_access_list_survives_the_swap() {
-    let dir = common::temp_dir("acl");
+fn a_missing_target_comes_back_from_the_newest_old_copy() {
+    let dir = common::temp_dir("newest");
     let exe = exe_in(&dir);
-    let root = std::env::var_os("SystemRoot").unwrap();
-    let user = std::env::var("USERNAME").unwrap();
-    let status = std::process::Command::new(Path::new(&root).join(r"System32\icacls.exe"))
-        .arg(&exe)
-        .args(["/inheritance:r", "/grant:r"])
-        .arg(format!("{user}:F"))
-        .args(["/grant:r", "*S-1-5-32-545:(RX)"])
-        .stdout(std::process::Stdio::null())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    let before = access_sddl(&exe);
-    assert!(before.starts_with("D:P"), "{before}");
+    fs::remove_file(&exe).unwrap();
+    let older = dir.join("timbre-desktop.exe.old");
+    fs::write(&older, b"OLDER BUILD").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    fs::write(dir.join("timbre-desktop.exe.123.old"), b"NEWER BUILD").unwrap();
 
-    swap_executable(&exe, b"NEW BUILD").unwrap();
-    assert_eq!(fs::read(&exe).unwrap(), b"NEW BUILD");
-    assert_eq!(access_sddl(&exe), before);
+    assert_eq!(remove_stale(&exe), 1, "only the older copy goes away");
+    assert_eq!(fs::read(&exe).unwrap(), b"NEWER BUILD");
+    assert_eq!(
+        names(&dir),
+        ["timbre-desktop.exe", "timbre-desktop.exe.update.lock"]
+    );
     fs::remove_dir_all(dir).unwrap();
 }
