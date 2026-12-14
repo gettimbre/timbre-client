@@ -1,13 +1,11 @@
 #!/bin/sh
-# Install a prebuilt Timbre desktop client on Linux x86_64 or macOS arm64.
-# The repository is private, so the script itself needs a token too:
+# Install a prebuilt Timbre desktop client on Linux x86_64 or macOS arm64:
 #
-#   curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
-#     https://raw.githubusercontent.com/gettimbre/timbre-client/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/gettimbre/timbre-client/main/install.sh | sh
 #
 # GITHUB_TOKEN, GH_TOKEN
-#                    a token with read access to gettimbre/timbre-client; without
-#                    one an authenticated `gh` CLI is used when present
+#                    optional; only sent to the GitHub API, to lift its
+#                    anonymous rate limit when looking up the latest release
 # TIMBRE_VERSION     release tag to install (default: the latest release)
 # TIMBRE_INSTALL_DIR where the binary goes (default: $HOME/.local/bin)
 # TIMBRE_BASE_URL    a directory holding the archives and SHA256SUMS.txt, used
@@ -27,10 +25,6 @@ api=https://api.github.com/repos/$repo
 fail() {
     printf 'timbre install: %s\n' "$*" >&2
     exit 1
-}
-
-unauthorized() {
-    fail "GitHub answered $1 for $2: the release does not exist or the request is not authorized. $repo is private: set GITHUB_TOKEN or GH_TOKEN to a token with read access to it, or sign in with \`gh auth login\`"
 }
 
 os=$(uname -s)
@@ -56,67 +50,48 @@ else
 fi
 
 token=${GITHUB_TOKEN:-${GH_TOKEN:-}}
-use_gh=0
-if [ -z "$token" ] && command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
-    use_gh=1
-fi
 
 tmp=$(mktemp -d 2>/dev/null || mktemp -d -t timbre)
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
-# get URL OUT [ACCEPT]: download with the token when there is one; 401, 403 and
-# 404 get the token hint, since GitHub answers 404 for a private repository.
 get() {
-    if [ -n "$token" ]; then
-        code=$(curl -sSL -o "$2" -w '%{http_code}' -H "Accept: ${3:-*/*}" -H "Authorization: Bearer $token" "$1") || code=000
-    else
-        code=$(curl -sSL -o "$2" -w '%{http_code}' -H "Accept: ${3:-*/*}" "$1") || code=000
-    fi
+    code=$(curl -sSL -o "$2" -w '%{http_code}' "$1") || code=000
     case "$code" in
         2??) ;;
-        401 | 403 | 404) unauthorized "$code" "$1" ;;
+        404) fail "$1 does not exist (HTTP 404); check TIMBRE_VERSION" ;;
         *) fail "could not download $1 (HTTP $code)" ;;
     esac
 }
 
-# release PATH: the release answer for latest or tags/<tag>, into release.json.
-release() {
-    if [ "$use_gh" = 1 ]; then
-        gh api "repos/$repo/releases/$1" >"$tmp/release.json" || fail "gh api repos/$repo/releases/$1 failed"
+# latest_tag: the tag of the latest release. The API answer can hit the
+# anonymous rate limit, so the redirect of /releases/latest is the fallback.
+latest_tag() {
+    if [ -n "$token" ]; then
+        code=$(curl -sL -o "$tmp/release.json" -w '%{http_code}' -H 'Accept: application/vnd.github+json' \
+            -H "Authorization: Bearer $token" "$api/releases/latest") || code=000
     else
-        get "$api/releases/$1" "$tmp/release.json" application/vnd.github+json
+        code=$(curl -sL -o "$tmp/release.json" -w '%{http_code}' -H 'Accept: application/vnd.github+json' \
+            "$api/releases/latest") || code=000
     fi
+    case "$code" in
+        2??) tr ',' '\n' <"$tmp/release.json" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1 ;;
+        *)
+            url=$(curl -sSIL -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest") || url=
+            case "$url" in */releases/tag/*) printf '%s\n' "${url##*/}" ;; esac
+            ;;
+    esac
 }
 
 version=${TIMBRE_VERSION:-}
 case "$version" in "" | v*) ;; *) version=v$version ;; esac
 if [ -z "$version" ]; then
-    release latest
-    version=$(tr ',' '\n' <"$tmp/release.json" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)
-    [ -n "$version" ] || fail "no tag_name in the latest release answer"
-elif [ -z "${TIMBRE_BASE_URL:-}" ] && [ "$use_gh" = 0 ]; then
-    release "tags/$version"
+    version=$(latest_tag)
+    [ -n "$version" ] || fail "could not find the latest release of $repo"
 fi
 
-# Assets of a private release download only from their API URL; in the release
-# answer each asset's "url" comes before its "name".
-asset_url() {
-    tr ',' '\n' <"$tmp/release.json" | awk -v want="$1" '
-        /"url": *"[^"]*\/releases\/assets\/[0-9]+"/ { u = $0; sub(/.*"url": *"/, "", u); sub(/".*/, "", u); next }
-        /"name": *"/ { n = $0; sub(/.*"name": *"/, "", n); sub(/".*/, "", n); if (n == want && u != "") { print u; exit } }'
-}
-
+base=${TIMBRE_BASE_URL:-https://github.com/$repo/releases/download/$version}
 fetch() {
-    if [ -n "${TIMBRE_BASE_URL:-}" ]; then
-        get "$TIMBRE_BASE_URL/$1" "$tmp/$1"
-    elif [ "$use_gh" = 1 ]; then
-        gh release download "$version" --repo "$repo" --pattern "$1" --dir "$tmp" --clobber ||
-            fail "gh release download $version $1 failed"
-    else
-        url=$(asset_url "$1")
-        [ -n "$url" ] || fail "release $version has no asset $1"
-        get "$url" "$tmp/$1" application/octet-stream
-    fi
+    get "$base/$1" "$tmp/$1"
 }
 
 archive="timbre-desktop-$version-$target.tar.gz"

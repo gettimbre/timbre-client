@@ -1,11 +1,10 @@
-# Install a prebuilt Timbre desktop client on Windows x64 (PowerShell 5.1 or 7).
-# The repository is private, so the script itself needs a token too:
+# Install a prebuilt Timbre desktop client on Windows x64 (PowerShell 5.1 or 7):
 #
-#   irm -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } https://raw.githubusercontent.com/gettimbre/timbre-client/main/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/gettimbre/timbre-client/main/install.ps1 | iex
 #
 # $env:GITHUB_TOKEN, $env:GH_TOKEN
-#                       a token with read access to gettimbre/timbre-client;
-#                       without one an authenticated `gh` CLI is used when present
+#                       optional; only sent to the GitHub API, to lift its
+#                       anonymous rate limit when looking up the latest release
 # $env:TIMBRE_VERSION   release tag to install (default: the latest release)
 # $env:TIMBRE_INSTALL_DIR
 #                       where the binary goes (default: $env:LOCALAPPDATA\timbre\bin)
@@ -20,7 +19,7 @@
 # %APPDATA%\Microsoft\Windows\Start Menu\Programs\Timbre.lnk points at the binary.
 # To pass -NoShortcut to the piped script:
 #
-#   & ([scriptblock]::Create((irm -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } https://raw.githubusercontent.com/gettimbre/timbre-client/main/install.ps1))) -NoShortcut
+#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/gettimbre/timbre-client/main/install.ps1))) -NoShortcut
 param([switch]$NoShortcut)
 
 # Under `iex` an `exit` would close the caller's shell, so failures throw.
@@ -41,68 +40,56 @@ param([switch]$NoShortcut)
 
     $token = $env:GITHUB_TOKEN
     if (-not $token) { $token = $env:GH_TOKEN }
-    $useGh = $false
-    if (-not $token -and (Get-Command gh -ErrorAction SilentlyContinue)) {
-        & gh auth status *> $null
-        $useGh = ($LASTEXITCODE -eq 0)
-    }
 
-    # GitHub answers 404 for a private repository without a token, so 401, 403
-    # and 404 all get the token hint.
-    function Get-Url([string]$Uri, [string]$OutFile, [string]$Accept = '*/*') {
-        $headers = @{ Accept = $Accept }
-        if ($token) { $headers.Authorization = "Bearer $token" }
+    function Get-Url([string]$Uri, [string]$OutFile) {
         try {
-            Invoke-WebRequest -UseBasicParsing -Uri $Uri -Headers $headers -OutFile $OutFile
+            Invoke-WebRequest -UseBasicParsing -Uri $Uri -OutFile $OutFile
         } catch {
             $code = 0
             if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode }
-            if ($code -eq 401 -or $code -eq 403 -or $code -eq 404) {
-                throw ("timbre install: GitHub answered $code for ${Uri}: the release does not exist or the request is not authorized. " +
-                    "$repo is private: set `$env:GITHUB_TOKEN or `$env:GH_TOKEN to a token with read access to it, or sign in with ``gh auth login``")
-            }
+            if ($code -eq 404) { throw "timbre install: $Uri does not exist (HTTP 404); check `$env:TIMBRE_VERSION" }
             throw "timbre install: could not download $Uri ($_)"
         }
+    }
+
+    # The API answer can hit the anonymous rate limit, so the redirect of
+    # /releases/latest is the fallback.
+    function Get-LatestTag {
+        $headers = @{ Accept = 'application/vnd.github+json' }
+        if ($token) { $headers.Authorization = "Bearer $token" }
+        try {
+            $tag = (Invoke-RestMethod -UseBasicParsing -Uri "$api/releases/latest" -Headers $headers).tag_name
+            if ($tag) { return $tag }
+        } catch {
+            Write-Verbose "GitHub API lookup failed ($_); trying the releases/latest redirect"
+        }
+        try {
+            $answer = Invoke-WebRequest -UseBasicParsing -Method Head -Uri "https://github.com/$repo/releases/latest"
+            # 5.1 keeps the final address on the response, 7 on the request.
+            $final = if ($answer.BaseResponse.ResponseUri) { $answer.BaseResponse.ResponseUri } else { $answer.BaseResponse.RequestMessage.RequestUri }
+            $path = [string]$final.AbsolutePath
+            if ($path -match '/releases/tag/([^/]+)$') { return $Matches[1] }
+        } catch {
+            Write-Verbose "releases/latest redirect failed ($_)"
+        }
+        return $null
     }
 
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ("timbre-install-" + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $tmp | Out-Null
     try {
-        function Get-Release([string]$Path) {
-            if ($useGh) {
-                $json = & gh api "repos/$repo/releases/$Path"
-                if ($LASTEXITCODE -ne 0) { throw "timbre install: gh api repos/$repo/releases/$Path failed" }
-                return ($json | Out-String | ConvertFrom-Json)
-            }
-            $file = Join-Path $tmp 'release.json'
-            Get-Url "$api/releases/$Path" $file 'application/vnd.github+json'
-            return (Get-Content -Raw -Encoding UTF8 -LiteralPath $file | ConvertFrom-Json)
-        }
-
         $version = $env:TIMBRE_VERSION
         if ($version -and -not $version.StartsWith('v')) { $version = "v$version" }
-        $release = $null
         if (-not $version) {
-            $release = Get-Release 'latest'
-            $version = $release.tag_name
-            if (-not $version) { throw 'timbre install: no tag_name in the latest release answer' }
-        } elseif (-not $env:TIMBRE_BASE_URL -and -not $useGh) {
-            $release = Get-Release "tags/$version"
+            $version = Get-LatestTag
+            if (-not $version) { throw "timbre install: could not find the latest release of $repo" }
         }
+        $base = $env:TIMBRE_BASE_URL
+        if (-not $base) { $base = "https://github.com/$repo/releases/download/$version" }
 
         function Get-Asset([string]$Name) {
             $out = Join-Path $tmp $Name
-            if ($env:TIMBRE_BASE_URL) {
-                Get-Url "$env:TIMBRE_BASE_URL/$Name" $out
-            } elseif ($useGh) {
-                & gh release download $version --repo $repo --pattern $Name --dir $tmp --clobber
-                if ($LASTEXITCODE -ne 0) { throw "timbre install: gh release download $version $Name failed" }
-            } else {
-                # Assets of a private release download only from their API URL.
-                $asset = $release.assets | Where-Object { $_.name -eq $Name } | Select-Object -First 1
-                if (-not $asset) { throw "timbre install: release $version has no asset $Name" }
-                Get-Url $asset.url $out 'application/octet-stream'
-            }
+            Get-Url "$base/$Name" $out
             return $out
         }
 
