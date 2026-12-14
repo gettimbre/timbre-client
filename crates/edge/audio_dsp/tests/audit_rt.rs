@@ -282,16 +282,19 @@ fn stall_detected_fires_on_mid_track_post_open_and_post_seek_stalls() {
         .unwrap();
     engine.play();
 
-    // Render 600 ms of empty callbacks -> must fire StallDetected once after 500 ms grace.
+    // Empty frames count only after the decoder thread opens the track, so pace on a deadline.
     let mut buf = [0.0f32; 480 * 2]; // 10 ms per callback
     let mut stalls = Vec::new();
-    for _ in 0..65 {
+    let (deadline, mut after) = (Instant::now() + TIMEOUT, 0);
+    while Instant::now() < deadline && after < 10 {
         let _ = sink.render_pcm(&mut buf);
         for ev in engine.drain_events() {
             if let AudioEvent::StallDetected { track_key, .. } = ev {
                 stalls.push(track_key);
             }
         }
+        after += usize::from(!stalls.is_empty());
+        thread::sleep(Duration::from_millis(1));
     }
     assert_eq!(
         stalls,
