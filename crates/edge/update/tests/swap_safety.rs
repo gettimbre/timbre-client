@@ -147,9 +147,10 @@ fn access_sddl(path: &Path) -> String {
         "-NoProfile",
         "-NonInteractive",
         "-Command",
-        "(Get-Acl -LiteralPath $env:SDDL_PATH).GetSecurityDescriptorSddlForm('Access')",
+        "[IO.File]::GetAccessControl($env:SDDL_PATH, 'Access').GetSecurityDescriptorSddlForm('Access')",
     ])
     .env("SDDL_PATH", path)
+    .env_remove("PSModulePath")
     .output()
     .unwrap();
     assert!(out.status.success());

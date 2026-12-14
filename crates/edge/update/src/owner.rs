@@ -27,14 +27,15 @@ pub(crate) fn copy_owner(current: &Path, _staged: &Path, staged_file: &File) -> 
     staged_file.set_permissions(std::fs::Permissions::from_mode(meta.mode() & 0o7777))
 }
 
-/// `PowerShell` copies only the access list (`Access` section); the paths
-/// travel in environment variables so no path is parsed as script text.
+/// `PowerShell` copies only the access list (`Access` section) through the
+/// .NET `File` API, which needs no module autoload; the paths travel in
+/// environment variables so no path is parsed as script text.
 #[cfg(windows)]
 const COPY_ACL: &str = "$ErrorActionPreference = 'Stop'; \
-    $src = Get-Acl -LiteralPath $env:TIMBRE_ACL_SRC; \
-    $dst = Get-Acl -LiteralPath $env:TIMBRE_ACL_DST; \
+    $src = [IO.File]::GetAccessControl($env:TIMBRE_ACL_SRC, 'Access'); \
+    $dst = [IO.File]::GetAccessControl($env:TIMBRE_ACL_DST, 'Access'); \
     $dst.SetSecurityDescriptorSddlForm($src.GetSecurityDescriptorSddlForm('Access'), 'Access'); \
-    Set-Acl -LiteralPath $env:TIMBRE_ACL_DST -AclObject $dst";
+    [IO.File]::SetAccessControl($env:TIMBRE_ACL_DST, $dst)";
 
 #[cfg(windows)]
 pub(crate) fn copy_owner(current: &Path, staged: &Path, _staged_file: &File) -> io::Result<()> {
@@ -44,6 +45,8 @@ pub(crate) fn copy_owner(current: &Path, staged: &Path, _staged_file: &File) -> 
         .args(["-NoProfile", "-NonInteractive", "-Command", COPY_ACL])
         .env("TIMBRE_ACL_SRC", current)
         .env("TIMBRE_ACL_DST", staged)
+        // A PowerShell 7 parent's module path breaks 5.1's built-in modules.
+        .env_remove("PSModulePath")
         .stdin(std::process::Stdio::null())
         .output()?;
     if out.status.success() {
