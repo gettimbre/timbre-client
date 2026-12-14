@@ -18,6 +18,8 @@ conventional commit rules.
 - Every check is implemented as a pure function over pre-read workspace data so
   all checks are unit-tested without touching disk.
 - Reports violations on stderr and exits non-zero without mutating tracked files.
+- `tests/install_sh.rs` runs the root `install.sh` on Unix against stub `curl`
+  and `uname` commands in a temp directory; it never touches the network.
 
 ## Failures
 

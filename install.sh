@@ -67,8 +67,11 @@ get() {
 # anonymous rate limit, so the redirect of /releases/latest is the fallback.
 latest_tag() {
     if [ -n "$token" ]; then
-        code=$(curl -sL -o "$tmp/release.json" -w '%{http_code}' -H 'Accept: application/vnd.github+json' \
-            -H "Authorization: Bearer $token" "$api/releases/latest") || code=000
+        # The header goes in through a config on stdin: arguments are visible
+        # to every user in the process list.
+        code=$(printf 'header = "Authorization: Bearer %s"\n' "$(printf '%s' "$token" | sed 's/[\\"]/\\&/g')" |
+            curl -sL -K - -o "$tmp/release.json" -w '%{http_code}' -H 'Accept: application/vnd.github+json' \
+                "$api/releases/latest") || code=000
     else
         code=$(curl -sL -o "$tmp/release.json" -w '%{http_code}' -H 'Accept: application/vnd.github+json' \
             "$api/releases/latest") || code=000
@@ -94,6 +97,10 @@ fetch() {
     get "$base/$1" "$tmp/$1"
 }
 
+dir=${TIMBRE_INSTALL_DIR:-$HOME/.local/bin}
+# A line break would end the launcher entry's Exec line and start a new key.
+case "$dir" in *[[:cntrl:]]*) fail "the install directory contains a control character" ;; esac
+
 archive="timbre-desktop-$version-$target.tar.gz"
 printf 'Downloading %s\n' "$archive"
 fetch "$archive"
@@ -109,7 +116,6 @@ mkdir "$tmp/unpacked"
 tar -xzf "$tmp/$archive" -C "$tmp/unpacked"
 [ -f "$tmp/unpacked/timbre-desktop" ] || fail "the archive holds no timbre-desktop binary"
 
-dir=${TIMBRE_INSTALL_DIR:-$HOME/.local/bin}
 mkdir -p "$dir"
 # Copy next to the target, then rename: a running client keeps its old inode.
 cp "$tmp/unpacked/timbre-desktop" "$dir/.timbre-desktop.new"
