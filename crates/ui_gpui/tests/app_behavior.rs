@@ -187,9 +187,9 @@ fn text_input_supports_utf8_cursor_navigation_select_all_paste_and_masking() {
     assert!(!input.is_all_selected());
 
     input.set_masked(true);
-    input.move_home();
-    input.move_right();
-    input.move_right();
+    input.move_to(0, false);
+    input.move_right(false);
+    input.move_right(false);
     let (before, after) = input.display_segments();
     assert_eq!(before.chars().count(), 2);
     assert_eq!(after.chars().count(), 11);

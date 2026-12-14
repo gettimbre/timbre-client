@@ -2,6 +2,7 @@
 //! keyboard shortcut dispatch.
 
 use super::remote::RemotePage;
+use crate::app::physical_key::is_us_key;
 use timbre_client_kernel::AlbumId;
 
 /// Left sidebar navigation sections.
@@ -264,13 +265,13 @@ pub fn resolve_shortcut(
         return Some(ShortcutAction::Escape);
     }
     if ctrl_or_cmd {
-        if is_physical_key(key, 'k', '\u{043b}', '\u{041b}') {
+        if is_us_key(key, 'k') {
             return Some(ShortcutAction::OpenSearch);
         }
-        if is_physical_key(key, 'b', '\u{0438}', '\u{0418}') {
+        if is_us_key(key, 'b') {
             return Some(ShortcutAction::ToggleSidebar);
         }
-        if key == "," || key == "\u{0431}" || key == "\u{0411}" {
+        if is_us_key(key, ',') {
             return Some(ShortcutAction::ToggleSettings);
         }
         if !input_focused {
@@ -291,21 +292,9 @@ pub fn resolve_shortcut(
         "space" => Some(ShortcutAction::TogglePlay),
         "left" => Some(ShortcutAction::SeekBackward),
         "right" => Some(ShortcutAction::SeekForward),
-        k if is_physical_key(k, 'f', '\u{0430}', '\u{0410}') => Some(ShortcutAction::ToggleExpand),
-        k if is_physical_key(k, 'm', '\u{044c}', '\u{042c}') => Some(ShortcutAction::ToggleMute),
-        k if is_physical_key(k, 'l', '\u{0434}', '\u{0414}') => Some(ShortcutAction::ToggleLike),
+        k if is_us_key(k, 'f') => Some(ShortcutAction::ToggleExpand),
+        k if is_us_key(k, 'm') => Some(ShortcutAction::ToggleMute),
+        k if is_us_key(k, 'l') => Some(ShortcutAction::ToggleLike),
         _ => None,
     }
-}
-
-/// Match a physical Latin key or its Russian JCUKEN counterpart on Windows.
-fn is_physical_key(key: &str, ascii: char, cyr_lower: char, cyr_upper: char) -> bool {
-    let mut chars = key.chars();
-    let Some(ch) = chars.next() else {
-        return false;
-    };
-    if chars.next().is_some() {
-        return false;
-    }
-    ch.eq_ignore_ascii_case(&ascii) || ch == cyr_lower || ch == cyr_upper
 }

@@ -56,6 +56,7 @@ mod init_leaves;
 pub mod layout;
 pub mod motion;
 mod onboarding;
+pub mod physical_key;
 mod playlists;
 mod playlists_header;
 mod recovery;

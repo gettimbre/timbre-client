@@ -1,15 +1,21 @@
 //! Focusable GPUI text input view (`TextInput`) wrapping [`TextInputState`].
 
 mod buffer;
+mod caret_scroll;
+mod keys;
+mod words;
 
-pub use buffer::{TextInputAction, TextInputState};
+pub use buffer::TextInputState;
+pub use keys::{ClipboardChord, EditMods, TextInputAction, clipboard_chord};
 
-use crate::theme::tokens_for_with_palette;
-use buffer::{is_handled_input_key, is_key_c, is_key_k, is_key_v, is_key_x};
+use crate::app::physical_key::is_us_key;
+use crate::theme::{ThemeTokens, tokens_for_with_palette};
+use caret_scroll::shape_input_text;
 use gpui::{
-    ClipboardItem, Context, FocusHandle, Hsla, KeyDownEvent, MouseDownEvent, Render, SharedString,
-    Subscription, TextRun, Window, canvas, div, prelude::*, px,
+    ClipboardItem, Context, FocusHandle, KeyDownEvent, MouseDownEvent, Render, SharedString,
+    Subscription, Window, canvas, div, prelude::*, px,
 };
+use keys::is_handled_input_key;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -162,17 +168,18 @@ impl TextInput {
             return;
         }
         let ctrl_or_cmd = (mods.control && !alt_gr) || mods.platform;
-        if ctrl_or_cmd && is_key_k(key) {
+        if ctrl_or_cmd && is_us_key(key, 'k') {
             return;
         }
-        if ctrl_or_cmd && is_key_c(key) {
+        let chord = clipboard_chord(key, ctrl_or_cmd);
+        if chord == Some(ClipboardChord::Copy) {
             if let Some(text) = self.state.copy_text() {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
             }
             cx.stop_propagation();
             return;
         }
-        if ctrl_or_cmd && is_key_x(key) {
+        if chord == Some(ClipboardChord::Cut) {
             if let Some(text) = self.state.cut_text() {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
                 cx.notify();
@@ -184,7 +191,7 @@ impl TextInput {
             cx.stop_propagation();
             return;
         }
-        let clipboard = if ctrl_or_cmd && is_key_v(key) {
+        let clipboard = if chord == Some(ClipboardChord::Paste) {
             cx.read_from_clipboard().and_then(|item| item.text())
         } else {
             None
@@ -193,9 +200,13 @@ impl TextInput {
         if !is_handled_input_key(key, key_char, ctrl_or_cmd) {
             return;
         }
+        let edit_mods = EditMods {
+            ctrl_or_cmd,
+            shift: mods.shift,
+        };
         let action = self
             .state
-            .handle_key(key, key_char, ctrl_or_cmd, clipboard.as_deref());
+            .handle_keypress(key, key_char, edit_mods, clipboard.as_deref());
         cx.stop_propagation();
         cx.notify();
 
@@ -251,42 +262,6 @@ impl TextInput {
         cx.stop_propagation();
         cx.notify();
     }
-    fn update_horizontal_scroll(&mut self, before: &str, after: &str, window: &Window) {
-        let viewport_w = self.viewport_width.get();
-        if self.state.value().is_empty() || viewport_w <= 16.0 {
-            self.scroll_x = 0.0;
-            return;
-        }
-        let caret_x = if before.is_empty() {
-            0.0
-        } else {
-            f32::from(shape_input_text(before, window).width)
-        };
-        let full = format!("{before}{after}");
-        let total_w = f32::from(shape_input_text(&full, window).width);
-        let max_scroll = (total_w - viewport_w + 10.0).max(0.0);
-        if caret_x - self.scroll_x > viewport_w - 8.0 {
-            self.scroll_x = caret_x - viewport_w + 10.0;
-        } else if caret_x < self.scroll_x {
-            self.scroll_x = (caret_x - 8.0).max(0.0);
-        }
-        self.scroll_x = self.scroll_x.clamp(0.0, max_scroll);
-    }
-}
-
-fn shape_input_text(text: &str, window: &Window) -> gpui::ShapedLine {
-    let font = window.text_style().font();
-    let run = TextRun {
-        len: text.len(),
-        font,
-        color: Hsla::white(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    window
-        .text_system()
-        .shape_line(SharedString::from(text.to_owned()), px(14.0), &[run], None)
 }
 
 impl Render for TextInput {
@@ -295,7 +270,6 @@ impl Render for TextInput {
         let focused = self.focus.is_focused(window);
         let empty = self.state.value().is_empty();
         let (before, after) = self.state.display_segments();
-        let all_selected = self.state.is_all_selected();
         let placeholder = self.state.placeholder().to_owned();
 
         self.update_horizontal_scroll(&before, &after, window);
@@ -359,25 +333,8 @@ impl Render for TextInput {
                 })
                 .child(placeholder)
         } else {
-            div()
-                .ml(px(-scroll_x))
-                .flex()
-                .items_center()
-                .whitespace_nowrap()
-                .text_sm()
-                .text_color(tokens.ink_primary)
-                .when(all_selected, |row| row.bg(tokens.active_fill))
-                .child(before)
-                .when(focused, |row| {
-                    row.child(
-                        div()
-                            .w(px(1.5))
-                            .h(px(15.0))
-                            .flex_shrink_0()
-                            .bg(tokens.accent),
-                    )
-                })
-                .child(after)
+            let (head, selected, tail, caret_first) = self.state.display_runs();
+            value_row(head, selected, tail, caret_first, focused, &tokens).ml(px(-scroll_x))
         };
 
         framed.child(
@@ -393,4 +350,39 @@ impl Render for TextInput {
                 .child(content),
         )
     }
+}
+
+/// The value with its selection highlighted and the caret on the moving end.
+fn value_row(
+    head: String,
+    selected: String,
+    tail: String,
+    caret_first: bool,
+    focused: bool,
+    tokens: &ThemeTokens,
+) -> gpui::Div {
+    let caret = focused.then(|| {
+        div()
+            .w(px(1.5))
+            .h(px(15.0))
+            .flex_shrink_0()
+            .bg(tokens.accent)
+    });
+    let selection = (!selected.is_empty()).then(|| div().bg(tokens.active_fill).child(selected));
+    let (caret_before, caret_after) = if caret_first {
+        (caret, None)
+    } else {
+        (None, caret)
+    };
+    div()
+        .flex()
+        .items_center()
+        .whitespace_nowrap()
+        .text_sm()
+        .text_color(tokens.ink_primary)
+        .child(head)
+        .children(caret_before)
+        .children(selection)
+        .children(caret_after)
+        .child(tail)
 }

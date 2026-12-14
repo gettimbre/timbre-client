@@ -1,17 +1,6 @@
 //! Pure headless-testable text buffer and cursor state (`TextInputState`).
 
-/// Outcome returned by [`TextInputState::handle_key`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TextInputAction {
-    /// No text change and no submit/escape event.
-    None,
-    /// Input text content changed.
-    Changed,
-    /// User pressed `Enter` to submit the field.
-    Submit,
-    /// User pressed `Escape` to leave or clear focus.
-    Escape,
-}
+use super::words;
 
 /// Pure headless-testable text buffer and cursor state.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,7 +8,8 @@ pub struct TextInputState {
     value: String,
     /// Character index (`0..=chars().count()`).
     cursor: usize,
-    select_all: bool,
+    /// The other end of the selection; the selection is empty when it equals `cursor`.
+    anchor: Option<usize>,
     masked: bool,
     placeholder: String,
 }
@@ -27,13 +17,7 @@ pub struct TextInputState {
 impl TextInputState {
     /// Construct an empty text input state.
     pub fn new(placeholder: impl Into<String>, masked: bool) -> Self {
-        Self {
-            value: String::new(),
-            cursor: 0,
-            select_all: false,
-            masked,
-            placeholder: placeholder.into(),
-        }
+        Self::with_value(placeholder, String::new(), masked)
     }
 
     /// Construct a text input pre-populated with `initial`.
@@ -47,7 +31,7 @@ impl TextInputState {
         Self {
             value,
             cursor,
-            select_all: false,
+            anchor: None,
             masked,
             placeholder: placeholder.into(),
         }
@@ -63,9 +47,15 @@ impl TextInputState {
         self.cursor
     }
 
-    /// Whether the entire text is currently selected (`Ctrl+A`).
-    pub const fn is_all_selected(&self) -> bool {
-        self.select_all
+    /// Selected character range `start..end`, if any.
+    pub fn selection(&self) -> Option<(usize, usize)> {
+        let anchor = self.anchor.filter(|a| *a != self.cursor)?;
+        Some((anchor.min(self.cursor), anchor.max(self.cursor)))
+    }
+
+    /// Whether the entire non-empty text is selected (`Ctrl+A`).
+    pub fn is_all_selected(&self) -> bool {
+        self.selection() == Some((0, self.len()))
     }
 
     /// Whether input renders bullets (`\u{2022}`) instead of plaintext.
@@ -81,43 +71,48 @@ impl TextInputState {
     /// Replace the value and place cursor at the end.
     pub fn set_value(&mut self, next: impl Into<String>) {
         self.value = next.into();
-        self.cursor = self.value.chars().count();
-        self.select_all = false;
+        self.cursor = self.len();
+        self.anchor = None;
     }
 
     /// Clear all text and reset cursor to `0`.
     pub fn clear(&mut self) {
         self.value.clear();
         self.cursor = 0;
-        self.select_all = false;
+        self.anchor = None;
     }
 
-    /// Clear full-buffer selection without changing cursor position or text.
+    /// Clear the selection without changing cursor position or text.
     pub fn clear_selection(&mut self) {
-        self.select_all = false;
+        self.anchor = None;
     }
 
     /// Position cursor at `char_idx` (clamped to `0..=chars().count()`) and clear selection.
     pub fn set_cursor(&mut self, char_idx: usize) {
-        self.select_all = false;
-        self.cursor = char_idx.min(self.value.chars().count());
+        self.anchor = None;
+        self.cursor = char_idx.min(self.len());
     }
 
-    /// Return clipboard copy text (`None` when masked or empty).
+    /// Clipboard copy text: the selection, or the whole value without one
+    /// (`None` when masked or empty).
     pub fn copy_text(&self) -> Option<String> {
         if self.masked || self.value.is_empty() {
             return None;
         }
-        Some(self.value.clone())
+        Some(self.selection().map_or_else(
+            || self.value.clone(),
+            |(start, end)| self.slice(start, end).to_owned(),
+        ))
     }
 
-    /// Cut clipboard text and clear the buffer (`None` when masked or empty).
+    /// Cut the selection, or the whole value without one (`None` when masked or empty).
     pub fn cut_text(&mut self) -> Option<String> {
-        if self.masked || self.value.is_empty() {
-            return None;
+        let copied = self.copy_text()?;
+        if self.selection().is_some() {
+            self.delete_selection();
+        } else {
+            self.clear();
         }
-        let copied = self.value.clone();
-        self.clear();
         Some(copied)
     }
 
@@ -133,21 +128,25 @@ impl TextInputState {
 
     /// Render display string split cleanly into `(before_cursor, after_cursor)` segments.
     pub fn display_segments(&self) -> (String, String) {
-        if self.masked {
-            let total = self.value.chars().count();
-            let split = self.cursor.min(total);
-            let before = "\u{2022}".repeat(split);
-            let after = "\u{2022}".repeat(total.saturating_sub(split));
-            (before, after)
-        } else {
-            let byte_idx = self.cursor_byte_index();
-            let before = self.value.get(..byte_idx).unwrap_or("").to_owned();
-            let after = self.value.get(byte_idx..).unwrap_or("").to_owned();
-            (before, after)
-        }
+        (
+            self.display(0, self.cursor),
+            self.display(self.cursor, self.len()),
+        )
     }
 
-    /// Insert text at cursor (stripping CR/LF), replacing the full buffer if `select_all`.
+    /// Display text as `(head, selected, tail)`; the caret sits at the start
+    /// of `selected` when `caret_first` is set, else at its end.
+    pub fn display_runs(&self) -> (String, String, String, bool) {
+        let (start, end) = self.selection().unwrap_or((self.cursor, self.cursor));
+        (
+            self.display(0, start),
+            self.display(start, end),
+            self.display(end, self.len()),
+            self.cursor == start,
+        )
+    }
+
+    /// Insert text at cursor (stripping CR/LF), replacing the selection.
     pub fn insert_str(&mut self, text: &str) -> bool {
         let cleaned: String = text
             .chars()
@@ -156,198 +155,138 @@ impl TextInputState {
         if cleaned.is_empty() {
             return false;
         }
-        if self.select_all {
-            self.value.clear();
-            self.cursor = 0;
-            self.select_all = false;
-        }
-        let byte_idx = self.cursor_byte_index();
+        self.delete_selection();
+        let byte_idx = self.byte_index(self.cursor);
         self.value.insert_str(byte_idx, &cleaned);
         self.cursor = self.cursor.saturating_add(cleaned.chars().count());
         true
     }
 
-    /// Delete one character before the cursor (or clear all when `select_all`).
+    /// Delete the selection, or one character before the cursor.
     pub fn backspace(&mut self) -> bool {
-        if self.select_all {
-            let had = !self.value.is_empty();
-            self.clear();
-            return had;
-        }
-        if self.cursor == 0 {
-            return false;
-        }
-        let end = self.cursor_byte_index();
-        self.cursor -= 1;
-        let start = self.cursor_byte_index();
-        self.value.replace_range(start..end, "");
-        true
+        self.delete_selection() || self.remove_to(self.cursor.saturating_sub(1))
     }
 
-    /// Delete one character after the cursor (or clear all when `select_all`).
+    /// Delete the selection, or one character after the cursor.
     pub fn delete(&mut self) -> bool {
-        if self.select_all {
-            let had = !self.value.is_empty();
-            self.clear();
-            return had;
+        self.delete_selection() || self.remove_to((self.cursor + 1).min(self.len()))
+    }
+
+    /// Delete the selection, or back to the previous word stop (`Ctrl+Backspace`).
+    pub fn delete_word_back(&mut self) -> bool {
+        self.delete_selection() || self.remove_to(self.word_stop_left())
+    }
+
+    /// Delete the selection, or up to the next word stop (`Ctrl+Delete`).
+    pub fn delete_word_forward(&mut self) -> bool {
+        self.delete_selection() || self.remove_to(self.word_stop_right())
+    }
+
+    /// Move the caret to `target`, extending the selection when `extend`.
+    pub fn move_to(&mut self, target: usize, extend: bool) {
+        if extend {
+            self.anchor.get_or_insert(self.cursor);
+        } else {
+            self.anchor = None;
         }
-        let count = self.value.chars().count();
-        if self.cursor >= count {
-            return false;
-        }
-        let start = self.cursor_byte_index();
-        let next_byte = self
-            .value
-            .char_indices()
-            .nth(self.cursor + 1)
-            .map_or(self.value.len(), |(idx, _)| idx);
-        self.value.replace_range(start..next_byte, "");
-        true
+        self.cursor = target.min(self.len());
     }
 
-    /// Move cursor left by one character.
-    pub fn move_left(&mut self) {
-        self.select_all = false;
-        self.cursor = self.cursor.saturating_sub(1);
+    /// Left arrow: collapse a selection to its start, else one character back.
+    pub fn move_left(&mut self, extend: bool) {
+        let target = match self.selection() {
+            Some((start, _)) if !extend => start,
+            _ => self.cursor.saturating_sub(1),
+        };
+        self.move_to(target, extend);
     }
 
-    /// Move cursor right by one character.
-    pub fn move_right(&mut self) {
-        self.select_all = false;
-        let max = self.value.chars().count();
-        self.cursor = (self.cursor + 1).min(max);
+    /// Right arrow: collapse a selection to its end, else one character on.
+    pub fn move_right(&mut self, extend: bool) {
+        let target = match self.selection() {
+            Some((_, end)) if !extend => end,
+            _ => self.cursor + 1,
+        };
+        self.move_to(target, extend);
     }
 
-    /// Move cursor to the start of the buffer.
-    pub fn move_home(&mut self) {
-        self.select_all = false;
-        self.cursor = 0;
+    /// `Ctrl+Left`.
+    pub fn move_word_left(&mut self, extend: bool) {
+        self.move_to(self.word_stop_left(), extend);
     }
 
-    /// Move cursor to the end of the buffer.
-    pub fn move_end(&mut self) {
-        self.select_all = false;
-        self.cursor = self.value.chars().count();
+    /// `Ctrl+Right`.
+    pub fn move_word_right(&mut self, extend: bool) {
+        self.move_to(self.word_stop_right(), extend);
     }
 
     /// Select the entire buffer (`Ctrl+A`).
     pub fn select_all(&mut self) {
-        self.select_all = !self.value.is_empty();
-        self.cursor = self.value.chars().count();
+        self.anchor = (!self.value.is_empty()).then_some(0);
+        self.cursor = self.len();
     }
 
-    /// Apply a keystroke event and optional clipboard text (for `Ctrl/Cmd+V`).
-    pub fn handle_key(
-        &mut self,
-        key: &str,
-        key_char: Option<&str>,
-        ctrl_or_cmd: bool,
-        clipboard_text: Option<&str>,
-    ) -> TextInputAction {
-        if ctrl_or_cmd {
-            if is_key_a(key) {
-                self.select_all();
-                return TextInputAction::None;
-            }
-            if is_key_v(key) {
-                if let Some(clip) = clipboard_text
-                    && self.insert_str(clip)
-                {
-                    return TextInputAction::Changed;
-                }
-                return TextInputAction::None;
-            }
-            return TextInputAction::None;
-        }
-
-        match key {
-            "enter" => TextInputAction::Submit,
-            "escape" => {
-                self.select_all = false;
-                TextInputAction::Escape
-            }
-            "backspace" => {
-                if self.backspace() {
-                    TextInputAction::Changed
-                } else {
-                    TextInputAction::None
-                }
-            }
-            "delete" => {
-                if self.delete() {
-                    TextInputAction::Changed
-                } else {
-                    TextInputAction::None
-                }
-            }
-            "left" => {
-                self.move_left();
-                TextInputAction::None
-            }
-            "right" => {
-                self.move_right();
-                TextInputAction::None
-            }
-            "home" => {
-                self.move_home();
-                TextInputAction::None
-            }
-            "end" => {
-                self.move_end();
-                TextInputAction::None
-            }
-            "space" => {
-                if self.insert_str(" ") {
-                    TextInputAction::Changed
-                } else {
-                    TextInputAction::None
-                }
-            }
-            _ => {
-                let candidate = key_char.or_else(|| (key.chars().count() == 1).then_some(key));
-                if let Some(text) = candidate
-                    && self.insert_str(text)
-                {
-                    TextInputAction::Changed
-                } else {
-                    TextInputAction::None
-                }
-            }
-        }
+    fn len(&self) -> usize {
+        self.value.chars().count()
     }
 
-    fn cursor_byte_index(&self) -> usize {
+    fn byte_index(&self, char_idx: usize) -> usize {
         self.value
             .char_indices()
-            .nth(self.cursor)
+            .nth(char_idx)
             .map_or(self.value.len(), |(idx, _)| idx)
     }
-}
 
-pub(crate) fn is_key_a(key: &str) -> bool {
-    key.eq_ignore_ascii_case("a") || key == "\u{0444}" || key == "\u{0424}"
-}
+    fn slice(&self, start: usize, end: usize) -> &str {
+        self.value
+            .get(self.byte_index(start)..self.byte_index(end))
+            .unwrap_or("")
+    }
 
-pub(crate) fn is_key_c(key: &str) -> bool {
-    key.eq_ignore_ascii_case("c") || key == "\u{0441}" || key == "\u{0421}"
-}
+    fn display(&self, start: usize, end: usize) -> String {
+        if self.masked {
+            "\u{2022}".repeat(end.saturating_sub(start))
+        } else {
+            self.slice(start, end).to_owned()
+        }
+    }
 
-pub(crate) fn is_key_v(key: &str) -> bool {
-    key.eq_ignore_ascii_case("v") || key == "\u{043c}" || key == "\u{041c}"
-}
+    /// Remove the text between the cursor and `other`, leaving the cursor at the start.
+    fn remove_to(&mut self, other: usize) -> bool {
+        let (start, end) = (self.cursor.min(other), self.cursor.max(other));
+        if start == end {
+            return false;
+        }
+        let range = self.byte_index(start)..self.byte_index(end);
+        self.value.replace_range(range, "");
+        self.cursor = start;
+        self.anchor = None;
+        true
+    }
 
-pub(crate) fn is_key_x(key: &str) -> bool {
-    key.eq_ignore_ascii_case("x") || key == "\u{0447}" || key == "\u{0427}"
-}
+    fn delete_selection(&mut self) -> bool {
+        let Some((start, end)) = self.selection() else {
+            self.anchor = None;
+            return false;
+        };
+        self.cursor = end;
+        self.remove_to(start)
+    }
 
-pub(crate) fn is_key_k(key: &str) -> bool {
-    key.eq_ignore_ascii_case("k") || key == "\u{043b}" || key == "\u{041b}"
-}
+    // A masked value is one word, so word keys cannot reveal where its spaces are.
+    fn word_stop_left(&self) -> usize {
+        if self.masked {
+            return 0;
+        }
+        let chars: Vec<char> = self.value.chars().collect();
+        words::word_left(&chars, self.cursor)
+    }
 
-pub(crate) fn is_handled_input_key(key: &str, key_char: Option<&str>, ctrl_or_cmd: bool) -> bool {
-    matches!(
-        key,
-        "enter" | "escape" | "backspace" | "delete" | "left" | "right" | "home" | "end" | "space"
-    ) || (ctrl_or_cmd && (is_key_a(key) || is_key_v(key)))
-        || (!ctrl_or_cmd && (key_char.is_some() || key.chars().count() == 1))
+    fn word_stop_right(&self) -> usize {
+        if self.masked {
+            return self.len();
+        }
+        let chars: Vec<char> = self.value.chars().collect();
+        words::word_right(&chars, self.cursor)
+    }
 }
