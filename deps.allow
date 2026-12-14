@@ -1,6 +1,7 @@
 # One line per direct external dependency: <crate-name> <reason>.
 bytes Zero-copy byte buffers for HTTP bodies and audio range chunks
 cpal Cross-platform desktop audio device enumeration and output streams in crates/edge/audio_desktop
+flate2 Gzip decoding of tar.gz release archives verified by the desktop self-update in crates/edge/update
 gpui Pure GPUI desktop rendering framework in crates/ui_gpui
 http Standard HTTP request, response, status, and header types
 http-body-util Body collection and Full body helpers for hyper requests and responses
@@ -21,6 +22,8 @@ serde Wire JSON and local mirror payload serialization in edge/storage and backe
 serde_json JSON parsing and encoding for xtask, storage, and native Timbre API backend
 sha2 SHA-256 certificate fingerprints and content-addressed offline blob/art digests
 symphonia Pure-Rust container demuxing and audio decoding for FLAC, ALAC, WAV, AIFF, MP3, AAC, and Vorbis
+tar Entry-checked tar reader for desktop self-update archives in crates/edge/update
 tokio Async runtime, TCP sockets, timers, and concurrency primitives for edge/http
 tokio-rustls Async TLS stream adapter over Tokio TCP sockets
 url RFC 3986 URL and query-parameter parsing and encoding for HTTP and proxy routes
+zip Entry-checked deflate zip reader for Windows desktop self-update archives in crates/edge/update

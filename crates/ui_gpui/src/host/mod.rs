@@ -6,12 +6,14 @@
 
 mod providers;
 mod types;
+mod updates;
 
 pub use providers::ProviderHost;
 pub use types::{
     ArtworkAsset, ConnectParams, ConnectedSession, FavoritesSnapshot, PlayTrackOutcome,
     SavedServer, SyncSummary, UiPrefs, derive_server_id,
 };
+pub use updates::{ServerUpdateLine, UpdateHost, UpdateStatus, server_update_lines};
 
 use std::sync::Arc;
 use timbre_client_kernel::{
@@ -22,7 +24,7 @@ use timbre_client_kernel::{
 };
 
 /// Presentation-facing application host port implemented by `apps/timbre-desktop`.
-pub trait AppHost: ProviderHost + Send + Sync {
+pub trait AppHost: ProviderHost + UpdateHost + Send + Sync {
     /// List persisted server profiles.
     fn saved_servers(&self) -> Vec<SavedServer>;
 

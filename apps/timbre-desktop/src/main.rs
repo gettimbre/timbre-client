@@ -13,6 +13,7 @@ mod host_seek;
 mod host_stream;
 mod host_stream_remote;
 mod host_trait;
+mod host_updates;
 mod logger;
 mod playback_gate;
 mod prefs;
@@ -80,6 +81,22 @@ fn install_panic_hook(logger: Arc<dyn Logger>) {
     }));
 }
 
+/// A previous self-update left the replaced binary as `<exe>.old`; it is
+/// unlocked once that process has exited.
+fn remove_stale_executables(logger: &dyn Logger) {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let removed = timbre_edge_update::remove_stale(&exe);
+    if removed > 0 {
+        logger.emit(
+            Level::Info,
+            timbre_edge_update::log_events::STALE_REMOVED,
+            &[("files", removed.log_value())],
+        );
+    }
+}
+
 fn main() {
     #[cfg(feature = "spike")]
     if std::env::var_os("TIMBRE_SPIKE").is_some() {
@@ -91,6 +108,7 @@ fn main() {
     let desktop_logger = Arc::new(DesktopLogger::new(&data_dir));
     let logger: Arc<dyn Logger> = Arc::clone(&desktop_logger) as Arc<dyn Logger>;
     install_panic_hook(Arc::clone(&logger));
+    remove_stale_executables(logger.as_ref());
     match DesktopHost::new(&data_dir, Arc::clone(&logger)) {
         Ok(desktop_host) => {
             let desktop_host = Arc::new(desktop_host);

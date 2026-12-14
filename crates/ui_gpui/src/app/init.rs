@@ -68,7 +68,8 @@ impl TimbreApp {
         let focus = cx.focus_handle();
         focus.focus(window);
 
-        let app = Self {
+        let host_status = host.update_status();
+        let mut app = Self {
             host,
             focus,
             _focus_subs: focus_subs,
@@ -119,9 +120,11 @@ impl TimbreApp {
             playlists_list_scroll: ScrollHandle::new(),
             settings_devices_scroll: ScrollHandle::new(),
             smooth_scrolls: SmoothScrollStates::default(),
+            updates: crate::app::actions_updates::UpdatesUi::new(host_status),
         };
 
         app.spawn_device_enum(false, cx);
+        app.start_auto_update_check(cx);
         start_polling_loop(cx);
         if let Some(last_id) = ui_prefs.last_server_id {
             cx.spawn(async move |this, cx| {

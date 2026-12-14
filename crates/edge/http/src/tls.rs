@@ -2,7 +2,7 @@
 //! verification and LAN TOFU pinning.
 
 use crate::events::{failures, log_events};
-use crate::tls_policy::{PROTOCOL_VERSIONS, handshake_failed_message, pq_provider};
+use crate::tls_policy::{PROTOCOL_VERSIONS, TlsProfile, handshake_failed_message, provider_for};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
 use rustls::{
@@ -36,8 +36,9 @@ impl TlsContext {
     pub(crate) fn new(
         pin_store: Option<Arc<dyn TofuPinStore>>,
         logger: Arc<dyn Logger>,
+        profile: TlsProfile,
     ) -> Fallible<Self> {
-        let provider = Arc::new(pq_provider());
+        let provider = Arc::new(provider_for(profile));
         let platform = PlatformVerifier::new(Arc::clone(&provider)).map_err(|err| {
             Box::new(
                 ClientFailure::new(

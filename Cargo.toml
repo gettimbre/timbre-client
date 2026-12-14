@@ -11,6 +11,7 @@ members = [
     "crates/edge/keychain",
     "crates/edge/palette",
     "crates/edge/storage",
+    "crates/edge/update",
     "crates/kernel",
     "crates/ui_gpui",
     "xtask",
@@ -26,6 +27,7 @@ publish = false
 [workspace.dependencies]
 bytes = "1.12.1"
 cpal = "0.18.2"
+flate2 = "1.1.11"
 gpui = "0.2.2"
 http = "1.5.0"
 http-body-util = "0.1.5"
@@ -46,6 +48,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "=0.11.1"
 symphonia = { version = "=0.6.1", default-features = false, features = ["opt-simd", "aac", "alac", "flac", "mp3", "pcm", "vorbis", "aiff", "caf", "isomp4", "mkv", "ogg", "wav", "all-meta"] }
+tar = { version = "0.4.46", default-features = false }
 timbre-backend-api = { path = "crates/backends/timbre_api" }
 timbre-client-core = { path = "crates/core" }
 timbre-client-kernel = { path = "crates/kernel" }
@@ -56,10 +59,12 @@ timbre-edge-http = { path = "crates/edge/http" }
 timbre-edge-keychain = { path = "crates/edge/keychain" }
 timbre-edge-palette = { path = "crates/edge/palette" }
 timbre-edge-storage = { path = "crates/edge/storage" }
+timbre-edge-update = { path = "crates/edge/update" }
 timbre-ui-gpui = { path = "crates/ui_gpui" }
 tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["tls12"] }
 url = "2.5.9"
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
 
 # Line tables keep file:line in workspace backtraces; full debug info for
 # dependencies (gpui, wgpu, aws-lc) bloated every test binary until ld ran

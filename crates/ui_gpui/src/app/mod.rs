@@ -28,6 +28,7 @@ mod actions_sources_library;
 mod actions_sources_setup;
 mod actions_station;
 mod actions_stream;
+mod actions_updates;
 mod album_detail;
 mod album_tracks;
 mod albums;
@@ -74,6 +75,7 @@ mod search_remote;
 pub mod search_results;
 mod search_suggest;
 mod settings;
+mod settings_updates;
 mod shortcuts;
 mod sidebar;
 mod sidebar_nav;
@@ -94,6 +96,7 @@ mod tracks;
 mod tracks_row;
 mod transport;
 mod transport_controls;
+mod update_banner;
 pub(crate) mod volume_slider;
 pub mod widgets;
 mod widgets_buttons;
@@ -180,6 +183,7 @@ pub struct TimbreApp {
     pub(crate) playlists_list_scroll: ScrollHandle,
     pub(crate) settings_devices_scroll: ScrollHandle,
     pub(crate) smooth_scrolls: SmoothScrollStates,
+    pub(crate) updates: actions_updates::UpdatesUi,
 }
 
 impl TimbreApp {
@@ -376,6 +380,7 @@ impl Render for TimbreApp {
 
         let has_overlay = (self.state.settings_open && connected)
             || self.state.recovery.toast.is_some()
+            || (self.updates.banner_visible() && !self.state.settings_open)
             || self.state.recovery.tls_prompt.is_some();
         if has_overlay {
             root = root.child(

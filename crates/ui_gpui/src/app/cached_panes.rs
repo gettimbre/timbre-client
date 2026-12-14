@@ -205,6 +205,9 @@ impl Render for OverlayHostView {
             if app.state.settings_open && connected {
                 layer = layer.child(app.render_settings_popover(&tokens, cx));
             }
+            if app.updates.banner_visible() && !app.state.settings_open {
+                layer = layer.child(app.render_update_banner(&tokens, cx));
+            }
             if let Some(toast) = app.state.recovery.toast.clone() {
                 layer = layer.child(app.render_toast_recovery(&toast, &tokens, cx));
             }

@@ -11,6 +11,7 @@ pub use wire::{is_sensitive_header, redact_headers_for_log};
 use crate::events::{failures, log_events};
 use crate::proxy::ProxyConfig;
 use crate::tls::TlsContext;
+use crate::tls_policy::TlsProfile;
 use bytes::Bytes;
 use http::{HeaderMap, Method};
 use pool::ConnectionPool;
@@ -48,6 +49,8 @@ pub struct HttpClientConfig {
     pub logger: Arc<dyn Logger>,
     /// Whether to consult `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` environment variables.
     pub respect_env_proxy: bool,
+    /// TLS policy; Timbre servers keep the post-quantum-only default.
+    pub tls_profile: TlsProfile,
 }
 
 impl Default for HttpClientConfig {
@@ -59,6 +62,7 @@ impl Default for HttpClientConfig {
             pin_store: None,
             logger: Arc::new(NoopLogger),
             respect_env_proxy: true,
+            tls_profile: TlsProfile::TimbreServer,
         }
     }
 }
@@ -235,6 +239,7 @@ impl HttpClient {
         let tls = Arc::new(TlsContext::new(
             config.pin_store.clone(),
             Arc::clone(&config.logger),
+            config.tls_profile,
         )?);
         let runtime = RuntimeBuilder::new_multi_thread()
             .worker_threads(2)

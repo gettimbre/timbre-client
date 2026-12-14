@@ -48,7 +48,7 @@ Settings holds the theme (Pure / Aura / Light), ReplayGain (Off / Track / Album)
 | Tier | Crates | Role |
 | :--- | :--- | :--- |
 | **Tier 0** | `crates/kernel`, `crates/core` | Pure Rust `std` only. Domain types, lock-free `PlaybackClock`, port traits, sync coordinator, search index, lyrics spring, ambient and 3D sphere math, outbox, and recovery routing. |
-| **Tier 1** | `crates/edge/*`, `crates/backends/timbre_api` | External adapters implementing kernel ports: `http` (PQ TLS / TOFU / proxy), `storage` (SQLite WAL mirror, offline bundles, art cache), `keychain`, `auth` (OAuth loopback and browser-session account linking), `palette`, `audio_dsp`, `audio_desktop`, and native Timbre `/api/v1` backend. |
+| **Tier 1** | `crates/edge/*`, `crates/backends/timbre_api` | External adapters implementing kernel ports: `http` (PQ TLS / TOFU / proxy), `storage` (SQLite WAL mirror, offline bundles, art cache), `keychain`, `auth` (OAuth loopback and browser-session account linking), `palette`, `audio_dsp`, `audio_desktop`, `update` (verified self-update), and native Timbre `/api/v1` backend. |
 | **Tier 2** | `crates/ui_gpui` | GPUI desktop shell, custom animated elements, visual tokens, and backend-decoupled `AppHost` port. |
 | **App** | `apps/timbre-desktop` | Thin composition root wiring workspace crates with zero direct external dependencies, plus pure-`std` Windows `.ico` / `VS_VERSION_INFO` embedding (`build.rs`). |
 | **Tooling** | `xtask` | Workspace architecture, dependency tier, file-size, naming, banned-phrase, and commit-style checks. |
@@ -103,6 +103,14 @@ The installers need no token. `GH_TOKEN` or `GITHUB_TOKEN`, when set, is sent on
 The installers take the latest release, or the tag in `TIMBRE_VERSION`, and check the archive against the release's `SHA256SUMS.txt`, aborting on a mismatch. They put `timbre-desktop` in `$HOME/.local/bin` or `%LOCALAPPDATA%\timbre\bin`, or in `TIMBRE_INSTALL_DIR` when it is set. The Windows installer adds that directory to the user PATH when it is missing there; the shell installer prints the line to add.
 
 The Windows installer also creates the Start Menu shortcut `Timbre.lnk`; on Linux the shell installer writes `~/.local/share/applications/timbre.desktop` with the icon at `~/.local/share/icons/hicolor/256x256/apps/timbre.png` (under `XDG_DATA_HOME` when it is set). `TIMBRE_NO_SHORTCUT=1` skips both, as does `-NoShortcut` when `install.ps1` runs as a file.
+
+### Updates
+
+Once a day the client asks GitHub for the latest release and shows a small banner when a newer version is out; **Hide for this version** silences it until the next one. Settings -> Updates shows the running version, switches the daily check between **Check daily** and **Manual**, and has **Check now**. `TIMBRE_NO_UPDATE_CHECK=1` turns the automatic check off. The check is a plain `GET` with `User-Agent: timbre-desktop/<version>` and `If-None-Match`, so an unchanged answer costs nothing against the anonymous API limit; nothing else is sent.
+
+For installs made by the scripts above, **Update & Restart** downloads the archive for this platform, checks it against the release's `SHA256SUMS.txt` before opening it, refuses archives with path-traversal, absolute or link entries, moves the running binary aside as `timbre-desktop.old` (removed on the next start), and starts the new version. Only `https` requests (TLS 1.3, OS certificate store; GitHub does not offer the hybrid post-quantum group yet, so this one client also accepts `X25519`) to `api.github.com`, `github.com`, `objects.githubusercontent.com` and `release-assets.githubusercontent.com` are made, each redirect hop is checked, and the repository is fixed at build time. Scoop, Homebrew and WinGet installs are left to their package manager: the client shows `scoop update timbre-desktop` or `brew upgrade --cask timbre-desktop` with a **Copy** button instead.
+
+When the connected account is a server admin and the server reports a newer server or plugin release (`GET /api/v1/updates`), the banner and Settings also show the command to run on the server host. Older servers and non-admin accounts simply do not show this block.
 
 Release archives hold the bare binary plus `LICENSE` and `README.md`, and the Linux archive also the 256 px icon `timbre.png`; macOS gets no app bundle. The Linux binary is built on the current Ubuntu runner and loads the same ALSA, Fontconfig, Vulkan, Wayland, XCB and `libxkbcommon` libraries at run time that the build needs as headers.
 

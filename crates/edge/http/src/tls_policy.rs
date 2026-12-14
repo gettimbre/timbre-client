@@ -22,6 +22,34 @@ pub(crate) fn pq_provider() -> CryptoProvider {
     }
 }
 
+/// Which TLS policy an [`crate::HttpClient`] speaks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TlsProfile {
+    /// ADR-0002 profile for Timbre servers: `X25519MLKEM768` only.
+    #[default]
+    TimbreServer,
+    /// Public HTTPS services that do not offer hybrid key exchange yet (the
+    /// GitHub release hosts): TLS 1.3 with `X25519MLKEM768` offered first
+    /// and `X25519` / `secp256r1` accepted. Certificates are still verified
+    /// against the OS store.
+    PublicWeb,
+}
+
+/// Crypto provider for `profile`.
+pub(crate) fn provider_for(profile: TlsProfile) -> CryptoProvider {
+    match profile {
+        TlsProfile::TimbreServer => pq_provider(),
+        TlsProfile::PublicWeb => CryptoProvider {
+            kx_groups: vec![
+                kx_group::X25519MLKEM768,
+                kx_group::X25519,
+                kx_group::SECP256R1,
+            ],
+            ..aws_lc_rs::default_provider()
+        },
+    }
+}
+
 /// User-facing handshake failure text; names the requirement when the
 /// server's alert says it could not agree on parameters.
 pub(crate) fn handshake_failed_message(host_port: &str, detail: &str) -> String {

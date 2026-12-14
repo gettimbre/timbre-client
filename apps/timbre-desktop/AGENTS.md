@@ -11,7 +11,7 @@ application for Windows, macOS, and Linux.
 - Workspace: `timbre-client-kernel`, `timbre-client-core`,
   `timbre-backend-api`, `timbre-edge-audio-desktop`, `timbre-edge-audio-dsp`,
   `timbre-edge-http`, `timbre-edge-keychain`, `timbre-edge-palette`,
-  `timbre-edge-storage`, `timbre-ui-gpui`.
+  `timbre-edge-storage`, `timbre-edge-update`, `timbre-ui-gpui`.
 - Zero direct external dependencies.
 
 ## Invariants

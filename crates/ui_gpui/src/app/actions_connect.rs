@@ -338,6 +338,7 @@ impl TimbreApp {
         self.state.connection.saved_servers = self.host.saved_servers();
         self.state.recovery.full_page = None;
         self.state.clear_toast();
+        self.refresh_server_updates(cx);
         self.state.connection.onboarding_status = None;
         self.state.needs_root_focus = true;
         self.sync_sidebar_rail(Instant::now(), cx);

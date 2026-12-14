@@ -14,6 +14,7 @@ pub mod model_federation;
 pub mod model_media;
 pub mod model_outbox;
 pub mod model_sync;
+pub mod model_updates;
 mod names;
 pub mod ports;
 pub mod search;
@@ -61,6 +62,9 @@ pub use model_sync::{
     CatalogTombstone, DeadLetterEntry, DownloadJob, DownloadStatus, OfflineBundleMeta, OutboxOp,
     OutboxOpKind, OutboxSnapshot, OutboxTargetKind, PlaylistSyncPage, PlaylistTombstone,
     SyncDomain, SyncRequest, SyncResponse, SyncedFavorite, SyncedRating, TrackPlayStats,
+};
+pub use model_updates::{
+    ComponentVersions, PROVIDERS_UPDATE_COMMAND, ServerInstall, ServerUpdateStatus,
 };
 pub use ports::{
     AudioDsp, Backend, CacheStore, ClientMediaCaps, CredentialStore, ProviderCatalog,

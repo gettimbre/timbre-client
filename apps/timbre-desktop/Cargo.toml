@@ -20,6 +20,7 @@ timbre-edge-http.workspace = true
 timbre-edge-keychain.workspace = true
 timbre-edge-palette.workspace = true
 timbre-edge-storage.workspace = true
+timbre-edge-update.workspace = true
 timbre-ui-gpui.workspace = true
 
 [lints]

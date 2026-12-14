@@ -54,6 +54,7 @@ pub(crate) struct DesktopHost {
     pub(crate) outbox_flusher: Arc<CoalescingSlot<ServerId>>,
     pub(crate) prefs_unreadable: AtomicBool,
     pub(crate) shutdown_done: AtomicBool,
+    pub(crate) updater: crate::host_updates::DesktopUpdater,
     pub(crate) logger: Arc<dyn Logger>,
 }
 
@@ -175,6 +176,7 @@ impl DesktopHost {
             outbox_flusher,
             prefs_unreadable: AtomicBool::new(prefs_unreadable),
             shutdown_done: AtomicBool::new(false),
+            updater: crate::host_updates::DesktopUpdater::new(data_dir, Arc::clone(&logger)),
             logger,
         })
     }

@@ -11,7 +11,8 @@ the backend-decoupled `AppHost` port, and the desktop application shell
 ## Dependencies
 
 - Workspace: `timbre-client-kernel`, `timbre-client-core`,
-  `timbre-edge-audio-desktop`, `timbre-edge-audio-dsp`, `timbre-edge-palette`.
+  `timbre-edge-audio-desktop`, `timbre-edge-audio-dsp`, `timbre-edge-palette`,
+  `timbre-edge-update`.
 - Must NOT depend on `crates/backends/*`.
 - External (`deps.allow`): `gpui`, `image`.
 

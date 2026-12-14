@@ -20,3 +20,4 @@ pub use client::{
 pub use content_range::parse_content_range;
 pub use events::{failures, log_events};
 pub use tls::{canonical_host_port, normalize_hex_pin, sha256_hex};
+pub use tls_policy::TlsProfile;

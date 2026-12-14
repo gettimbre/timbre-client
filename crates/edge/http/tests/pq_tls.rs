@@ -1,6 +1,8 @@
 //! Real TLS handshakes against servers with different key-exchange and
 //! version policies: the client connects only over TLS 1.3 with
-//! `X25519MLKEM768` and a 256-bit suite, and refuses anything classical.
+//! `X25519MLKEM768` and a 256-bit suite, and refuses anything classical;
+//! the public-web profile used for release downloads also accepts classical
+//! groups but never TLS 1.2.
 
 use bytes::Bytes;
 use http::{Method, Response};
@@ -19,7 +21,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use timbre_client_kernel::{Fallible, TofuPinStore};
 use timbre_edge_http::{
-    HttpClient, HttpClientConfig, HttpRequest, canonical_host_port, sha256_hex,
+    HttpClient, HttpClientConfig, HttpRequest, TlsProfile, canonical_host_port, sha256_hex,
 };
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
@@ -129,6 +131,10 @@ fn serve(
 }
 
 fn get(server: &Server) -> Fallible<u16> {
+    get_with(server, TlsProfile::TimbreServer)
+}
+
+fn get_with(server: &Server, tls_profile: TlsProfile) -> Fallible<u16> {
     let pins = Arc::new(MemoryPinStore::default());
     pins.save_pin(
         &canonical_host_port("127.0.0.1", server.addr.port()),
@@ -138,6 +144,7 @@ fn get(server: &Server) -> Fallible<u16> {
     let client = HttpClient::new(HttpClientConfig {
         pin_store: Some(pins),
         respect_env_proxy: false,
+        tls_profile,
         ..HttpClientConfig::default()
     })?;
     let Ok(url) = Url::parse(&format!("https://{}/api/v1/capabilities", server.addr)) else {
@@ -234,4 +241,37 @@ fn refusal_names_the_post_quantum_requirement() {
     .unwrap();
     let err = get(&server).expect_err("classical server must be refused");
     assert!(err.public_message.contains("X25519MLKEM768"), "{err:?}");
+}
+
+fn negotiated_group(server: &Server) -> Option<NamedGroup> {
+    server
+        .negotiated
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .map(|(group, _, _)| group)
+}
+
+#[test]
+fn public_web_profile_accepts_classical_hosts_but_still_prefers_hybrid() {
+    let classical = serve(
+        with_groups(vec![kx_group::X25519, kx_group::SECP256R1]),
+        &[&rustls::version::TLS13],
+    )
+    .unwrap();
+    assert_eq!(get_with(&classical, TlsProfile::PublicWeb).unwrap(), 200);
+    assert_eq!(negotiated_group(&classical), Some(NamedGroup::X25519));
+
+    let hybrid = serve(
+        with_groups(vec![kx_group::X25519, kx_group::X25519MLKEM768]),
+        &[&rustls::version::TLS13],
+    )
+    .unwrap();
+    assert_eq!(get_with(&hybrid, TlsProfile::PublicWeb).unwrap(), 200);
+    assert_eq!(negotiated_group(&hybrid), Some(NamedGroup::X25519MLKEM768));
+}
+
+#[test]
+fn public_web_profile_still_refuses_tls12() {
+    let server = serve(aws_lc_rs::default_provider(), &[&rustls::version::TLS12]).unwrap();
+    assert!(get_with(&server, TlsProfile::PublicWeb).is_err());
 }

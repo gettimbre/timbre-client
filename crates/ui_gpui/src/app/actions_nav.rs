@@ -318,6 +318,7 @@ impl TimbreApp {
                 self.state.needs_root_focus = true;
             }
             self.spawn_device_enum(true, cx);
+            self.refresh_server_updates(cx);
         } else {
             self.smooth_scrolls.settings_devices.cancel();
             if let Some(win) = window {

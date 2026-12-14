@@ -1,5 +1,5 @@
 //! Elevated Settings popover with segmented `Appearance` (`Pure`, `Aura`, `Light`)
-//! and `ReplayGain` tracks, plus scrollable `Output device` selector.
+//! and `ReplayGain` tracks, scrollable `Output device` selector, and `Updates`.
 
 use crate::app::TimbreApp;
 use crate::app::ellipsis::EllipsisExt;
@@ -31,6 +31,7 @@ impl TimbreApp {
         let rg_row = self.render_replay_gain_row(tokens, cx);
         let motion_row = self.render_motion_row(tokens, cx);
         let dev_list = self.render_output_device_list(tokens, cx);
+        let updates = self.render_updates_section(tokens, cx);
 
         let border_col = if self.state.theme == ThemeMode::Light {
             tokens.surface_line
@@ -104,7 +105,8 @@ impl TimbreApp {
                     .gap(px(6.0))
                     .child(section_label("Output device", tokens))
                     .child(dev_list),
-            );
+            )
+            .child(updates);
 
         div()
             .id("settings-backdrop")
@@ -213,7 +215,7 @@ impl TimbreApp {
             .id("set-dev-scroll")
             .track_scroll(&self.settings_devices_scroll)
             .w_full()
-            .max_h(px(220.0))
+            .max_h(px(150.0))
             .overflow_y_scroll()
             .flex()
             .flex_col()
@@ -257,7 +259,7 @@ impl TimbreApp {
     }
 }
 
-fn segmented_track(tokens: &ThemeTokens) -> gpui::Div {
+pub(super) fn segmented_track(tokens: &ThemeTokens) -> gpui::Div {
     div()
         .w_full()
         .p(px(2.0))
@@ -268,7 +270,7 @@ fn segmented_track(tokens: &ThemeTokens) -> gpui::Div {
         .gap(px(2.0))
 }
 
-fn segment_item(
+pub(super) fn segment_item(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     selected: bool,
@@ -314,7 +316,7 @@ fn segment_item(
     }
 }
 
-fn section_label(title: &'static str, tokens: &ThemeTokens) -> gpui::Div {
+pub(super) fn section_label(title: &'static str, tokens: &ThemeTokens) -> gpui::Div {
     div()
         .text_size(px(12.0))
         .font_weight(FontWeight::SEMIBOLD)
