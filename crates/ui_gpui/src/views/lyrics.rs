@@ -46,6 +46,8 @@ pub struct LyricsView {
     on_seek: Option<SeekCallback>,
     #[cfg(all(test, feature = "spike"))]
     renders: Arc<AtomicU64>,
+    #[cfg(test)]
+    probe: std::rc::Rc<crate::lyrics_input::LyricsProbe>,
 }
 
 impl LyricsView {
@@ -98,7 +100,14 @@ impl LyricsView {
             on_seek,
             #[cfg(all(test, feature = "spike"))]
             renders: Arc::new(AtomicU64::new(0)),
+            #[cfg(test)]
+            probe: std::rc::Rc::default(),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn probe(&self) -> std::rc::Rc<crate::lyrics_input::LyricsProbe> {
+        std::rc::Rc::clone(&self.probe)
     }
 
     #[cfg(all(test, feature = "spike"))]
@@ -187,6 +196,10 @@ impl Render for LyricsView {
         .hidden(self.hidden);
         if let Some(cb) = &self.on_seek {
             el = el.on_seek(Arc::clone(cb));
+        }
+        #[cfg(test)]
+        {
+            el = el.probe(std::rc::Rc::clone(&self.probe));
         }
         el
     }

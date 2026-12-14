@@ -11,7 +11,13 @@ pub mod frame_clock;
 pub mod host;
 pub mod icons;
 pub mod log_events;
+#[cfg(all(test, feature = "spike"))]
+mod lyrics_container_test;
 pub mod lyrics_element;
+#[cfg(all(test, feature = "spike"))]
+mod lyrics_fixtures;
+#[cfg(all(test, feature = "spike", windows))]
+mod lyrics_hwnd_test;
 mod lyrics_input;
 pub mod lyrics_paint;
 #[cfg(all(test, feature = "spike"))]
@@ -27,6 +33,8 @@ pub mod spike;
 pub mod spike_data;
 #[cfg(all(test, feature = "spike"))]
 mod spike_runtime_test;
+#[cfg(all(test, feature = "spike"))]
+mod test_host;
 pub mod theme;
 mod theme_color;
 pub mod views;

@@ -67,6 +67,8 @@ pub struct SpringLyricsElement {
     reduce_motion: bool,
     hidden: bool,
     on_seek: Option<SeekCallback>,
+    #[cfg(test)]
+    probe: Option<std::rc::Rc<crate::lyrics_input::LyricsProbe>>,
 }
 
 impl SpringLyricsElement {
@@ -90,7 +92,15 @@ impl SpringLyricsElement {
             reduce_motion: false,
             hidden: false,
             on_seek: None,
+            #[cfg(test)]
+            probe: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn probe(mut self, probe: std::rc::Rc<crate::lyrics_input::LyricsProbe>) -> Self {
+        self.probe = Some(probe);
+        self
     }
 
     /// Override lyric font size and vertical line spacing.
@@ -293,6 +303,8 @@ impl SpringLyricsElement {
             );
         }
         state.last_frame = Some(now);
+        #[cfg(test)]
+        crate::lyrics_input::LyricsProbe::record(self.probe.as_deref(), bounds, scroll_y);
 
         let (intro_alpha, intro_active) =
             lyrics_intro_alpha(self.intro_started, self.reduce_motion, now);

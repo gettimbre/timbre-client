@@ -13,6 +13,26 @@ use timbre_client_kernel::PlaybackClock;
 
 const MANUAL_SCROLL_RESUME_MS: u64 = 4_000;
 
+/// What the last paint of a lyrics element showed, for live GPUI tests.
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct LyricsProbe {
+    pub(crate) bounds: std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>,
+    pub(crate) scroll_y: std::cell::Cell<f32>,
+    pub(crate) paints: std::cell::Cell<u32>,
+}
+
+#[cfg(test)]
+impl LyricsProbe {
+    pub(crate) fn record(probe: Option<&Self>, bounds: gpui::Bounds<gpui::Pixels>, scroll_y: f32) {
+        if let Some(probe) = probe {
+            probe.bounds.set(Some(bounds));
+            probe.scroll_y.set(scroll_y);
+            probe.paints.set(probe.paints.get() + 1);
+        }
+    }
+}
+
 pub(crate) struct ManualScrollState {
     pub(crate) offset_bits: AtomicU32,
     pub(crate) active: AtomicBool,
@@ -84,6 +104,10 @@ pub(crate) fn register_lyrics_listeners(
     let wheel_hitbox = hitbox.clone();
     let wheel_scroll = Arc::clone(&manual_scroll);
     window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
+        #[cfg(test)]
+        if phase == DispatchPhase::Bubble {
+            wheel_trace::seen(event, wheel_hitbox.is_hovered(window));
+        }
         if phase != DispatchPhase::Bubble || !wheel_hitbox.is_hovered(window) {
             return;
         }
@@ -129,4 +153,21 @@ fn unix_now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+#[cfg(test)]
+pub(crate) mod wheel_trace {
+    use gpui::ScrollWheelEvent;
+    use std::sync::Mutex;
+
+    pub(crate) static LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    pub(crate) fn seen(event: &ScrollWheelEvent, hovered: bool) {
+        if let Ok(mut log) = LOG.lock() {
+            log.push(format!(
+                "at {:?} delta {:?} shift {} hovered {hovered}",
+                event.position, event.delta, event.modifiers.shift
+            ));
+        }
+    }
 }

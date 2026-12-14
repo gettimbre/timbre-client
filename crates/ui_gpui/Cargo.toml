@@ -18,5 +18,8 @@ timbre-edge-auth.workspace = true
 timbre-edge-palette.workspace = true
 timbre-edge-update.workspace = true
 
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+
 [lints]
 workspace = true
