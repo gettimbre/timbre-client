@@ -12,12 +12,16 @@ use std::sync::Arc;
 use std::time::Duration;
 use timbre_client_kernel::{ArtId, SmokedPalette};
 
-/// Maximum cached mini, thumb, and hero `RenderImage` textures.
-pub const MINI_LRU_CAPACITY: usize = 384;
+// Every cached image is held twice, as decoded BGRA and as a sprite-atlas tile
+// that also keeps its atlas texture alive; the three tiers hold about 38 MiB of
+// BGRA, a little above what a maximized 3440x1440 window shows at once.
+
+/// Maximum cached mini `RenderImage` textures (track rows, queue, player bar).
+pub const MINI_LRU_CAPACITY: usize = 192;
 /// Maximum cached thumbnail `RenderImage` textures (album grid & artist cards).
-pub const THUMB_LRU_CAPACITY: usize = 128;
+pub const THUMB_LRU_CAPACITY: usize = 96;
 /// Maximum cached hero `RenderImage` textures (Album Detail & Expand overlay).
-pub const HERO_LRU_CAPACITY: usize = 16;
+pub const HERO_LRU_CAPACITY: usize = 6;
 /// Pixel sizes requested for mini, thumbnail, and hero cover art.
 pub const MINI_ART_SIZE_PX: u32 = 96;
 /// Pixel size requested for thumbnail cover art.

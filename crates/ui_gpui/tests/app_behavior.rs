@@ -10,8 +10,8 @@ use timbre_client_kernel::{
     SphereMode, TlsMismatch, Track, TrackId,
 };
 use timbre_ui_gpui::app::art_cache::{
-    BoundedLru, HERO_LRU_CAPACITY, MINI_LRU_CAPACITY, THUMB_LRU_CAPACITY,
-    decode_square_cover_image, decode_to_render_image,
+    BoundedLru, HERO_ART_SIZE_PX, HERO_LRU_CAPACITY, MINI_ART_SIZE_PX, MINI_LRU_CAPACITY,
+    THUMB_ART_SIZE_PX, THUMB_LRU_CAPACITY, decode_square_cover_image, decode_to_render_image,
 };
 use timbre_ui_gpui::app::state::{
     AppViewState, Route, ShortcutAction, format_audio_tag, format_duration_ms,
@@ -78,9 +78,13 @@ fn encode_test_png(width: u32, height: u32, rgba: [u8; 4]) -> Result<Vec<u8>, im
 
 #[test]
 fn bounded_lru_evicts_least_recently_used_and_returns_replaced_and_drained_values() {
-    assert_eq!(MINI_LRU_CAPACITY, 384);
-    assert_eq!(THUMB_LRU_CAPACITY, 128);
-    assert_eq!(HERO_LRU_CAPACITY, 16);
+    let tier_bytes = |count: usize, side: u32| count * usize::try_from(side * side * 4).unwrap();
+    let decoded = tier_bytes(MINI_LRU_CAPACITY, MINI_ART_SIZE_PX)
+        + tier_bytes(THUMB_LRU_CAPACITY, THUMB_ART_SIZE_PX)
+        + tier_bytes(HERO_LRU_CAPACITY, HERO_ART_SIZE_PX);
+    assert!(decoded <= 40 << 20, "{decoded}");
+    // A maximized album grid shows about 65 thumbnails at once.
+    const { assert!(THUMB_LRU_CAPACITY >= 80) };
 
     let mut lru = BoundedLru::new(3);
     assert_eq!(lru.insert("a", 10u32), Vec::<u32>::new());
