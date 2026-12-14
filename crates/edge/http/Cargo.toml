@@ -20,6 +20,7 @@ timbre-client-kernel.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
 url.workspace = true
+webpki-roots.workspace = true
 
 [dev-dependencies]
 hyper = { workspace = true, features = ["server"] }

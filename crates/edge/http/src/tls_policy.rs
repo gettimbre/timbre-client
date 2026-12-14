@@ -3,9 +3,13 @@
 //! and hybrid `X25519MLKEM768` as the only key exchange. A server or proxy
 //! without it fails the handshake instead of falling back to `X25519`.
 
-use rustls::SupportedProtocolVersion;
+use rustls::client::WebPkiServerVerifier;
+use rustls::client::danger::ServerCertVerifier;
 use rustls::crypto::CryptoProvider;
 use rustls::crypto::aws_lc_rs::{self, cipher_suite, kx_group};
+use rustls::{RootCertStore, SupportedProtocolVersion};
+use rustls_platform_verifier::Verifier as PlatformVerifier;
+use std::sync::Arc;
 
 /// Protocol versions the client offers.
 pub(crate) static PROTOCOL_VERSIONS: &[&SupportedProtocolVersion] = &[&rustls::version::TLS13];
@@ -30,9 +34,33 @@ pub enum TlsProfile {
     TimbreServer,
     /// Public HTTPS services that do not offer hybrid key exchange yet (the
     /// GitHub release hosts): TLS 1.3 with `X25519MLKEM768` offered first
-    /// and `X25519` / `secp256r1` accepted. Certificates are still verified
-    /// against the OS store.
+    /// and `X25519` / `secp256r1` accepted. Certificates are verified
+    /// against the compiled-in Mozilla root set (`webpki-roots`), so a root
+    /// added to the OS store by TLS inspection, antivirus or a debugging
+    /// proxy cannot vouch for the release hosts.
     PublicWeb,
+}
+
+/// Certificate verifier for `profile`: the OS store for Timbre servers
+/// (which may use a private CA), the Mozilla set for public hosts.
+pub(crate) fn verifier_for(
+    profile: TlsProfile,
+    provider: &Arc<CryptoProvider>,
+) -> Result<Arc<dyn ServerCertVerifier>, String> {
+    match profile {
+        TlsProfile::TimbreServer => PlatformVerifier::new(Arc::clone(provider))
+            .map(|v| Arc::new(v) as Arc<dyn ServerCertVerifier>)
+            .map_err(|err| err.to_string()),
+        TlsProfile::PublicWeb => {
+            let roots = RootCertStore {
+                roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+            };
+            WebPkiServerVerifier::builder_with_provider(Arc::new(roots), Arc::clone(provider))
+                .build()
+                .map(|v| v as Arc<dyn ServerCertVerifier>)
+                .map_err(|err| err.to_string())
+        }
+    }
 }
 
 /// Crypto provider for `profile`.
@@ -65,5 +93,21 @@ pub(crate) fn handshake_failed_message(host_port: &str, detail: &str) -> String 
         )
     } else {
         format!("TLS handshake with {host_port} failed.")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{TlsProfile, provider_for, verifier_for};
+    use std::sync::Arc;
+
+    #[test]
+    fn public_web_trusts_only_the_compiled_in_roots() {
+        let provider = Arc::new(provider_for(TlsProfile::PublicWeb));
+        let verifier = verifier_for(TlsProfile::PublicWeb, &provider).unwrap();
+        assert!(
+            format!("{verifier:?}").starts_with("WebPkiServerVerifier"),
+            "{verifier:?}"
+        );
     }
 }

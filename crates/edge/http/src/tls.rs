@@ -2,7 +2,9 @@
 //! verification and LAN TOFU pinning.
 
 use crate::events::{failures, log_events};
-use crate::tls_policy::{PROTOCOL_VERSIONS, TlsProfile, handshake_failed_message, provider_for};
+use crate::tls_policy::{
+    PROTOCOL_VERSIONS, TlsProfile, handshake_failed_message, provider_for, verifier_for,
+};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
 use rustls::{
@@ -23,7 +25,7 @@ use tokio_rustls::client::TlsStream;
 /// Shared TLS context reusing one `aws-lc-rs` crypto provider and OS verifier.
 pub(crate) struct TlsContext {
     provider: Arc<CryptoProvider>,
-    platform: Arc<PlatformVerifier>,
+    platform: Arc<dyn ServerCertVerifier>,
     pin_store: Option<Arc<dyn TofuPinStore>>,
     logger: Arc<dyn Logger>,
 }
@@ -39,19 +41,19 @@ impl TlsContext {
         profile: TlsProfile,
     ) -> Fallible<Self> {
         let provider = Arc::new(provider_for(profile));
-        let platform = PlatformVerifier::new(Arc::clone(&provider)).map_err(|err| {
+        let platform = verifier_for(profile, &provider).map_err(|err| {
             Box::new(
                 ClientFailure::new(
                     failures::TLS_FAILED,
                     RecoveryKind::Internal,
-                    "Failed to initialize OS TLS certificate verifier.",
+                    "Failed to initialize the TLS certificate verifier.",
                 )
-                .with_detail(err.to_string()),
+                .with_detail(err),
             )
         })?;
         Ok(Self {
             provider,
-            platform: Arc::new(platform),
+            platform,
             pin_store,
             logger,
         })
@@ -152,7 +154,7 @@ impl TlsContext {
 
 struct TofuCertVerifier {
     provider: Arc<CryptoProvider>,
-    platform: Arc<PlatformVerifier>,
+    platform: Arc<dyn ServerCertVerifier>,
     host_port: String,
     pin_store: Option<Arc<dyn TofuPinStore>>,
     mismatch_slot: Arc<Mutex<Option<TlsMismatch>>>,

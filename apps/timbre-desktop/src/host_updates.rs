@@ -35,7 +35,7 @@ impl DesktopUpdater {
             cache: Mutex::new(UpdateCache::load(&cache_path)),
             cache_path,
             http: OnceLock::new(),
-            exe: std::env::current_exe().ok(),
+            exe: timbre_edge_update::running_exe().ok(),
             logger,
         }
     }

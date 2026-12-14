@@ -23,7 +23,9 @@ LAN TOFU SHA-256 pinning, OS proxy (`HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`) with
 - `TlsProfile::TimbreServer` (the default) offers TLS 1.3 with
   `X25519MLKEM768` as the only group. `TlsProfile::PublicWeb`, used only by
   the self-update client for the GitHub release hosts, stays TLS 1.3 and
-  offers `X25519MLKEM768` first but also `X25519` and `secp256r1`.
+  offers `X25519MLKEM768` first but also `X25519` and `secp256r1`, and
+  verifies certificates against the compiled-in `webpki-roots` set instead
+  of the OS store.
 - `verify_tls12_signature` and `verify_tls13_signature` always enforce full
   cryptographic signature verification; TOFU pinning never bypasses handshake
   signatures and only accepts leaf certificates whose SHA-256 digest matches

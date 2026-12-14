@@ -3,7 +3,8 @@
 
 use crate::archive::extract_binary;
 use crate::events::failures;
-use crate::install::{InstallKind, Platform};
+use crate::install::Platform;
+use crate::install_kind::InstallKind;
 use crate::policy;
 use crate::sums::{MAX_SUMS_BYTES, Sums, digests_match};
 use crate::swap::swap_executable;

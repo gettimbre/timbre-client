@@ -73,6 +73,8 @@ exceptions = [
     { crate = "symphonia-format-ogg", allow = ["MPL-2.0"] },
     { crate = "symphonia-format-riff", allow = ["MPL-2.0"] },
     { crate = "symphonia-metadata", allow = ["MPL-2.0"] },
+    # Mozilla root data for update traffic in crates/edge/http, as in the server.
+    { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
 ]
 
 [licenses.private]

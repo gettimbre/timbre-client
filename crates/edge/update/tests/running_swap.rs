@@ -87,12 +87,13 @@ fn swaps_a_running_executable_and_cleans_up_afterwards() {
     first.kill().unwrap();
     first.wait().unwrap();
     remove_stale(&exe);
-    let left: Vec<_> = fs::read_dir(&dir)
+    let mut left: Vec<_> = fs::read_dir(&dir)
         .unwrap()
         .flatten()
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .collect();
-    assert_eq!(left, [name]);
+    left.sort();
+    assert_eq!(left, [name.to_owned(), format!("{name}.update.lock")]);
     fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -124,6 +125,7 @@ fn stale_cleanup_leaves_unrelated_files_alone() {
             "notes.old",
             "timbre-desktop.exe",
             "timbre-desktop.exe.old.txt",
+            "timbre-desktop.exe.update.lock",
             "timbre.exe.old"
         ]
     );

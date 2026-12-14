@@ -27,7 +27,8 @@ entry-checked zip and tar.gz reading, package-manager detection, and the
   by the HTTP client. A refused hop does not fall back to another path.
 - The desktop host builds the update `HttpClient` with
   `TlsProfile::PublicWeb` and no TOFU pin store: GitHub does not offer the
-  hybrid group yet, and its certificates must verify against the OS store.
+  hybrid group yet, and its certificates verify against the compiled-in
+  Mozilla roots (`webpki-roots`), never roots added to the OS store.
 - Requests carry only `User-Agent: timbre-desktop/<version>`, `Accept` on
   the API call, and `If-None-Match` when an `ETag` is cached. No telemetry.
 - The archive digest is compared (constant time) with its `SHA256SUMS.txt`
@@ -36,11 +37,22 @@ entry-checked zip and tar.gz reading, package-manager detection, and the
   is read, capped at 512 MiB.
 - Scoop, Homebrew, and `WinGet` installs are never replaced; the caller
   gets the manager's command, or for `WinGet` (no client package is
-  published, so no id is named) a hint and the releases page. Only strictly newer versions are installed.
-- The swap stages `<exe>.new`, renames the running file to `<exe>.old`
-  (parking a locked earlier `.old` under a unique name), renames the staged
-  file into place, and rolls back on failure. `remove_stale` deletes
-  leftovers at start-up.
+  published, so no id is named) a hint and the releases page. Only
+  strictly newer versions are installed.
+- Install-kind detection (`install_kind.rs`) is structural (Scoop
+  `apps/<app>/(current|<version>)/` with `manifest.json` and
+  `install.json`, any `WinGet/Packages` or `WinGet/Links`, any `Cellar` or
+  `Caskroom`, `HOMEBREW_PREFIX`) and shares its rules and vectors with the
+  server's `InstallKind::classify`; change both together.
+- The swap holds `<exe>.update.lock` throughout, stages under a unique
+  `<exe>.<pid>-<nanos>.new` that carries the current file's owner, mode
+  (Unix) and access list (Windows), and refuses when that copy fails. On
+  Unix the target is hard-linked to `.old` and the staged file renamed over
+  it, so the target never goes missing; on Windows it is renamed aside
+  first, and a missing target next to an `.old` is restored before the next
+  swap. A locked earlier `.old` is parked under a unique name.
+  `remove_stale` deletes leftovers at start-up unless an update holds the
+  lock.
 - Automatic checks run at most once per 24 h and never when
   `TIMBRE_NO_UPDATE_CHECK` is set or the user turned them off.
 

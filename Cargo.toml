@@ -64,6 +64,7 @@ timbre-ui-gpui = { path = "crates/ui_gpui" }
 tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["tls12"] }
 url = "2.5.9"
+webpki-roots = "1.0.7"
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
 
 # Line tables keep file:line in workspace backtraces; full debug info for
