@@ -2,6 +2,7 @@
 //! repainting, paused idle convergence, paused restart, and GPU texture release.
 
 use crate::ambient_element::release_dropped_image_count;
+use crate::frame_clock::SoftwareRender;
 use crate::spike::SpikeView;
 use gpui::{
     App, Application, AsyncApp, Bounds, Timer, WindowBounds, WindowHandle, WindowOptions,
@@ -90,6 +91,44 @@ async fn check_steady_state_caching(
     Ok(c1)
 }
 
+async fn check_software_render_pacing(
+    handle: WindowHandle<SpikeView>,
+    cx: &mut AsyncApp,
+) -> Result<(), String> {
+    cx.update(|cx| cx.set_global(SoftwareRender(true)))
+        .map_err(|err| format!("failed setting software render: {err}"))?;
+    Timer::after(Duration::from_millis(300)).await;
+    let s0 = snapshot_counts(handle, cx)?;
+    Timer::after(Duration::from_millis(1000)).await;
+    let s1 = snapshot_counts(handle, cx)?;
+    cx.update(|cx| cx.set_global(SoftwareRender(false)))
+        .map_err(|err| format!("failed clearing software render: {err}"))?;
+    // 1000 ms at the 250 ms software pace allows 4 frames; 6 leaves timer jitter.
+    let deltas = [
+        ("amb", s1.amb - s0.amb),
+        ("sph", s1.sph - s0.sph),
+        ("lyr", s1.lyr - s0.lyr),
+        ("scr", s1.scr - s0.scr),
+    ];
+    if let Some((leaf, n)) = deltas.iter().find(|(_, n)| *n > 6) {
+        return Err(format!(
+            "{leaf} repainted {n} times in 1 s under software render"
+        ));
+    }
+    let _ = handle.update(cx, |_, window, _| window.refresh());
+    Timer::after(Duration::from_millis(300)).await;
+    let h0 = snapshot_counts(handle, cx)?;
+    Timer::after(Duration::from_millis(300)).await;
+    let h1 = snapshot_counts(handle, cx)?;
+    if h1.lyr <= h0.lyr + 6 {
+        return Err(format!(
+            "lyrics stayed on the software pace after the GPU came back: {}",
+            h1.lyr - h0.lyr
+        ));
+    }
+    Ok(())
+}
+
 async fn check_theme_and_palette_repaints(
     handle: WindowHandle<SpikeView>,
     before: &RenderCounts,
@@ -157,6 +196,7 @@ async fn run_all_runtime_checks(
     cx: &mut AsyncApp,
 ) -> Result<(), String> {
     let steady = check_steady_state_caching(handle, cx).await?;
+    check_software_render_pacing(handle, cx).await?;
     check_theme_and_palette_repaints(handle, &steady, cx).await?;
     check_pause_idle_and_restart(handle, cx).await?;
 

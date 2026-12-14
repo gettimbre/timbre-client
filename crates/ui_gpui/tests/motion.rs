@@ -18,7 +18,7 @@ use timbre_ui_gpui::app::motion::{
     sidebar_indicator_center_px,
 };
 use timbre_ui_gpui::app::state::{LoadPhase, Selection};
-use timbre_ui_gpui::frame_clock::scrubber_repaint_interval;
+use timbre_ui_gpui::frame_clock::{SOFTWARE_FRAME_INTERVAL, paced_due, scrubber_repaint_interval};
 
 #[test]
 fn spring_from_rest_is_monotonic_with_zero_overshoot_and_exact_initial_state() {
@@ -313,6 +313,46 @@ fn repaint_cadence_settles_ambient_and_paces_scrubber_to_one_device_pixel() {
         scrubber_repaint_interval(3_600_000, 600.0, 1.0),
         Duration::from_millis(500)
     );
+}
+
+/// Frames a continuous loop gets in `span` when the display offers a vsync
+/// every `vsync` and each paint asks for the next one after `ask`.
+fn frames_in(span: Duration, vsync: Duration, ask: Duration, software: bool) -> u32 {
+    let t0 = Instant::now();
+    let mut now = t0;
+    let mut next = t0;
+    let mut frames = 0;
+    while now < t0 + span {
+        if now >= next {
+            frames += 1;
+            next = paced_due(now, now + ask, software);
+        }
+        now += vsync;
+    }
+    frames
+}
+
+#[test]
+fn software_render_caps_vsync_and_timer_loops_at_four_frames_a_second() {
+    let ten_s = Duration::from_secs(10);
+    let vsync_180hz = Duration::from_micros(5_556);
+    // Synced lyrics ask for every vsync, the ambient drift for every 16 ms.
+    for ask in [
+        Duration::ZERO,
+        Duration::from_millis(16),
+        Duration::from_millis(33),
+    ] {
+        let soft = frames_in(ten_s, vsync_180hz, ask, true);
+        assert!(
+            soft <= 41,
+            "{soft} software frames in 10 s for a {ask:?} loop"
+        );
+    }
+    assert!(frames_in(ten_s, vsync_180hz, Duration::ZERO, false) >= 1_790);
+    let now = Instant::now();
+    let slow = now + Duration::from_secs(2);
+    assert_eq!(paced_due(now, slow, true), slow);
+    assert_eq!(paced_due(now, now, true), now + SOFTWARE_FRAME_INTERVAL);
 }
 
 #[test]

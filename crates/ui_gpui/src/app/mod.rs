@@ -70,6 +70,7 @@ mod remote_related;
 mod remote_row_parts;
 mod remote_stage;
 mod remote_tracks;
+mod render_probe;
 mod search;
 mod search_remote;
 pub mod search_results;

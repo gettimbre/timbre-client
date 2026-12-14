@@ -9,6 +9,8 @@ pub const SPIKE_WINDOW_OPENED: LogEvent = LogEvent::new("ui.spike_window_opened"
 pub const APP_WINDOW_OPENED: LogEvent = LogEvent::new("ui.app_window_opened");
 /// Opening the main Timbre desktop application window failed.
 pub const WINDOW_OPEN_FAILED: LogEvent = LogEvent::new("ui.window_open_failed");
+/// The window started or stopped rendering through a software adapter.
+pub const SOFTWARE_RENDER_CHANGED: LogEvent = LogEvent::new("ui.software_render_changed");
 /// User switched active client theme mode.
 pub const THEME_CHANGED: LogEvent = LogEvent::new("ui.theme_changed");
 /// An interactive sign-in failed below the UI (socket, browser, `DevTools`).
