@@ -257,11 +257,9 @@ fn package_manager_installs_are_never_replaced() {
         let t = FakeTransport::default();
         let err = apply_update(&t, &v("0.1.4"), &v("0.1.3"), &p, &exe).unwrap_err();
         assert_eq!(err.code, failures::MANAGED_INSTALL, "{tag}");
-        assert!(
-            err.detail
-                .as_deref()
-                .is_some_and(|c| c.contains("timbre-desktop"))
-        );
+        let advice = err.detail.unwrap_or_default();
+        assert!(!advice.is_empty(), "{tag}");
+        assert!(!advice.contains("winget upgrade"), "{tag}: {advice}");
         assert!(t.urls().is_empty(), "{tag} touched the network");
         assert_eq!(fs::read(&exe).unwrap(), b"OLD BUILD");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);

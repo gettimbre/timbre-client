@@ -39,13 +39,28 @@ impl InstallKind {
         }
     }
 
-    /// Package-manager command that upgrades the desktop client.
+    /// A package manager owns the file, so it is never replaced in place.
+    pub const fn is_managed(self) -> bool {
+        !matches!(self, Self::Standalone)
+    }
+
+    /// Package-manager command that upgrades the desktop client. No `WinGet`
+    /// package of the client is published, so there is no id to name.
     pub const fn command(self) -> Option<&'static str> {
         match self {
-            Self::Standalone => None,
+            Self::Standalone | Self::Winget => None,
             Self::Scoop => Some("scoop update timbre-desktop"),
             Self::Homebrew => Some("brew upgrade --cask timbre-desktop"),
-            Self::Winget => Some("winget upgrade timbre-desktop"),
+        }
+    }
+
+    /// Plain advice for a managed install that has no command to copy.
+    pub const fn hint(self) -> Option<&'static str> {
+        match self {
+            Self::Winget => Some(
+                "Installed with WinGet: update it with WinGet, or download the latest release.",
+            ),
+            Self::Standalone | Self::Scoop | Self::Homebrew => None,
         }
     }
 
@@ -150,6 +165,14 @@ mod tests {
             assert_eq!(InstallKind::detect(Path::new(path)), kind, "{path}");
         }
         assert_eq!(InstallKind::Standalone.command(), None);
+        assert!(!InstallKind::Standalone.is_managed());
+        assert!(InstallKind::Winget.is_managed());
+        assert_eq!(InstallKind::Winget.command(), None);
+        assert!(
+            InstallKind::Winget
+                .hint()
+                .is_some_and(|h| !h.contains("winget upgrade"))
+        );
         assert_eq!(
             InstallKind::Scoop.command(),
             Some("scoop update timbre-desktop")

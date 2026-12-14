@@ -35,7 +35,8 @@ entry-checked zip and tar.gz reading, package-manager detection, and the
   or non-regular entry rejects the whole archive; only the root executable
   is read, capped at 512 MiB.
 - Scoop, Homebrew, and `WinGet` installs are never replaced; the caller
-  gets the manager's command. Only strictly newer versions are installed.
+  gets the manager's command, or for `WinGet` (no client package is
+  published, so no id is named) a hint and the releases page. Only strictly newer versions are installed.
 - The swap stages `<exe>.new`, renames the running file to `<exe>.old`
   (parking a locked earlier `.old` under a unique name), renames the staged
   file into place, and rolls back on failure. `remove_stale` deletes

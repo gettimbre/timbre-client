@@ -51,7 +51,6 @@ impl TimbreApp {
         let leaves = create_leaf_views(
             &host,
             theme,
-            state.active_sphere_mode(false),
             ui_prefs.session.position_ms / 1_000,
             playback.volume(),
             state.reduce_motion,
@@ -90,8 +89,6 @@ impl TimbreApp {
             measured_stage_width_px,
             ambient: leaves.ambient,
             expand_ambient: leaves.expand_ambient,
-            brand_sphere: leaves.brand_sphere,
-            onboarding_sphere: leaves.onboarding_sphere,
             recovery_toast_sphere: leaves.recovery_toast_sphere,
             drawer_lyrics: leaves.drawer_lyrics,
             expand_lyrics: leaves.expand_lyrics,

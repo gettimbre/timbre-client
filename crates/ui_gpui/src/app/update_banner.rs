@@ -2,7 +2,7 @@
 //! a newer server or plugin release) with a per-version `Hide`.
 
 use crate::app::TimbreApp;
-use crate::app::settings_updates::command_row;
+use crate::app::settings_updates::{command_row, hint_block};
 use crate::app::widgets::popover_shadow;
 use crate::app::widgets_buttons::{ghost_button, primary_button};
 use crate::theme::ThemeTokens;
@@ -36,6 +36,8 @@ impl TimbreApp {
                     tokens,
                     cx,
                 ));
+            } else if let Some(hint) = &status.hint {
+                body = body.child(hint_block("upd-banner-releases", hint, tokens));
             } else if let Some(note) = &ui.note {
                 body = body.child(
                     div()

@@ -5,10 +5,12 @@
 use crate::app::TimbreApp;
 use crate::app::settings::{section_label, segment_item, segmented_track};
 use crate::app::widgets_buttons::{ghost_button, primary_button};
+use crate::app::widgets_links::link;
 use crate::icons::Icon;
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, ElementId, FontWeight, SharedString, div, prelude::*, px};
 use std::time::{SystemTime, UNIX_EPOCH};
+use timbre_edge_update::policy::releases_page;
 
 fn checked_ago(checked_at: u64) -> String {
     if checked_at == 0 {
@@ -24,6 +26,21 @@ fn checked_ago(checked_at: u64) -> String {
         3_600..86_400 => format!("Checked {} h ago", secs / 3_600),
         _ => format!("Checked {} d ago", secs / 86_400),
     }
+}
+
+/// Advice for a managed install without a command, plus the releases page.
+pub(super) fn hint_block(id: impl Into<ElementId>, hint: &str, tokens: &ThemeTokens) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .child(
+            div()
+                .text_size(px(11.0))
+                .text_color(tokens.ink_secondary)
+                .child(SharedString::from(hint.to_owned())),
+        )
+        .child(link(id, "Releases page", &releases_page(), 11.0, tokens))
 }
 
 /// Command text in a mono chip with a `Copy` action next to it.
@@ -200,6 +217,10 @@ impl TimbreApp {
                     tokens,
                     cx,
                 ));
+        } else if status.available()
+            && let Some(hint) = &status.hint
+        {
+            section = section.child(hint_block("set-upd-releases", hint, tokens));
         }
         for (idx, line) in ui.server_lines.iter().enumerate() {
             section = section

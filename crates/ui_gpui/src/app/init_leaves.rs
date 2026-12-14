@@ -38,8 +38,6 @@ pub const fn should_animate_sphere(mode: SphereMode) -> bool {
 pub(crate) struct LeafViews {
     pub(crate) ambient: Entity<AmbientView>,
     pub(crate) expand_ambient: Entity<AmbientView>,
-    pub(crate) brand_sphere: Entity<SphereView>,
-    pub(crate) onboarding_sphere: Entity<SphereView>,
     pub(crate) recovery_toast_sphere: Entity<SphereView>,
     pub(crate) drawer_lyrics: Entity<LyricsView>,
     pub(crate) expand_lyrics: Entity<LyricsView>,
@@ -52,7 +50,6 @@ pub(crate) struct LeafViews {
 pub(crate) fn create_leaf_views(
     host: &Arc<dyn AppHost>,
     theme: ThemeMode,
-    sphere_mode: SphereMode,
     initial_elapsed_secs: u64,
     initial_volume: f32,
     reduce_motion: bool,
@@ -102,14 +99,6 @@ pub(crate) fn create_leaf_views(
             v.set_snap_palette(reduce_motion, cx);
             v
         }),
-        brand_sphere: sp(
-            "app-brand-sphere",
-            sphere_mode,
-            22.0,
-            !reduce_motion && should_animate_sphere(sphere_mode),
-            cx,
-        ),
-        onboarding_sphere: sp("onboarding-sphere", SphereMode::Exploring, 56.0, false, cx),
         recovery_toast_sphere: sp(
             "recovery-toast-sphere",
             SphereMode::Transcoding,
@@ -244,14 +233,6 @@ impl TimbreApp {
         reduce: bool,
         cx: &mut Context<Self>,
     ) {
-        let sphere_mode = self
-            .state
-            .active_sphere_mode(self.playback.is_fallback_active());
-        let onboarding_mode = if self.state.connection.busy_connecting {
-            SphereMode::Syncing
-        } else {
-            SphereMode::Exploring
-        };
         let toast_mode = self
             .state
             .recovery
@@ -260,22 +241,8 @@ impl TimbreApp {
             .map_or(SphereMode::Transcoding, |t| t.sphere_mode);
         let toast_animate =
             !reduce && self.state.recovery.toast.is_some() && should_animate_sphere(toast_mode);
-        for (entity, mode, animate) in [
-            (
-                &self.brand_sphere,
-                sphere_mode,
-                !reduce && should_animate_sphere(sphere_mode),
-            ),
-            (
-                &self.onboarding_sphere,
-                onboarding_mode,
-                !reduce && should_animate_sphere(onboarding_mode),
-            ),
-            (&self.recovery_toast_sphere, toast_mode, toast_animate),
-        ] {
-            entity.update(cx, |v, cx| {
-                v.set_state_with_palette(mode, theme, accent_pal, animate, cx);
-            });
-        }
+        self.recovery_toast_sphere.update(cx, |v, cx| {
+            v.set_state_with_palette(toast_mode, theme, accent_pal, toast_animate, cx);
+        });
     }
 }

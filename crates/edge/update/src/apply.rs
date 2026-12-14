@@ -95,14 +95,15 @@ pub fn apply_update(
     exe: &Path,
 ) -> Fallible {
     let kind = InstallKind::detect(exe);
-    if let Some(command) = kind.command() {
+    if kind.is_managed() {
+        let advice = kind.command().or(kind.hint()).unwrap_or_default();
         return Err(Box::new(
             ClientFailure::new(
                 failures::MANAGED_INSTALL,
                 RecoveryKind::Internal,
-                format!("{} manages this install. Run: {command}", kind.label()),
+                format!("{} manages this install. {advice}", kind.label()),
             )
-            .with_detail(command.to_owned()),
+            .with_detail(advice.to_owned()),
         ));
     }
     if version <= current {

@@ -5,10 +5,10 @@
 use crate::app::TimbreApp;
 use crate::app::ellipsis::EllipsisExt;
 use crate::app::window_chrome::render_frameless_topbar;
+use crate::brand_mark::brand_mark;
 use crate::host::SavedServer;
 use crate::theme::ThemeTokens;
-use crate::views::cached_fixed;
-use gpui::{AnyElement, AnyView, Context, FontWeight, MouseButton, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, MouseButton, Window, div, prelude::*, px};
 use timbre_client_kernel::AuthMode;
 
 impl TimbreApp {
@@ -33,7 +33,7 @@ impl TimbreApp {
             .flex_col()
             .items_center()
             .gap(px(14.0))
-            .child(self.render_onboarding_brand(tokens))
+            .child(Self::render_onboarding_brand(tokens))
             .child(self.render_onboarding_server_field(window, tokens, cx))
             .when(auth_mode != AuthMode::Forwarded, |col| {
                 col.child(self.render_onboarding_credential_field(window, tokens, cx))
@@ -92,14 +92,14 @@ impl TimbreApp {
             )
     }
 
-    fn render_onboarding_brand(&self, tokens: &ThemeTokens) -> AnyElement {
+    fn render_onboarding_brand(tokens: &ThemeTokens) -> AnyElement {
         div()
             .pb(px(6.0))
             .flex()
             .flex_col()
             .items_center()
             .gap(px(8.0))
-            .child(AnyView::from(self.onboarding_sphere.clone()).cached(cached_fixed(56.0, 56.0)))
+            .child(brand_mark(56.0, tokens))
             .child(
                 div()
                     .pt(px(2.0))

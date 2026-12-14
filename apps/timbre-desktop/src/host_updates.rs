@@ -75,7 +75,8 @@ impl DesktopUpdater {
             auto_check: cache.auto_check,
             env_disabled: env_disabled(),
             command: kind.command().map(str::to_owned),
-            manager: kind.command().map(|_| kind.label().to_owned()),
+            manager: kind.is_managed().then(|| kind.label().to_owned()),
+            hint: kind.hint().map(str::to_owned),
             platform_supported: Platform::current().is_some() && self.exe.is_some(),
             checked_at: cache.checked_at,
         }

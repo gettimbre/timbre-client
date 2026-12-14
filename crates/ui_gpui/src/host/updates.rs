@@ -21,8 +21,10 @@ pub struct UpdateStatus {
     pub env_disabled: bool,
     /// Package-manager command when one owns the install.
     pub command: Option<String>,
-    /// Name of that package manager.
+    /// Name of the package manager that owns the install.
     pub manager: Option<String>,
+    /// Advice for a managed install without a command (`WinGet`).
+    pub hint: Option<String>,
     /// Releases ship an archive for this platform.
     pub platform_supported: bool,
     /// Unix seconds of the last successful check, `0` for never.
@@ -44,7 +46,7 @@ impl UpdateStatus {
 
     /// `Update & Restart` is offered (standalone install on a released platform).
     pub fn can_self_update(&self) -> bool {
-        self.command.is_none() && self.platform_supported
+        self.manager.is_none() && self.platform_supported
     }
 }
 
@@ -169,7 +171,7 @@ mod tests {
         assert!(status.banner_visible());
         status.latest = Some("0.1.3".to_owned());
         assert!(!status.available());
-        status.command = Some("scoop update timbre-desktop".to_owned());
+        status.manager = Some("WinGet".to_owned());
         assert!(!status.can_self_update());
     }
 

@@ -7,6 +7,7 @@ use crate::app::ellipsis::EllipsisExt;
 use crate::app::state::Route;
 use crate::app::tooltip::TipExt;
 use crate::app::widgets::borderless_icon_button;
+use crate::brand_mark::brand_mark;
 use crate::icons::{Icon, icon};
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, FontWeight, WindowControlArea, canvas, div, hsla, prelude::*, px};
@@ -123,9 +124,7 @@ impl TimbreApp {
                     .flex()
                     .items_center()
                     .gap(px(10.0))
-                    // Empty 22x22 placeholder; the live brand SphereView sits
-                    // above this slot as a root-level sibling in window_chrome.
-                    .child(div().w(px(22.0)).h(px(22.0)).flex_shrink_0())
+                    .child(brand_mark(22.0, tokens))
                     .child(
                         div()
                             .text_size(px(16.0))

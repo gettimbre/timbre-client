@@ -152,8 +152,6 @@ pub struct TimbreApp {
     pub(crate) measured_stage_width_px: Rc<Cell<Option<f32>>>,
     pub(crate) ambient: Entity<AmbientView>,
     pub(crate) expand_ambient: Entity<AmbientView>,
-    pub(crate) brand_sphere: Entity<SphereView>,
-    pub(crate) onboarding_sphere: Entity<SphereView>,
     pub(crate) recovery_toast_sphere: Entity<SphereView>,
     pub(crate) drawer_lyrics: Entity<LyricsView>,
     pub(crate) expand_lyrics: Entity<LyricsView>,

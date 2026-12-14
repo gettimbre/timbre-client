@@ -81,6 +81,11 @@ pub fn latest_page_url() -> Fallible<Url> {
     fixed(&format!("https://github.com/{REPO}/releases/latest"))
 }
 
+/// Release list, offered when no package command applies.
+pub fn releases_page() -> String {
+    format!("https://github.com/{REPO}/releases")
+}
+
 /// Human release page for `version`.
 pub fn release_page(version: &Version) -> String {
     format!("https://github.com/{REPO}/releases/tag/{}", version.tag())

@@ -8,7 +8,7 @@ use crate::app::layout::{CARD_RIGHT_MARGIN_PX, COLLAPSED_SIDEBAR_GUTTER_PX, SIDE
 use crate::app::surface::{CARD_RADIUS_PX, content_surface, specular_edge};
 use crate::icons::{Icon, icon};
 use crate::theme::{ThemeTokens, palette_detail_wash_top};
-use crate::views::{cached_fill, cached_fixed, cached_fixed_h};
+use crate::views::{cached_fill, cached_fixed_h};
 use gpui::{
     AnyElement, AnyView, Context, Hsla, Rgba, WindowControlArea, div, linear_color_stop,
     linear_gradient, prelude::*, px,
@@ -300,8 +300,8 @@ impl TimbreApp {
     }
 
     fn render_sidebar_slot(&self) -> AnyElement {
-        // Keep the animated brand sphere and vertical accent rail as siblings
-        // of `SidebarPaneView` so their repaints never invalidate the pane cache.
+        // Keep the vertical accent rail a sibling of `SidebarPaneView` so its
+        // repaints never invalidate the pane cache.
         div()
             .relative()
             .w(px(SIDEBAR_WIDTH_PX))
@@ -309,11 +309,6 @@ impl TimbreApp {
             .flex_shrink_0()
             .overflow_hidden()
             .child(AnyView::from(self.sidebar_pane.clone()).cached(cached_fill()))
-            .child(
-                div().absolute().left(px(18.0)).top(px(13.0)).child(
-                    AnyView::from(self.brand_sphere.clone()).cached(cached_fixed(22.0, 22.0)),
-                ),
-            )
             .child(
                 div()
                     .absolute()
