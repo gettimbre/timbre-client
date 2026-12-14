@@ -1,5 +1,6 @@
 //! Tier-2 pure GPUI desktop shell and custom animated elements.
 
+pub mod ambient_cadence;
 pub mod ambient_element;
 pub mod app;
 mod brand_mark;
@@ -30,7 +31,8 @@ pub mod theme;
 mod theme_color;
 pub mod views;
 
-pub use ambient_element::{AMBIENT_FRAME_INTERVAL, AmbientGradientElement};
+pub use ambient_cadence::{AMBIENT_DRIFT_INTERVAL, AMBIENT_TRANSITION_INTERVAL};
+pub use ambient_element::AmbientGradientElement;
 pub use app::TimbreApp;
 pub use host::AppHost;
 pub use icons::EmbeddedIcons;
