@@ -198,18 +198,24 @@ fn wheel_scrolls_plain_lyrics_in_the_drawer_and_expand(cx: &mut TestAppContext) 
 fn wheel_overrides_synced_follow_for_four_seconds(cx: &mut TestAppContext) {
     let (rig, cx) = rig(cx);
     let (_, _, expand, probe) = probes(&rig, cx);
+    // The override window is wall-clock time; snapping keeps a slow runner
+    // from spending it on spring frames.
+    cx.update(|_, cx| {
+        rig.app
+            .update(cx, |app, cx| app.action_set_reduce_motion(true, cx));
+    });
     open_expand(&rig, cx, true);
     load(&rig, cx, true, PlaybackState::Playing);
-    frames(&rig, cx, 60, &expand);
+    frames(&rig, cx, 3, &expand);
     let following = probe.scroll_y.get();
 
     wheel(cx, center(&probe), 3.0);
     let wheeled = std::time::Instant::now();
-    frames(&rig, cx, 100, &expand);
+    frames(&rig, cx, 3, &expand);
     let held = probe.scroll_y.get() - following;
     assert!(
         wheeled.elapsed() < Duration::from_millis(3_500),
-        "settling took {:?}, past the override window",
+        "three frames took {:?}, past the override window",
         wheeled.elapsed()
     );
     assert_three_lines(
@@ -219,7 +225,7 @@ fn wheel_overrides_synced_follow_for_four_seconds(cx: &mut TestAppContext) {
     );
 
     std::thread::sleep(Duration::from_millis(4_500).saturating_sub(wheeled.elapsed()));
-    frames(&rig, cx, 120, &expand);
+    frames(&rig, cx, 3, &expand);
     let back = probe.scroll_y.get();
     assert!(
         (back - following).abs() < 0.5,
