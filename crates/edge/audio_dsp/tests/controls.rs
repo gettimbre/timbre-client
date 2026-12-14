@@ -314,7 +314,7 @@ fn seek_handle_returns_without_deadlock_on_parked_sink_and_preload_checked_filte
     let flac_long = encode_flac_pcm16(rate, 2, &sine_wave(rate, 2, 440.0, 0.4, 0, long_frames));
     let flac_short = encode_flac_pcm16(rate, 2, &sine_wave(rate, 2, 660.0, 0.4, 0, 12_000));
     let clock = Arc::new(PlaybackClock::new());
-    let (engine, _parked_sink) =
+    let (engine, parked_sink) =
         AudioEngine::new(rate, Arc::clone(&clock), Arc::new(NoopLogger)).expect("engine start");
     engine
         .load(LoadTrack {
@@ -325,6 +325,8 @@ fn seek_handle_returns_without_deadlock_on_parked_sink_and_preload_checked_filte
             start_offset_ms: 0,
         })
         .unwrap();
+    // A track-scoped seek finds 700 only once the worker has opened it.
+    wait_for_ring_frames(&parked_sink, 0, TIMEOUT);
     // Stale preload returns false; current generation returns true.
     engine.set_queue_generation(5);
     assert!(
