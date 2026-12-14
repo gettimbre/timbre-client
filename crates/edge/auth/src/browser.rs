@@ -5,7 +5,8 @@
 //! the build free of an embedded webview.
 
 use crate::capture::{
-    evaluate_cookies, is_safe_login_url, match_header, parse_cookies, scoped_cookie_header,
+    evaluate_cookies, is_safe_login_url, is_scoped_cookie_domain, match_header, parse_cookies,
+    scoped_cookie_header,
 };
 use crate::requests::RequestUrls;
 use crate::ws::WsClient;
@@ -28,6 +29,8 @@ pub enum CaptureError {
     NoBrowser,
     /// The login URL is not a plain `https` URL.
     BadLoginUrl,
+    /// A cookie hint names a bare suffix such as `com` instead of one site.
+    BroadCookieDomain,
     /// The user closed the login window first.
     Closed,
     /// The caller set the cancel flag.
@@ -47,6 +50,9 @@ impl fmt::Display for CaptureError {
             }
             Self::BadLoginUrl => {
                 f.write_str("The source sent a sign-in link that cannot be opened.")
+            }
+            Self::BroadCookieDomain => {
+                f.write_str("The source asked for the cookies of a whole domain suffix.")
             }
             Self::Closed => f.write_str("The sign-in window was closed before sign-in finished."),
             Self::Cancelled => f.write_str("Sign-in was cancelled."),
@@ -206,6 +212,11 @@ pub fn capture_session(
 ) -> Result<Secret<String>, CaptureError> {
     if !is_safe_login_url(&hint.login_url) {
         return Err(CaptureError::BadLoginUrl);
+    }
+    if hint.capture_kind != CaptureKind::NetworkHeader
+        && !is_scoped_cookie_domain(&hint.cookie_domain)
+    {
+        return Err(CaptureError::BroadCookieDomain);
     }
     let browser = find_browser().ok_or(CaptureError::NoBrowser)?;
     let mut session = launch(&browser, &hint.login_url)?;

@@ -1,9 +1,12 @@
 //! Cookie and header capture matching for browser-session hints.
 
 use serde_json::json;
+use std::sync::atomic::AtomicBool;
+use std::time::{Duration, Instant};
 use timbre_client_kernel::{BrowserSessionHint, CaptureKind, Secret};
 use timbre_edge_auth::{
-    Cookie, domain_matches, evaluate_cookies, is_safe_login_url, match_header, parse_cookies,
+    CaptureError, Cookie, capture_session, domain_matches, evaluate_cookies, is_safe_login_url,
+    is_scoped_cookie_domain, match_header, parse_cookies,
 };
 
 fn plain(secret: Option<Secret<String>>) -> Option<String> {
@@ -38,6 +41,48 @@ fn domains_match_subdomains_both_ways_but_not_lookalikes() {
     assert!(domain_matches(".example.com", "music.example.com"));
     assert!(!domain_matches("badexample.com", ".example.com"));
     assert!(!domain_matches("", ".example.com"));
+}
+
+#[test]
+fn hint_domains_must_name_one_site() {
+    for ok in [
+        ".example.com",
+        "example.com",
+        "music.example.co.uk",
+        "example.io",
+        "x.uk",
+    ] {
+        assert!(is_scoped_cookie_domain(ok), "{ok}");
+    }
+    for broad in [
+        "",
+        ".",
+        "com",
+        ".com",
+        "co.uk",
+        ".co.uk",
+        "com.au",
+        "or.jp",
+        "example..com",
+    ] {
+        assert!(!is_scoped_cookie_domain(broad), "{broad}");
+    }
+    assert!(!domain_matches(".example.com", ".com"));
+    assert!(!domain_matches("login.example.co.uk", "co.uk"));
+}
+
+#[test]
+fn a_suffix_hint_captures_nothing() {
+    let mut h = hint(CaptureKind::CookieHeader, &["sid"]);
+    h.cookie_domain = ".com".to_owned();
+    let jar = [cookie("sid", "s3cret", ".example.com")];
+    assert_eq!(plain(evaluate_cookies(&h, &jar)), None);
+    let got = capture_session(
+        &h,
+        &AtomicBool::new(false),
+        Instant::now() + Duration::from_secs(5),
+    );
+    assert!(matches!(got, Err(CaptureError::BroadCookieDomain)));
 }
 
 #[test]

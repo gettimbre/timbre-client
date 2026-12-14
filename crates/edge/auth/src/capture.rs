@@ -45,12 +45,40 @@ fn host(raw: &str) -> String {
     raw.trim().trim_start_matches('.').to_ascii_lowercase()
 }
 
+// Second-level labels that registries hand out under country codes, as in
+// `co.uk` or `com.au`. Without a public suffix list this covers the common
+// ones; anything shorter than two labels is refused outright.
+const REGISTRY_LABELS: &[&str] = &[
+    "ac", "co", "com", "edu", "gob", "go", "gov", "ltd", "mil", "ne", "net", "nhs", "nic", "or",
+    "org", "plc", "sch",
+];
+
+/// Whether a provider's hint domain names one site: two or more non-empty
+/// labels and not a registry suffix such as `co.uk`. A hint for `com` would
+/// otherwise collect every `.com` cookie the login window gathered.
+pub fn is_scoped_cookie_domain(raw: &str) -> bool {
+    let h = host(raw);
+    let labels: Vec<&str> = h.split('.').collect();
+    if labels.len() < 2 || labels.iter().any(|l| l.is_empty()) {
+        return false;
+    }
+    match labels.as_slice() {
+        [second, tld] => {
+            !(tld.len() == 2
+                && tld.chars().all(|c| c.is_ascii_alphabetic())
+                && REGISTRY_LABELS.contains(second))
+        }
+        _ => true,
+    }
+}
+
 /// Whether a cookie set for `cookie_domain` is sent to `hint_domain` or one of
-/// its subdomains.
+/// its subdomains. A hint domain that [`is_scoped_cookie_domain`] refuses
+/// matches nothing.
 pub fn domain_matches(cookie_domain: &str, hint_domain: &str) -> bool {
     let c = host(cookie_domain);
     let h = host(hint_domain);
-    if c.is_empty() || h.is_empty() {
+    if c.is_empty() || !is_scoped_cookie_domain(&h) {
         return false;
     }
     c == h || c.ends_with(&format!(".{h}")) || h.ends_with(&format!(".{c}"))

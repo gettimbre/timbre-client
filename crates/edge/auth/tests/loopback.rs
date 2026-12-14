@@ -1,4 +1,4 @@
-//! Loopback OAuth listener: happy path, state mismatch, provider denial,
+//! Loopback OAuth listener: happy path, stray requests, provider denial,
 //! unrelated paths, and cancel.
 
 use std::io::{Read, Write};
@@ -51,13 +51,35 @@ fn happy_path_returns_code_and_answers_a_closing_page() {
 }
 
 #[test]
-fn state_mismatch_is_refused() {
+fn stray_requests_are_refused_without_ending_the_wait() {
     let listener = LoopbackListener::bind(0, "/cb", false).unwrap();
     let port = listener.port();
     let waiter = wait_in_thread(listener, "good", Arc::new(AtomicBool::new(false)));
-    let page = hit(port, "/cb?code=x&state=evil");
+    for stray in [
+        "/cb?code=x&state=evil",
+        "/cb?error=access_denied",
+        "/cb?error=access_denied&state=evil",
+    ] {
+        let page = hit(port, stray);
+        assert!(page.starts_with("HTTP/1.1 400"), "{stray}: {page}");
+        assert!(!waiter.is_finished(), "{stray} ended the wait");
+    }
+    let page = hit(port, "/cb?code=real&state=good");
+    assert!(page.starts_with("HTTP/1.1 200"));
+    assert_eq!(waiter.join().unwrap(), Ok("real".to_owned()));
+}
+
+#[test]
+fn a_denial_with_the_right_state_ends_the_wait() {
+    let listener = LoopbackListener::bind(0, "/cb", false).unwrap();
+    let port = listener.port();
+    let waiter = wait_in_thread(listener, "good", Arc::new(AtomicBool::new(false)));
+    let page = hit(port, "/cb?error=access_denied&state=good");
     assert!(page.starts_with("HTTP/1.1 400"));
-    assert_eq!(waiter.join().unwrap(), Err(CallbackError::StateMismatch));
+    assert_eq!(
+        waiter.join().unwrap(),
+        Err(CallbackError::Denied("access_denied".to_owned()))
+    );
 }
 
 #[test]
@@ -84,7 +106,7 @@ fn taken_port_falls_back_only_when_allowed() {
 #[test]
 fn denial_and_missing_code_are_named() {
     let q = query_for_path(
-        "/cb?error=access_denied&error_description=User%20said%20no",
+        "/cb?error=access_denied&error_description=User%20said%20no&state=s",
         "/cb",
     )
     .unwrap();
@@ -92,6 +114,14 @@ fn denial_and_missing_code_are_named() {
         evaluate_callback(&q, "s").map(Secret::into_inner),
         Err(CallbackError::Denied("User said no".to_owned()))
     );
+    for target in ["/cb?error=access_denied", "/cb?error=access_denied&state=x"] {
+        let q = query_for_path(target, "/cb").unwrap();
+        assert_eq!(
+            evaluate_callback(&q, "s").map(Secret::into_inner),
+            Err(CallbackError::StateMismatch),
+            "{target}"
+        );
+    }
     let q = query_for_path("/cb?state=s", "/cb").unwrap();
     assert_eq!(
         evaluate_callback(&q, "s").map(Secret::into_inner),

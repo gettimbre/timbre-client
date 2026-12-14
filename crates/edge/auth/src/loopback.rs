@@ -90,6 +90,9 @@ impl LoopbackListener {
 
     /// Block until one redirect on the path arrives, the deadline passes, or
     /// `cancel` is set. Other paths (favicon) get `404` and the wait goes on.
+    /// A redirect without the expected `state` gets `400` and is ignored too:
+    /// any page in the browser can reach this port, so only the provider's
+    /// answer to this request may end the sign-in, with a code or an `error`.
     ///
     /// # Errors
     /// Returns a [`CallbackError`] for every outcome without a usable code.
@@ -144,7 +147,7 @@ impl LoopbackListener {
             ),
             Err(err) => respond(&mut stream, "400 Bad Request", &err.to_string(), false),
         }
-        Some(outcome)
+        (!matches!(outcome, Err(CallbackError::StateMismatch))).then_some(outcome)
     }
 }
 
@@ -175,7 +178,7 @@ pub fn query_for_path(target: &str, path: &str) -> Option<Vec<(String, String)>>
 /// Turn callback query pairs into a code, checking `state` first.
 ///
 /// # Errors
-/// Returns the matching [`CallbackError`] for a denial, a state mismatch, or a
+/// Returns the matching [`CallbackError`] for a state mismatch, a denial, or a
 /// missing code.
 pub fn evaluate_callback(
     query: &[(String, String)],
@@ -187,12 +190,12 @@ pub fn evaluate_callback(
             .find(|(key, _)| key == k)
             .map(|(_, v)| v.as_str())
     };
+    if get("state") != Some(expected_state) {
+        return Err(CallbackError::StateMismatch);
+    }
     if let Some(error) = get("error") {
         let detail = get("error_description").unwrap_or(error);
         return Err(CallbackError::Denied(detail.chars().take(200).collect()));
-    }
-    if get("state") != Some(expected_state) {
-        return Err(CallbackError::StateMismatch);
     }
     get("code")
         .filter(|c| !c.is_empty())
