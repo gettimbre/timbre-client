@@ -348,7 +348,7 @@ impl SpringLyricsElement {
             && (state.spring.velocity().abs() > 0.01
                 || (target_scroll - state.spring.position()).abs() > 0.05);
         if spring_moving || intro_active || (synced && playback_state == PlaybackState::Playing) {
-            window.request_animation_frame();
+            schedule_repaint(window, cx, &state.repaint_slot, now);
         } else if let Some(rem_ms) = manual_scroll_remaining_ms(&state.manual, synced) {
             schedule_repaint(
                 window,

@@ -4,6 +4,7 @@
 
 use crate::app::TimbreApp;
 use crate::app::volume_slider::VolumeCallback;
+use crate::frame_clock::software_render;
 use crate::host::AppHost;
 use crate::scrubber_element::SeekCallback;
 use crate::views::{
@@ -171,7 +172,7 @@ impl TimbreApp {
         } else {
             accent_pal
         };
-        let reduce = self.state.reduce_motion;
+        let reduce = self.state.reduce_motion || software_render(cx);
         let workspace_covered = self.state.expand_open && self.state.expand_controls_dark;
         let ambient_animate = !reduce
             && !workspace_covered

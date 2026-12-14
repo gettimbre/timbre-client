@@ -122,7 +122,7 @@ impl TimbreApp {
 
         app.spawn_device_enum(false, cx);
         app.start_auto_update_check(cx);
-        start_polling_loop(cx);
+        start_polling_loops(window, cx);
         if let Some(last_id) = ui_prefs.last_server_id {
             cx.spawn(async move |this, cx| {
                 let _ = this.update(cx, |app, cx| app.action_connect_saved(last_id, cx));
@@ -276,7 +276,8 @@ fn create_cached_panes(
     (sidebar_pane, stage_pane, drawer_pane)
 }
 
-fn start_polling_loop(cx: &mut Context<TimbreApp>) {
+fn start_polling_loops(window: &mut Window, cx: &mut Context<TimbreApp>) {
+    TimbreApp::start_render_probe(window, cx);
     cx.spawn(async move |this, cx| {
         loop {
             Timer::after(POLL_INTERVAL).await;
