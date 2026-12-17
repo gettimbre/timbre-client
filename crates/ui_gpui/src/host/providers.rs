@@ -7,7 +7,7 @@ use timbre_client_kernel::{
     FederatedEntity, LinkCompletion, LinkPoll, LinkStart, Page, PageQuery, PlaylistId,
     PlaylistSummary, ProviderAlbumPage, ProviderArtistPage, ProviderCollectionKind, ProviderConfig,
     ProviderItem, ProviderSearchPage, ProviderStatus, RecoveryKind, StationBatch, StationRequest,
-    TrackId,
+    TrackId, UnifiedSearchResponse,
 };
 
 fn providers_unsupported() -> Box<ClientFailure> {
@@ -117,6 +117,20 @@ pub trait ProviderHost: Send + Sync {
     /// # Errors
     /// Returns a backend or offline failure.
     fn unlink_provider(&self, _provider: &str) -> Fallible {
+        Err(providers_unsupported())
+    }
+
+    /// Run a unified deduplicated search across library, favorites, and all
+    /// connected providers (`GET /api/v1/search/unified`).
+    ///
+    /// # Errors
+    /// Returns a backend, offline, or provider failure.
+    fn unified_search(
+        &self,
+        _query: &str,
+        _source: Option<&str>,
+        _limit: usize,
+    ) -> Fallible<UnifiedSearchResponse> {
         Err(providers_unsupported())
     }
 

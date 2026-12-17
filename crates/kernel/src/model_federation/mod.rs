@@ -6,6 +6,7 @@ mod ops;
 mod pages;
 mod providers;
 mod setup;
+mod unified_search;
 
 pub use auto_radio::{AutoRadioBatch, AutoRadioRequest, AutoRadioTrack};
 pub use metadata::{AudioFormat, EntityMetadata, Loudness, PreviewInfo};
@@ -21,6 +22,10 @@ pub use providers::{
 pub use setup::{
     AuthHint, BrowserSessionHint, CaptureKind, ConfigField, ConfigRequirement, ConfigUpdate,
     LinkPoll, ProviderConfig, ProviderSetup, ProviderSetupState,
+};
+pub use unified_search::{
+    QualityTier, SourceQuality, UnifiedSearchItem, UnifiedSearchResponse, UnifiedSource,
+    UnifiedSourceState, UnifiedSourceStatus,
 };
 
 use crate::sync::SyncCursor;

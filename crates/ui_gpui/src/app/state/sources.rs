@@ -1,6 +1,9 @@
 //! Federated provider, remote search, collection browse, and live
 //! track-availability UI state (`SourcesUiState`).
 
+#[path = "unified_search.rs"]
+pub mod unified_search;
+
 use super::remote::RemoteBrowseState;
 use super::sources_library::{LibraryPaging, LibraryTab};
 use crate::app::motion::MotionSlot;
@@ -10,15 +13,19 @@ use timbre_client_kernel::{
     FederatedEntity, LinkStart, ProviderHealth, ProviderItem, ProviderSetup, ProviderSetupState,
     ProviderStatus, TrackId, Unavailability, effective_entity_delivery,
 };
+pub use unified_search::UnifiedSearchState;
 
 /// Minimum cooldown between duplicate `ProviderAuthRequired` relink toasts.
 pub const RELINK_TOAST_COOLDOWN: Duration = Duration::from_secs(5);
 
-/// Active Search scope selector (`Library` local instant search vs. one provider).
+/// Active Search scope selector (`All` unified deduplicated search, `Library`
+/// local instant search, or one specific external provider).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum SearchScope {
-    /// Local SQLite instant catalog search (default).
+    /// Unified deduplicated search across library, favorites, and all connected providers.
     #[default]
+    All,
+    /// Local SQLite instant catalog search only.
     Library,
     /// Ephemeral debounced search against one external provider id.
     Provider(String),
@@ -105,6 +112,8 @@ pub struct SourcesUiState {
     pub remote: RemoteBrowseState,
     /// Setup wizard: Configure section and interactive sign-in.
     pub setup: super::sources_setup::SetupWizardState,
+    /// Unified federated search state (`SearchScope::All`).
+    pub unified: UnifiedSearchState,
 }
 
 impl SourcesUiState {
@@ -116,6 +125,11 @@ impl SourcesUiState {
     /// Iterate providers supporting ephemeral catalog search.
     pub fn searchable_providers(&self) -> impl Iterator<Item = &ProviderStatus> {
         self.providers.iter().filter(|p| p.supports_search)
+    }
+
+    /// Returns `true` when at least one external provider supports search.
+    pub fn has_searchable_providers(&self) -> bool {
+        self.searchable_providers().next().is_some()
     }
 
     /// Look up one provider status by id.
@@ -289,6 +303,7 @@ impl SourcesUiState {
         self.remote_search_query.clear();
         self.playlist_picker_item = None;
         self.picker_motion.clear();
+        self.unified.clear();
     }
 
     /// Prune active selections if the referenced provider disappeared.
@@ -299,7 +314,11 @@ impl SourcesUiState {
                 .iter()
                 .any(|p| p.id == *pid && p.supports_search)
         {
-            self.search_scope = SearchScope::Library;
+            self.search_scope = if self.has_searchable_providers() {
+                SearchScope::All
+            } else {
+                SearchScope::Library
+            };
             self.clear_remote_search();
         }
         if let Some(sel) = &self.selected_provider

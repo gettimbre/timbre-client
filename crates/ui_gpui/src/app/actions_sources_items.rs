@@ -1,6 +1,9 @@
 //! Scoped remote search debouncing and optimistic play, queue, favorite, and
 //! playlist mutations for ephemeral `ProviderItem` results.
 
+#[path = "actions_unified_search.rs"]
+mod unified;
+
 use crate::app::TimbreApp;
 use crate::app::motion::{LOADING_HINT_DELAY, SEARCH_BODY_OMEGA};
 use crate::app::state::SearchScope;
@@ -20,15 +23,18 @@ impl TimbreApp {
             return;
         }
         let dy = match (&self.state.sources.search_scope, &scope) {
-            (SearchScope::Provider(_), SearchScope::Library) => -10.0,
+            (SearchScope::Provider(_), SearchScope::All | SearchScope::Library)
+            | (SearchScope::Library, SearchScope::All) => -10.0,
             _ => 10.0,
         };
         self.state.sources.search_scope = scope;
         self.state.sources.clear_remote_search();
         self.search_scroll.set_offset(point(px(0.0), px(0.0)));
         self.trigger_search_motion_dir(dy);
-        if matches!(self.state.sources.search_scope, SearchScope::Provider(_)) {
-            self.schedule_remote_search(cx);
+        match self.state.sources.search_scope {
+            SearchScope::All => self.schedule_unified_search(cx),
+            SearchScope::Provider(_) => self.schedule_remote_search(cx),
+            SearchScope::Library => {}
         }
         cx.notify();
     }

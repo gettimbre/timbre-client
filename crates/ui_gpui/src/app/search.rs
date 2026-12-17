@@ -1,6 +1,9 @@
-//! Dedicated instant local Search view (`Ctrl+K`, `max-w: 1080px`) powered by
-//! `core::SearchIndex` with borderless `control_fill` search input, precomputed
-//! genre tabs, and memoized search results.
+//! Dedicated instant local and unified federated Search view (`Ctrl+K`, `max-w: 1080px`).
+
+#[path = "search_unified.rs"]
+mod unified;
+#[path = "search_unified_row.rs"]
+mod unified_row;
 
 use crate::app::TimbreApp;
 use crate::app::layout::content_card_inner_width;
@@ -33,16 +36,21 @@ impl TimbreApp {
         let page_header = card_page_header("Search", None, None, tokens);
         let search_box = self.render_search_box(&trimmed, window, tokens, cx);
         let search_row = self.render_search_row(search_box, window, tokens, cx);
+        let unified_active = self.state.sources.search_scope == SearchScope::All
+            && !self.state.connection.offline_mode
+            && self.state.sources.has_searchable_providers();
         let remote_provider = match &self.state.sources.search_scope {
-            SearchScope::Library => None,
             SearchScope::Provider(pid) => Some(pid.clone()),
+            SearchScope::All | SearchScope::Library => None,
         };
-        let filter_tabs = remote_provider
-            .is_none()
-            .then(|| self.render_search_tabs(tokens, cx));
+        let show_local_tabs = self.state.sources.search_scope == SearchScope::Library
+            || (self.state.sources.search_scope == SearchScope::All && !unified_active);
+        let filter_tabs = show_local_tabs.then(|| self.render_search_tabs(tokens, cx));
 
         let raw_body = if let Some(pid) = remote_provider.as_deref() {
             self.render_remote_search_body(pid, &trimmed, tokens, cx)
+        } else if unified_active && !trimmed.is_empty() {
+            self.render_unified_search_body(&trimmed, window, tokens, cx)
         } else if trimmed.is_empty() && !has_filter {
             self.render_search_suggested(tokens, cx)
         } else {

@@ -9,7 +9,8 @@ use timbre_client_kernel::{
     FederatedEntity, LinkCompletion, LinkPoll, LinkStart, Page, PageQuery, PlaylistId,
     PlaylistSummary, PlaylistUpdate, ProviderAlbumPage, ProviderArtistPage, ProviderCatalog,
     ProviderCollectionKind, ProviderConfig, ProviderItem, ProviderSearchPage, ProviderSetupPort,
-    ProviderStatus, ServerId, StationBatch, StationRequest, Track, TrackId, unavailable_track_stub,
+    ProviderStatus, ServerId, StationBatch, StationRequest, Track, TrackId, UnifiedSearchResponse,
+    unavailable_track_stub,
 };
 use timbre_ui_gpui::host::ProviderHost;
 
@@ -126,6 +127,16 @@ impl ProviderHost for DesktopHost {
     fn unlink_provider(&self, provider: &str) -> Fallible {
         let (_, backend) = self.require_online_backend()?;
         backend.unlink_provider(provider)
+    }
+
+    fn unified_search(
+        &self,
+        query: &str,
+        source: Option<&str>,
+        limit: usize,
+    ) -> Fallible<UnifiedSearchResponse> {
+        let (_, backend) = self.require_online_backend()?;
+        backend.unified_search(query, source, limit)
     }
 
     fn provider_search(

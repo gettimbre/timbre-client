@@ -6,10 +6,25 @@ use crate::model_browse::{Page, PageQuery};
 use crate::model_federation::{
     AutoRadioBatch, AutoRadioRequest, EntityKind, ProviderAlbumPage, ProviderArtistPage,
     ProviderCollectionKind, ProviderItem, ProviderSearchPage, StationBatch, StationRequest,
+    UnifiedSearchResponse,
 };
 
 /// Extended provider routes (`/api/v1/providers/{p}/...`) gated by provider capabilities.
 pub trait ProviderCatalog {
+    /// Unified deduplicated search across library, favorites, and all connected
+    /// providers (`GET /api/v1/search/unified`).
+    ///
+    /// # Errors
+    /// Returns a classified failure when unified search fails or is unsupported.
+    fn unified_search(
+        &self,
+        _query: &str,
+        _source: Option<&str>,
+        _limit: usize,
+    ) -> Fallible<UnifiedSearchResponse> {
+        Err(unsupported())
+    }
+
     /// Search one provider restricted to `kinds` (`?kind=track,album`); empty means all.
     ///
     /// # Errors

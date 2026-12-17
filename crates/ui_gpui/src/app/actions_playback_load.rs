@@ -9,7 +9,8 @@ use gpui::Context;
 use std::time::Instant;
 use timbre_client_core::{RecoveryAction, ToastRecovery};
 use timbre_client_kernel::{
-    AlbumId, Fallible, Level, LogValue, PlaybackState, RecoveryKind, SphereMode, Track,
+    AlbumId, ClientFailure, Fallible, Level, LogValue, PlaybackState, RecoveryKind, SphereMode,
+    Track, TrackId,
 };
 
 impl TimbreApp {
@@ -93,6 +94,7 @@ impl TimbreApp {
         self.sync_leaf_views(cx);
 
         let track_play = track.clone();
+        let failed_id = track.id.clone();
         self.spawn_scoped(
             move |host| -> Fallible<PlayTrackOutcome> {
                 let outcome = host.play_track(&track_play, track_key, start_ms)?;
@@ -108,26 +110,11 @@ impl TimbreApp {
                 app.state.playback.loading_track_key = None;
                 match res {
                     Err(err) => {
-                        let _ = app.host.stop();
-                        app.state.playback.engine_has_track = false;
-                        app.state.playback.pending_toggle = None;
-                        app.state.playback.playback_state = PlaybackState::Stopped;
-                        app.route_failure(&err, cx);
-                        if auto_advance
-                            && matches!(
-                                err.recovery,
-                                RecoveryKind::ClientDrm | RecoveryKind::TrackUnavailable
-                            )
-                            && app
-                                .state
-                                .sources
-                                .consume_drm_skip(app.playback.queue().len())
-                        {
-                            app.action_next_track(true, cx);
-                        }
+                        app.handle_track_load_error(&failed_id, auto_advance, &err, cx);
                     }
                     Ok(PlayTrackOutcome::Started { .. }) => {
                         app.state.sources.reset_drm_skip_budget();
+                        app.state.sources.unified.clear_playback_fallbacks();
                         app.state.playback.engine_has_track = true;
                         if app.state.playback.playback_state == PlaybackState::Paused {
                             app.host.pause();
@@ -148,6 +135,47 @@ impl TimbreApp {
         self.station_on_track_started(&track.id, cx);
         self.autoplay_on_track_started(&track.id, cx);
         self.load_lyrics_for_track(track.id, track_key, cx);
+    }
+
+    fn handle_track_load_error(
+        &mut self,
+        failed_id: &TrackId,
+        auto_advance: bool,
+        err: &ClientFailure,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(
+            err.recovery,
+            RecoveryKind::TrackUnavailable
+                | RecoveryKind::ClientDrm
+                | RecoveryKind::ProviderAuthRequired
+                | RecoveryKind::ServerUnreachable
+        ) && let Some(next_source) = self
+            .state
+            .sources
+            .unified
+            .take_next_playback_fallback(failed_id)
+        {
+            self.action_play_tracks(vec![next_source], 0, false, cx);
+            return;
+        }
+        let _ = self.host.stop();
+        self.state.playback.engine_has_track = false;
+        self.state.playback.pending_toggle = None;
+        self.state.playback.playback_state = PlaybackState::Stopped;
+        self.route_failure(err, cx);
+        if auto_advance
+            && matches!(
+                err.recovery,
+                RecoveryKind::ClientDrm | RecoveryKind::TrackUnavailable
+            )
+            && self
+                .state
+                .sources
+                .consume_drm_skip(self.playback.queue().len())
+        {
+            self.action_next_track(true, cx);
+        }
     }
 
     pub(crate) fn action_play_album(&mut self, album_id: AlbumId, cx: &mut Context<Self>) {

@@ -10,12 +10,13 @@ use crate::wire::federation_meta::{
     StationBatchWire, StationRequestWire, TrackIdsWire, convert_auto_radio, convert_provider_album,
     convert_provider_artist, convert_station,
 };
+use crate::wire::unified_search::{UnifiedSearchWire, convert_unified_search};
 use crate::wire::{PageWire, convert_page};
 use http::Method;
 use timbre_client_kernel::{
     AutoRadioBatch, AutoRadioRequest, EntityKind, Fallible, Page, PageQuery, ProviderAlbumPage,
     ProviderArtistPage, ProviderCatalog, ProviderCollectionKind, ProviderItem, ProviderSearchPage,
-    StationBatch, StationRequest,
+    StationBatch, StationRequest, UnifiedSearchResponse,
 };
 
 fn push_window(url: &mut url::Url, limit: usize, offset: usize) {
@@ -29,6 +30,27 @@ fn push_window(url: &mut url::Url, limit: usize, offset: usize) {
 }
 
 impl ProviderCatalog for TimbreApiBackend {
+    fn unified_search(
+        &self,
+        query: &str,
+        source: Option<&str>,
+        limit: usize,
+    ) -> Fallible<UnifiedSearchResponse> {
+        let mut url = self.url(&["search", "unified"])?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs.append_pair("q", query);
+            if let Some(src) = source.filter(|s| !s.trim().is_empty()) {
+                pairs.append_pair("source", src);
+            }
+            if limit > 0 {
+                pairs.append_pair("limit", &limit.to_string());
+            }
+        }
+        let wire: UnifiedSearchWire = self.send_json(Method::GET, url, Vec::new(), true)?;
+        convert_unified_search(wire)
+    }
+
     fn provider_search_kinds(
         &self,
         provider: &str,

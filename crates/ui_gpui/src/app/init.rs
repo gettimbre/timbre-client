@@ -325,11 +325,23 @@ fn wire_input_callbacks(inputs: &InputEntities, cx: &mut Context<TimbreApp>) {
                 this.state.catalog.cached_search = None;
                 this.search_scroll
                     .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
-                if matches!(this.state.sources.search_scope, SearchScope::Provider(_)) {
-                    this.schedule_remote_search(cx);
-                } else if was_active != now_active {
-                    this.trigger_search_motion();
-                    this.sync_leaf_views(cx);
+                match this.state.sources.search_scope {
+                    SearchScope::All => {
+                        this.schedule_unified_search(cx);
+                        if was_active != now_active {
+                            this.trigger_search_motion();
+                            this.sync_leaf_views(cx);
+                        }
+                    }
+                    SearchScope::Provider(_) => {
+                        this.schedule_remote_search(cx);
+                    }
+                    SearchScope::Library => {
+                        if was_active != now_active {
+                            this.trigger_search_motion();
+                            this.sync_leaf_views(cx);
+                        }
+                    }
                 }
                 cx.notify();
             });

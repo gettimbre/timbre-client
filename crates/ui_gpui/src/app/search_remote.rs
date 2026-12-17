@@ -65,11 +65,12 @@ impl TimbreApp {
             let chars = u16::try_from(label.chars().count()).unwrap_or(u16::MAX);
             f32::from(chars) * 7.0 + 20.0 + if dot { 12.0 } else { 0.0 }
         };
+        let base = segment("All", false) + segment("Library", false) + 2.0;
         self.state
             .sources
             .searchable_providers()
             .map(|p| segment(&p.display_name, true))
-            .fold(segment("Library", false), |sum, w| sum + w + 2.0)
+            .fold(base, |sum, w| sum + w + 2.0)
     }
 
     pub(crate) fn render_search_scope_tabs(
@@ -96,6 +97,7 @@ impl TimbreApp {
         if searchable.is_empty() {
             return None;
         }
+        let all_active = self.state.sources.search_scope == SearchScope::All;
         let lib_active = self.state.sources.search_scope == SearchScope::Library;
         let mut group = div()
             .flex()
@@ -103,6 +105,13 @@ impl TimbreApp {
             .items_center()
             .gap(px(2.0))
             .flex_shrink_0()
+            .child(
+                scope_segment("srch-scope-all", "All", all_active, None, tokens).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.action_set_search_scope(SearchScope::All, cx);
+                    }),
+                ),
+            )
             .child(
                 scope_segment("srch-scope-lib", "Library", lib_active, None, tokens).on_click(
                     cx.listener(|this, _, _, cx| {

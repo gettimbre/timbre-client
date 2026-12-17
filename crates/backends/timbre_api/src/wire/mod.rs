@@ -7,6 +7,7 @@ pub(crate) mod federation;
 pub(crate) mod federation_meta;
 pub(crate) mod provider_setup;
 pub(crate) mod sync;
+pub(crate) mod unified_search;
 pub(crate) mod updates;
 
 use crate::events::invalid_response;

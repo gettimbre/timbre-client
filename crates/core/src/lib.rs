@@ -14,6 +14,7 @@ pub mod search;
 pub mod source_notes;
 pub mod sphere;
 pub mod sync;
+pub mod unified_search;
 
 pub use ambient::{AMBIENT_BYTE_LEN, AMBIENT_HEIGHT, AMBIENT_WIDTH, AmbientField, target_palette};
 pub use lyrics::{
@@ -39,4 +40,7 @@ pub use sphere::{SphereProjector, SphereQuad};
 pub use sync::{
     DEFAULT_MAX_RESETS_PER_DOMAIN, DEFAULT_MAX_SYNC_PAGES, DEFAULT_SYNC_PAGE_LIMIT, SyncConfig,
     SyncCoordinator, SyncReport,
+};
+pub use unified_search::{
+    build_instant_local_hits, compact_source_indicator, merge_unified_results, short_source_name,
 };
