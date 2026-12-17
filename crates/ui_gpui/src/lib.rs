@@ -113,6 +113,11 @@ pub fn run_app(host: Arc<dyn AppHost>) {
                     app_id: Some("app.timbre.desktop".to_owned()),
                     show: !test_window,
                     focus: !test_window,
+                    // GPUI 0.3 defaults throttle unfocused, low-power, and thermal
+                    // frames to 30/60 FPS; Wayland already parks idle windows at 0 FPS.
+                    inactive_frame_interval: None,
+                    low_power_frame_interval: None,
+                    thermal_frame_interval: None,
                     ..WindowOptions::default()
                 },
                 |window, cx| {
