@@ -55,6 +55,7 @@ pub(crate) struct DesktopHost {
     pub(crate) outbox_flusher: Arc<CoalescingSlot<ServerId>>,
     pub(crate) prefs_unreadable: AtomicBool,
     pub(crate) shutdown_done: AtomicBool,
+    pub(crate) mpris: timbre_edge_mpris::MprisService,
     pub(crate) updater: crate::host_updates::DesktopUpdater,
     pub(crate) local_server: Arc<LocalServerManager>,
     pub(crate) logger: Arc<dyn Logger>,
@@ -77,6 +78,7 @@ impl DesktopHost {
         self.play_queue_writer.signal_shutdown();
         self.outbox_flusher.signal_shutdown();
         self.local_server.stop();
+        self.mpris.shutdown();
         if let Some(mut output) = self
             .audio_output
             .lock()
@@ -151,6 +153,7 @@ impl DesktopHost {
         ));
         let (prefs_writer, play_queue_writer, outbox_flusher) =
             spawn_background_writers(&storage, &session, &logger)?;
+        let mpris = crate::host_mpris::start_desktop_mpris(&storage, &session, &clock, &logger);
 
         logger.emit(
             Level::Info,
@@ -179,6 +182,7 @@ impl DesktopHost {
             outbox_flusher,
             prefs_unreadable: AtomicBool::new(prefs_unreadable),
             shutdown_done: AtomicBool::new(false),
+            mpris,
             updater: crate::host_updates::DesktopUpdater::new(data_dir, Arc::clone(&logger)),
             local_server: Arc::new(LocalServerManager::new(
                 data_dir.join("local-server"),

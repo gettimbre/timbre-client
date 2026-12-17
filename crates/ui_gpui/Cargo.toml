@@ -16,6 +16,7 @@ image.workspace = true
 timbre-client-core.workspace = true
 timbre-client-kernel.workspace = true
 timbre-edge-auth.workspace = true
+timbre-edge-mpris.workspace = true
 timbre-edge-palette.workspace = true
 timbre-edge-update.workspace = true
 

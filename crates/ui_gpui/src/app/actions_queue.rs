@@ -119,6 +119,7 @@ impl TimbreApp {
         self.state.catalog.cached_queue_rows = None;
         self.sync_play_queue_remote(cx);
         self.persist_ui_prefs();
+        self.sync_mpris_state();
         cx.notify();
     }
 
@@ -162,6 +163,7 @@ impl TimbreApp {
         }
         self.sync_play_queue_remote(cx);
         self.persist_ui_prefs();
+        self.sync_mpris_state();
         cx.notify();
     }
 
@@ -172,6 +174,7 @@ impl TimbreApp {
         self.state.catalog.cached_queue_rows = None;
         self.sync_play_queue_remote(cx);
         self.persist_ui_prefs();
+        self.sync_mpris_state();
         cx.notify();
     }
 

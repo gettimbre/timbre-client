@@ -225,6 +225,7 @@ impl TimbreApp {
                 input.set_theme_and_palette(theme, accent_pal, cx);
             });
         }
+        self.sync_mpris_state();
     }
 
     fn sync_sphere_leaves(

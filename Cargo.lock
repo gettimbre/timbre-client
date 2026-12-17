@@ -6331,6 +6331,7 @@ dependencies = [
  "timbre-edge-http",
  "timbre-edge-keychain",
  "timbre-edge-local-server",
+ "timbre-edge-mpris",
  "timbre-edge-palette",
  "timbre-edge-storage",
  "timbre-edge-update",
@@ -6406,6 +6407,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "timbre-edge-mpris"
+version = "0.1.4"
+dependencies = [
+ "timbre-client-kernel",
+ "url",
+ "zbus 5.19.0",
+]
+
+[[package]]
 name = "timbre-edge-palette"
 version = "0.1.4"
 dependencies = [
@@ -6450,6 +6460,7 @@ dependencies = [
  "timbre-client-core",
  "timbre-client-kernel",
  "timbre-edge-auth",
+ "timbre-edge-mpris",
  "timbre-edge-palette",
  "timbre-edge-update",
 ]

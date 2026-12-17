@@ -4,10 +4,12 @@
 //! exposing connection, catalog sync, offline downloads, real audio playback,
 //! device switching, artwork retrieval, and persisted UI preferences.
 
+mod media_controls;
 mod providers;
 mod types;
 mod updates;
 
+pub use media_controls::MediaControlsHost;
 pub use providers::ProviderHost;
 pub use types::{
     ArtworkAsset, ConnectParams, ConnectedSession, FavoritesSnapshot, PlayTrackOutcome,
@@ -25,7 +27,7 @@ use timbre_client_kernel::{
 };
 
 /// Presentation-facing application host port implemented by `apps/timbre-desktop`.
-pub trait AppHost: ProviderHost + UpdateHost + Send + Sync {
+pub trait AppHost: ProviderHost + UpdateHost + MediaControlsHost + Send + Sync {
     /// List persisted server profiles.
     fn saved_servers(&self) -> Vec<SavedServer>;
 

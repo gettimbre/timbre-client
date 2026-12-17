@@ -97,6 +97,7 @@ impl TimbreApp {
         }
         self.sync_play_queue_remote(cx);
         self.persist_ui_prefs();
+        self.sync_mpris_state();
         cx.notify();
     }
 
@@ -201,6 +202,7 @@ impl TimbreApp {
         self.play_or_hydrate_track_id_mode(next_id, 0, auto, cx);
         self.sync_play_queue_remote(cx);
         self.persist_ui_prefs();
+        self.sync_mpris_state();
         cx.notify();
     }
 
@@ -241,6 +243,7 @@ impl TimbreApp {
         self.host
             .set_queue_generation(self.playback.queue().generation_id());
         self.persist_ui_prefs();
+        self.sync_mpris_state();
         cx.notify();
     }
 
@@ -305,12 +308,14 @@ impl TimbreApp {
         self.drawer_lyrics.update(cx, |_, cx| cx.notify());
         self.expand_lyrics.update(cx, |_, cx| cx.notify());
         self.scrubber.update(cx, |_, cx| cx.notify());
+        self.host.notify_media_seeked(clamped_ms);
         self.persist_ui_prefs();
     }
 
     pub(crate) fn action_preview_volume(&mut self, volume: f32) {
         let clamped = self.playback.set_volume(volume);
         self.host.set_volume(clamped);
+        self.sync_mpris_state();
     }
 
     pub(crate) fn on_active_track_started(
@@ -355,6 +360,7 @@ impl TimbreApp {
         self.volume_slider
             .update(cx, |v, cx| v.set_state(clamped, bar_theme, cx));
         self.persist_ui_prefs();
+        self.sync_mpris_state();
         cx.notify();
     }
 }

@@ -12,6 +12,7 @@ mod actions_connect;
 mod actions_library;
 mod actions_library_detail;
 mod actions_library_sort;
+mod actions_media;
 mod actions_mutations;
 mod actions_nav;
 mod actions_playback;

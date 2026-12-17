@@ -10,6 +10,7 @@ members = [
     "crates/edge/http",
     "crates/edge/keychain",
     "crates/edge/local_server",
+    "crates/edge/mpris",
     "crates/edge/palette",
     "crates/edge/storage",
     "crates/edge/update",
@@ -60,6 +61,7 @@ timbre-edge-auth = { path = "crates/edge/auth" }
 timbre-edge-http = { path = "crates/edge/http" }
 timbre-edge-keychain = { path = "crates/edge/keychain" }
 timbre-edge-local-server = { path = "crates/edge/local_server" }
+timbre-edge-mpris = { path = "crates/edge/mpris" }
 timbre-edge-palette = { path = "crates/edge/palette" }
 timbre-edge-storage = { path = "crates/edge/storage" }
 timbre-edge-update = { path = "crates/edge/update" }
@@ -68,6 +70,7 @@ tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "rt-multi-
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["tls12"] }
 url = "2.5.9"
 webpki-roots = "1.0.7"
+zbus = "5.19.0"
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
 
 # Line tables keep file:line in workspace backtraces; full debug info for

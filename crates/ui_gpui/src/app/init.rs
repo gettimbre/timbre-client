@@ -122,6 +122,8 @@ impl TimbreApp {
 
         app.spawn_device_enum(false, cx);
         app.start_auto_update_check(cx);
+        app.start_media_controls_loop(window, cx);
+        app.sync_mpris_state();
         start_polling_loops(window, cx);
         if let Some(last_id) = ui_prefs.last_server_id {
             cx.spawn(async move |this, cx| {

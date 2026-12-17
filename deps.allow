@@ -28,4 +28,5 @@ tokio Async runtime, TCP sockets, timers, and concurrency primitives for edge/ht
 tokio-rustls Async TLS stream adapter over Tokio TCP sockets
 url RFC 3986 URL and query-parameter parsing and encoding for HTTP and proxy routes
 webpki-roots Mozilla root set for update traffic in crates/edge/http, independent of the OS store
+zbus Linux D-Bus session bus MPRIS2 media player service in crates/edge/mpris
 zip Entry-checked deflate zip reader for Windows desktop self-update archives in crates/edge/update

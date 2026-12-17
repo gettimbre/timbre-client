@@ -2,6 +2,7 @@
 //! persisted outbox, persisted LAN TOFU pins, and disk artwork store.
 
 mod art_evict;
+mod art_path;
 pub mod art_store;
 mod browse;
 mod codec;

@@ -10,8 +10,9 @@ application for Windows, macOS, and Linux.
 
 - Workspace: `timbre-client-kernel`, `timbre-client-core`,
   `timbre-backend-api`, `timbre-edge-audio-desktop`, `timbre-edge-audio-dsp`,
-  `timbre-edge-http`, `timbre-edge-keychain`, `timbre-edge-palette`,
-  `timbre-edge-storage`, `timbre-edge-update`, `timbre-ui-gpui`.
+  `timbre-edge-http`, `timbre-edge-keychain`, `timbre-edge-mpris`,
+  `timbre-edge-palette`, `timbre-edge-storage`, `timbre-edge-update`,
+  `timbre-ui-gpui`.
 - Zero direct external dependencies.
 
 ## Invariants
@@ -23,6 +24,9 @@ application for Windows, macOS, and Linux.
   `~/Library/Application Support/Timbre`).
 - Runs `cpal` audio output on a dedicated non-UI OS thread and auto-pauses on
   headphone or Bluetooth disconnect.
+- On Linux, exposes `org.mpris.MediaPlayer2.timbre` on the user session D-Bus
+  via `timbre-edge-mpris` so desktop status bars and `playerctl` observe live
+  playback state, metadata, cached cover art, and control transport actions.
 - `DesktopLogger` logs at `info` unless `TIMBRE_LOG` names another level, and
   writes from one background thread; callers never wait on disk.
 - Every `FailureCode` and `LogEvent` constant declared here carries the
