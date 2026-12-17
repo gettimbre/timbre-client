@@ -144,6 +144,10 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8], executable: bool) -> Falli
     }
     #[cfg(not(unix))]
     let _ = executable;
+    #[cfg(windows)]
+    if path.exists() {
+        let _ = fs::remove_file(path);
+    }
     if let Err(err) = fs::rename(&tmp, path) {
         let _ = fs::remove_file(&tmp);
         return Err(io_err("install file", &err));

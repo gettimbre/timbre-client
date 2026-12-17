@@ -1,7 +1,6 @@
 //! Cross-platform unit tests for MPRIS2 pure conversions and async command queue.
 
 use std::future::Future;
-use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -115,8 +114,15 @@ fn conversions_and_enums_round_trip() {
 
 #[test]
 fn path_to_file_url_encodes_spaces_and_absolute_paths() {
-    let url = path_to_file_url(Path::new("/tmp/timbre cover art/abc.bin")).expect("file url");
-    assert_eq!(url, "file:///tmp/timbre%20cover%20art/abc.bin");
+    let path = std::env::temp_dir()
+        .join("timbre cover art")
+        .join("abc.bin");
+    let url = path_to_file_url(&path).expect("file url");
+    assert!(url.starts_with("file:///"), "unexpected url: {url}");
+    assert!(
+        url.ends_with("/timbre%20cover%20art/abc.bin"),
+        "unexpected url: {url}"
+    );
 }
 
 #[test]
