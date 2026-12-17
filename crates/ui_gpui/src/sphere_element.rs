@@ -7,8 +7,8 @@
 use crate::frame_clock::{RepaintSlot, schedule_repaint};
 use crate::theme::tokens_for_with_palette;
 use gpui::{
-    App, Bounds, Corners, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, Length, Pixels, Style, Window, fill, point, px, size,
+    App, Bounds, Corners, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId,
+    Length, Pixels, Style, Window, fill, point, px, size,
 };
 use std::panic::Location;
 use std::time::{Duration, Instant};
@@ -69,14 +69,6 @@ impl MatrixSphereElement {
     #[must_use]
     pub fn animate(mut self, animate: bool) -> Self {
         self.animate = animate;
-        self
-    }
-}
-
-impl IntoElement for MatrixSphereElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
         self
     }
 }

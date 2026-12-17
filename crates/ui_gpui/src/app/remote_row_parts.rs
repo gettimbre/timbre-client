@@ -60,7 +60,7 @@ impl TimbreApp {
                 };
                 line = line.child(div().flex_shrink_0().child(sep));
             }
-            let mut el = div().id(("sub", pos)).min_w(px(0.0)).flex_shrink();
+            let mut el = div().id(("sub", pos)).min_w(px(0.0)).flex_shrink_1();
             if let Some(EntityLink::Remote(page)) = link {
                 el = el
                     .cursor_pointer()

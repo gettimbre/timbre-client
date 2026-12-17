@@ -58,7 +58,6 @@ impl TimbreApp {
         let theme = self.state.theme;
         let playback = self.state.playback.playback_state;
         let active_id = self.playback.active_track().map(|t| t.id.clone());
-        let scroll = self.tracks_scroll.clone();
         let tok = *tokens;
         let view_list = cx.entity().downgrade();
 
@@ -101,7 +100,7 @@ impl TimbreApp {
         })
         .size_full()
         .pb(px(SCROLL_END_PAD_PX))
-        .track_scroll(scroll);
+        .track_scroll(&self.tracks_scroll);
 
         div()
             .flex_1()

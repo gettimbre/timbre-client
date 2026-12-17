@@ -7,36 +7,26 @@ all-features = true
 
 [advisories]
 # Zero security CVEs are ignored. The entries below are unmaintained-crate
-# notices pulled in transitively by gpui 0.2.2 until upstream Zed migrates.
+# notices pulled in transitively by gpui 0.3.0 / gpui_platform 0.3.0.
 ignore = [
-    { id = "RUSTSEC-2024-0384", reason = "unmaintained `instant` pulled in transitively by gpui 0.2.2" },
-    { id = "RUSTSEC-2024-0436", reason = "unmaintained proc-macro `paste` pulled in transitively by gpui 0.2.2" },
-    { id = "RUSTSEC-2025-0052", reason = "unmaintained `async-std` pulled in transitively by gpui 0.2.2" },
-    { id = "RUSTSEC-2025-0134", reason = "unmaintained `rustls-pemfile` pulled in transitively by gpui 0.2.2" },
-    { id = "RUSTSEC-2026-0173", reason = "unmaintained `proc-macro-error2` pulled in transitively by gpui 0.2.2" },
-    { id = "RUSTSEC-2026-0192", reason = "unmaintained `ttf-parser` pulled in transitively by gpui 0.2.2" },
-    { id = "RUSTSEC-2026-0206", reason = "unmaintained `rustybuzz` pulled in transitively by gpui 0.2.2" },
-    { id = "RUSTSEC-2026-0370", reason = "unmaintained `zvariant` pulled in transitively by gpui 0.2.2 (Linux D-Bus)" },
-    { id = "RUSTSEC-2026-0371", reason = "unmaintained `zbus_names` pulled in transitively by gpui 0.2.2 (Linux D-Bus)" },
-    { id = "RUSTSEC-2026-0372", reason = "unmaintained `zvariant_derive` pulled in transitively by gpui 0.2.2 (Linux D-Bus)" },
-    { id = "RUSTSEC-2026-0441", reason = "unmaintained `pin-utils` pulled in transitively by gpui 0.2.2" },
+    { id = "RUSTSEC-2024-0436", reason = "unmaintained proc-macro `paste` pulled in transitively by gpui 0.3.0" },
+    { id = "RUSTSEC-2026-0192", reason = "unmaintained `ttf-parser` pulled in transitively by gpui 0.3.0" },
+    { id = "RUSTSEC-2026-0370", reason = "unmaintained `zvariant` pulled in transitively by gpui_platform 0.3.0 (Linux D-Bus)" },
+    { id = "RUSTSEC-2026-0371", reason = "unmaintained `zbus_names` pulled in transitively by gpui_platform 0.3.0 (Linux D-Bus)" },
+    { id = "RUSTSEC-2026-0372", reason = "unmaintained `zvariant_derive` pulled in transitively by gpui_platform 0.3.0 (Linux D-Bus)" },
 ]
 
 [licenses]
 allow = ["MIT", "Apache-2.0", "Unicode-3.0", "Zlib"]
-# Scoped strictly to transitive crates pulled in by gpui 0.2.2.
+# Scoped strictly to transitive crates pulled in by gpui 0.3.0 / gpui_platform 0.3.0.
 exceptions = [
-    { crate = "ar_archive_writer", allow = ["Apache-2.0 WITH LLVM-exception"] },
     { crate = "arrayref", allow = ["BSD-2-Clause"] },
     { crate = "av1-grain", allow = ["BSD-2-Clause"] },
     { crate = "avif-serialize", allow = ["BSD-3-Clause"] },
-    { crate = "bindgen", allow = ["BSD-3-Clause"] },
     { crate = "cbindgen", allow = ["MPL-2.0"] },
     { crate = "dwrote", allow = ["MPL-2.0"] },
     { crate = "encoding_rs", allow = ["BSD-3-Clause"] },
     { crate = "exr", allow = ["BSD-3-Clause"] },
-    { crate = "hexf-parse", allow = ["CC0-1.0"] },
-    { crate = "instant", allow = ["BSD-3-Clause"] },
     { crate = "lebe", allow = ["BSD-3-Clause"] },
     { crate = "libfuzzer-sys", allow = ["NCSA"] },
     { crate = "libloading", allow = ["ISC"] },
@@ -84,11 +74,12 @@ ignore = true
 multiple-versions = "deny"
 wildcards = "deny"
 allow-wildcard-paths = true
-# gpui 0.2.2 pulls platform-specific subtrees (Windows/macOS/Linux) with internal
-# version splits (windows-sys, ttf-parser, syn, ashpd, etc.). Skipping only
-# gpui's subtree preserves strict duplicate checks across all other client crates.
+# gpui 0.3.0 / gpui_platform 0.3.0 pull platform-specific subtrees (Windows/macOS/Linux)
+# with internal version splits (windows-sys, ttf-parser, syn, ashpd, etc.). Skipping only
+# their subtrees preserves strict duplicate checks across all other client crates.
 skip-tree = [
-    { crate = "gpui@0.2.2", reason = "upstream gpui 0.2.2 internal transitive duplicates across desktop targets" },
+    { crate = "gpui@0.3.0", reason = "upstream gpui 0.3.0 internal transitive duplicates across desktop targets" },
+    { crate = "gpui_platform@0.3.0", reason = "upstream gpui_platform 0.3.0 internal transitive duplicates across desktop targets" },
 ]
 # cpal 0.18.2 pulls both jni 0.22 (jni-sys 0.4.1) and ndk 0.9 (jni-sys 0.3.1,
 # a compatibility shim re-exporting jni-sys 0.4.1) on Android targets.

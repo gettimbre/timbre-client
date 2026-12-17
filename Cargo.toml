@@ -28,7 +28,8 @@ publish = false
 bytes = "1.12.1"
 cpal = "0.18.2"
 flate2 = "1.1.11"
-gpui = "0.2.2"
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["wayland", "x11"] }
 http = "1.5.0"
 http-body-util = "0.1.5"
 hyper = { version = "1.12.0", features = ["client", "http1", "http2"] }
@@ -36,7 +37,7 @@ hyper-util = { version = "0.1.21", features = ["client", "client-legacy", "http1
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 keyring = "4.2.0"
 opus-pure = "=0.2.6"
-ra-ap-rustc_lexer = "=0.185.0"
+ra-ap-rustc_lexer = "=0.145.0"
 rcgen = { version = "=0.14.10", default-features = false, features = ["aws_lc_rs", "pem"] }
 rtrb = "=0.4.1"
 rubato = "=5.1.0"

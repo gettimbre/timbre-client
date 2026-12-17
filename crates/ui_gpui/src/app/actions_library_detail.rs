@@ -3,7 +3,7 @@
 
 use crate::app::TimbreApp;
 use crate::app::motion::LOADING_HINT_DELAY;
-use gpui::{Context, ScrollStrategy, Timer, point, px};
+use gpui::{Context, ScrollStrategy, point, px};
 use timbre_client_core::{RecoveryAction, ToastRecovery};
 use timbre_client_kernel::{
     AlbumId, ArtistId, FolderEntry, FolderId, PlaylistId, RecoveryKind, SphereMode,
@@ -17,7 +17,7 @@ impl TimbreApp {
     ) {
         let epoch = self.state.session_epoch;
         cx.spawn(async move |this, cx| {
-            Timer::after(LOADING_HINT_DELAY).await;
+            cx.background_executor().timer(LOADING_HINT_DELAY).await;
             let _ = this.update(cx, |app, cx| {
                 if app.state.session_epoch == epoch && still_loading(app) {
                     cx.notify();

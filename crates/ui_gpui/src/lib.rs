@@ -62,8 +62,8 @@ use crate::spike::SpikeView;
 #[cfg(feature = "spike")]
 use crate::spike_data::StderrLogger;
 use gpui::{
-    App, Application, Bounds, SharedString, TitlebarOptions, WindowBackgroundAppearance,
-    WindowBounds, WindowOptions, prelude::*, px, size,
+    App, Bounds, SharedString, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
+    WindowOptions, prelude::*, px, size,
 };
 use std::sync::Arc;
 #[cfg(feature = "spike")]
@@ -84,10 +84,10 @@ fn test_window_requested() -> bool {
 pub fn run_app(host: Arc<dyn AppHost>) {
     let logger = host.logger();
     let test_window = test_window_requested();
-    Application::new()
+    gpui_platform::application()
         .with_assets(EmbeddedIcons)
         .run(move |cx: &mut App| {
-            cx.on_window_closed(|cx| {
+            cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();
                 }
@@ -131,15 +131,16 @@ pub fn run_app(host: Arc<dyn AppHost>) {
                     app_entity
                 },
             );
-            match opened {
+            let open_logger = Arc::clone(&logger);
+            cx.spawn(async move |cx| match opened.await {
                 Ok(_) => {
-                    logger.emit(
+                    open_logger.emit(
                         Level::Info,
                         APP_WINDOW_OPENED,
                         &[("width", Value::Int(1360)), ("height", Value::Int(840))],
                     );
                     if !test_window {
-                        cx.activate(true);
+                        cx.update(|cx| cx.activate(true));
                     }
                 }
                 Err(err) => {
@@ -149,7 +150,7 @@ pub fn run_app(host: Arc<dyn AppHost>) {
                         "Failed to open desktop window.",
                     )
                     .with_detail(err.to_string());
-                    logger.emit(
+                    open_logger.emit(
                         Level::Error,
                         LOG_WINDOW_OPEN_FAILED,
                         &[
@@ -161,7 +162,8 @@ pub fn run_app(host: Arc<dyn AppHost>) {
                         ],
                     );
                 }
-            }
+            })
+            .detach();
         });
 }
 
@@ -169,10 +171,10 @@ pub fn run_app(host: Arc<dyn AppHost>) {
 #[cfg(feature = "spike")]
 pub fn run_spike() {
     let logger: Arc<dyn Logger> = Arc::new(StderrLogger);
-    Application::new()
+    gpui_platform::application()
         .with_assets(EmbeddedIcons)
         .run(move |cx: &mut App| {
-            cx.on_window_closed(|cx| {
+            cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();
                 }
@@ -194,14 +196,15 @@ pub fn run_spike() {
                     cx.new(|cx| SpikeView::new(view_logger, window, cx))
                 },
             );
-            match opened {
+            let open_logger = Arc::clone(&logger);
+            cx.spawn(async move |cx| match opened.await {
                 Ok(_) => {
-                    logger.emit(
+                    open_logger.emit(
                         Level::Info,
                         SPIKE_WINDOW_OPENED,
                         &[("width", Value::Int(1120)), ("height", Value::Int(740))],
                     );
-                    cx.activate(true);
+                    cx.update(|cx| cx.activate(true));
                 }
                 Err(err) => {
                     let failure = ClientFailure::new(
@@ -210,7 +213,7 @@ pub fn run_spike() {
                         "Failed to open desktop window.",
                     )
                     .with_detail(err.to_string());
-                    logger.emit(
+                    open_logger.emit(
                         Level::Error,
                         LOG_WINDOW_OPEN_FAILED,
                         &[
@@ -222,6 +225,7 @@ pub fn run_spike() {
                         ],
                     );
                 }
-            }
+            })
+            .detach();
         });
 }

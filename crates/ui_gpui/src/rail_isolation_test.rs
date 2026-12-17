@@ -8,18 +8,20 @@ use crate::app::state::Route;
 use crate::host::{AppHost, SavedServer};
 use crate::spike_data::sample_enhanced_lyrics;
 use crate::test_host::StubHost;
-use gpui::{App, Application, Bounds, Timer, WindowBounds, WindowOptions, prelude::*, px, size};
+use gpui::{App, AsyncApp, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 use timbre_client_core::LyricsEngine;
 use timbre_client_kernel::{AuthMode, PlaybackState, ServerId};
 
-fn open_test_app_window(cx: &mut App) -> Option<gpui::WindowHandle<TimbreApp>> {
+fn open_test_app_window(
+    cx: &mut App,
+) -> Option<gpui::Task<gpui::Result<gpui::WindowHandle<TimbreApp>>>> {
     let bounds = Bounds::centered(None, size(px(1160.0), px(720.0)), cx);
     let host: Arc<dyn AppHost> = Arc::new(StubHost::new());
     let server_id = ServerId::new("srv-test").ok()?;
-    cx.open_window(
+    Some(cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             ..WindowOptions::default()
@@ -43,8 +45,13 @@ fn open_test_app_window(cx: &mut App) -> Option<gpui::WindowHandle<TimbreApp>> {
                 app
             })
         },
-    )
-    .ok()
+    ))
+}
+
+async fn wait_ms(cx: &AsyncApp, ms: u64) {
+    cx.background_executor()
+        .timer(Duration::from_millis(ms))
+        .await;
 }
 
 #[test]
@@ -53,18 +60,19 @@ fn playback_and_sidebar_rail_glide_do_not_rebuild_cached_panes() {
     let error_slot: Arc<std::sync::Mutex<Option<String>>> = Arc::new(std::sync::Mutex::new(None));
     let err_out = Arc::clone(&error_slot);
 
-    Application::new().run(move |cx: &mut App| {
-        cx.on_window_closed(|cx| {
+    gpui_platform::application().run(move |cx: &mut App| {
+        cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
             }
         })
         .detach();
-        let handle = open_test_app_window(cx).expect("open TimbreApp window");
+        let opening = open_test_app_window(cx).expect("valid server id");
 
         let err_task = Arc::clone(&err_out);
         cx.spawn(async move |cx| {
-            Timer::after(Duration::from_millis(350)).await;
+            let handle = opening.await.expect("open TimbreApp window");
+            wait_ms(cx, 350).await;
             let before = handle.update(cx, |app, window, cx| {
                 let s = app.sidebar_pane.read(cx).renders.load(Ordering::Acquire);
                 let g = app.stage_pane.read(cx).renders.load(Ordering::Acquire);
@@ -77,7 +85,7 @@ fn playback_and_sidebar_rail_glide_do_not_rebuild_cached_panes() {
                 app.navigate(Route::Playlists, Some(window), cx);
                 (s, g, d, r)
             });
-            Timer::after(Duration::from_millis(600)).await;
+            wait_ms(cx, 600).await;
             let after = handle.update(cx, |app, _, cx| {
                 (
                     app.sidebar_pane.read(cx).renders.load(Ordering::Acquire),
@@ -93,7 +101,7 @@ fn playback_and_sidebar_rail_glide_do_not_rebuild_cached_panes() {
                         .load(Ordering::Acquire),
                 )
             });
-            Timer::after(Duration::from_millis(350)).await;
+            wait_ms(cx, 350).await;
             let settled = handle.update(cx, |app, window, cx| {
                 let s2 = app.sidebar_pane.read(cx).renders.load(Ordering::Acquire);
                 let g2 = app.stage_pane.read(cx).renders.load(Ordering::Acquire);
@@ -111,7 +119,7 @@ fn playback_and_sidebar_rail_glide_do_not_rebuild_cached_panes() {
                 app.toggle_expand(Some(true), window, cx);
                 (s2, g2, d2, r2, e0)
             });
-            Timer::after(Duration::from_millis(650)).await;
+            wait_ms(cx, 650).await;
             let after_expand = handle.update(cx, |app, window, cx| {
                 let out = (
                     app.sidebar_pane.read(cx).renders.load(Ordering::Acquire),
@@ -126,7 +134,7 @@ fn playback_and_sidebar_rail_glide_do_not_rebuild_cached_panes() {
                 app.toggle_expand(Some(false), window, cx);
                 out
             });
-            Timer::after(Duration::from_millis(650)).await;
+            wait_ms(cx, 650).await;
             let after_close = handle.update(cx, |app, _, _| app.state.expand_mounted);
             let result = match (before, after, settled, after_expand, after_close) {
                 (Ok(b), Ok(a), Ok(s), Ok(e), Ok(closed)) => {

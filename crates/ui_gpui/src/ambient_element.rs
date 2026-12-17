@@ -16,8 +16,7 @@ use crate::frame_clock::{RepaintSlot, schedule_repaint};
 use crate::shell_backdrop::{remote_session, shell_alpha};
 use gpui::{
     App, AppContext, Bounds, Corners, Element, ElementId, Entity, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, Length, Pixels, RenderImage, Style, Window, point,
-    px, size,
+    InspectorElementId, LayoutId, Length, Pixels, RenderImage, Style, Window, point, px, size,
 };
 use image::{Frame, RgbaImage};
 use std::collections::VecDeque;
@@ -190,14 +189,6 @@ impl AmbientGradientElement {
     }
 }
 
-impl IntoElement for AmbientGradientElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for AmbientGradientElement {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -295,7 +286,14 @@ impl Element for AmbientGradientElement {
         }
         if let Some(render_image) = image {
             let paint_bounds = drift_bounds(overscan_bounds(bounds), drift_secs);
-            let _ = window.paint_image(paint_bounds, Corners::all(px(0.0)), render_image, 0, false);
+            let _ = window.paint_image(
+                paint_bounds,
+                paint_bounds,
+                Corners::all(px(0.0)),
+                render_image,
+                0,
+                false,
+            );
         }
     }
 }

@@ -105,7 +105,7 @@ impl LyricsView {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "spike"))]
     pub(crate) fn probe(&self) -> std::rc::Rc<crate::lyrics_input::LyricsProbe> {
         std::rc::Rc::clone(&self.probe)
     }

@@ -219,7 +219,7 @@ impl TextInput {
                 if let Some(cb) = self.on_escape.clone() {
                     window.defer(cx, move |window, cx| cb(window, cx));
                 } else {
-                    window.blur();
+                    window.blur(cx);
                 }
             }
             TextInputAction::None => {}
@@ -244,7 +244,7 @@ impl TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.focus.focus(window);
+        self.focus.focus(window, cx);
         self.state.clear_selection();
         let (before, after) = self.state.display_segments();
         let full = format!("{before}{after}");

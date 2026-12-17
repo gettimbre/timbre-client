@@ -250,7 +250,7 @@ fn render_remote_title_stack(
                 .child(
                     div()
                         .min_w(px(0.0))
-                        .flex_shrink()
+                        .flex_shrink_1()
                         .text_size(px(13.5))
                         .font_weight(if is_active {
                             FontWeight::SEMIBOLD

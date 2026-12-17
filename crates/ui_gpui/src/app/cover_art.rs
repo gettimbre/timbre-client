@@ -197,12 +197,14 @@ fn cover_shadow(kind: CoverShadow, theme: ThemeMode) -> Option<BoxShadow> {
             offset: point(px(0.0), px(16.0)),
             blur_radius: px(40.0),
             spread_radius: px(0.0),
+            inset: false,
         }),
         CoverShadow::Expand => Some(BoxShadow {
             color: hsla(0.0, 0.0, 0.0, if is_light { 0.18 } else { 0.50 }),
             offset: point(px(0.0), px(30.0)),
             blur_radius: px(80.0),
             spread_radius: px(0.0),
+            inset: false,
         }),
     }
 }

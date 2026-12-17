@@ -19,9 +19,7 @@ use timbre_client_kernel::ThemeMode;
 
 /// Apply OpenType `tnum` tabular figures so numeric columns and timers never jitter.
 pub(crate) fn with_tnum<E: Styled>(mut el: E) -> E {
-    el.text_style()
-        .get_or_insert_with(Default::default)
-        .font_features = Some(FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)])));
+    el.text_style().font_features = Some(FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)])));
     el
 }
 
@@ -119,6 +117,7 @@ pub(crate) fn popover_shadow(theme: ThemeMode) -> Vec<BoxShadow> {
             offset: point(px(0.0), px(12.0)),
             blur_radius: px(32.0),
             spread_radius: px(0.0),
+            inset: false,
         }]
     } else {
         vec![
@@ -127,12 +126,14 @@ pub(crate) fn popover_shadow(theme: ThemeMode) -> Vec<BoxShadow> {
                 offset: point(px(0.0), px(16.0)),
                 blur_radius: px(40.0),
                 spread_radius: px(0.0),
+                inset: false,
             },
             BoxShadow {
                 color: hsla(0.0, 0.0, 0.0, 0.35),
                 offset: point(px(0.0), px(2.0)),
                 blur_radius: px(6.0),
                 spread_radius: px(0.0),
+                inset: false,
             },
         ]
     }

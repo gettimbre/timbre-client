@@ -17,7 +17,7 @@ use crate::app::text_input::EscapeCallback;
 use crate::host::{AppHost, UiPrefs};
 use crate::theme::tokens_for;
 use crate::views::{DrawerTabProbe, RailView, SidebarNavProbe};
-use gpui::{Context, Entity, ScrollHandle, Timer, UniformListScrollHandle, Window, prelude::*};
+use gpui::{Context, Entity, ScrollHandle, UniformListScrollHandle, Window, prelude::*};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -65,7 +65,7 @@ impl TimbreApp {
         let inputs = create_inputs(initial_server_url(&state), theme, window, cx);
         let focus_subs = wire_inputs_and_focus(&inputs, window, cx);
         let focus = cx.focus_handle();
-        focus.focus(window);
+        focus.focus(window, cx);
 
         let host_status = host.update_status();
         let mut app = Self {
@@ -280,7 +280,7 @@ fn start_polling_loops(window: &mut Window, cx: &mut Context<TimbreApp>) {
     TimbreApp::start_render_probe(window, cx);
     cx.spawn(async move |this, cx| {
         loop {
-            Timer::after(POLL_INTERVAL).await;
+            cx.background_executor().timer(POLL_INTERVAL).await;
             let alive = this.update(cx, TimbreApp::poll_audio_tick);
             if alive.is_err() {
                 break;
@@ -306,7 +306,7 @@ fn wire_inputs_and_focus(
 fn wire_input_callbacks(inputs: &InputEntities, cx: &mut Context<TimbreApp>) {
     let weak_esc = cx.weak_entity();
     let refocus_root: EscapeCallback = Arc::new(move |window, cx| {
-        let _ = weak_esc.update(cx, |this, _| this.focus.focus(window));
+        let _ = weak_esc.update(cx, |this, cx| this.focus.focus(window, cx));
     });
 
     let weak_search = cx.weak_entity();

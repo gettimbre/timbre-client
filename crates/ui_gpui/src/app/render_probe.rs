@@ -4,7 +4,7 @@
 use crate::app::TimbreApp;
 use crate::frame_clock::{SoftwareRender, software_render};
 use crate::log_events::SOFTWARE_RENDER_CHANGED;
-use gpui::{Context, Timer, Window};
+use gpui::{Context, Window};
 use std::time::Duration;
 use timbre_client_kernel::{Level, LogValue};
 
@@ -22,7 +22,7 @@ impl TimbreApp {
                 if alive.is_err() {
                     break;
                 }
-                Timer::after(PROBE_INTERVAL).await;
+                cx.background_executor().timer(PROBE_INTERVAL).await;
             }
         })
         .detach();

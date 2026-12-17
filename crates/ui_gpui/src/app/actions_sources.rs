@@ -9,7 +9,7 @@ use crate::app::motion::{
 };
 use crate::app::state::sources_library::LibraryTab;
 use crate::app::state::{ActiveLinkFlow, Route};
-use gpui::{ClipboardItem, Context, Timer};
+use gpui::{ClipboardItem, Context};
 use std::time::{Duration, Instant};
 use timbre_client_kernel::{LinkCompletion, LinkStart, PageQuery, RecoveryKind, Secret};
 
@@ -207,7 +207,9 @@ impl TimbreApp {
         cx.notify();
         let epoch = self.state.session_epoch;
         cx.spawn(async move |this, cx| {
-            Timer::after(Duration::from_millis(1_550)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(1_550))
+                .await;
             let _ = this.update(cx, |app, cx| {
                 if app.state.session_epoch != epoch {
                     return;
@@ -341,7 +343,7 @@ impl TimbreApp {
     pub(crate) fn schedule_sources_loading_hint(&self, req_seq: u64, cx: &mut Context<Self>) {
         let epoch = self.state.session_epoch;
         cx.spawn(async move |this, cx| {
-            Timer::after(LOADING_HINT_DELAY).await;
+            cx.background_executor().timer(LOADING_HINT_DELAY).await;
             let _ = this.update(cx, |app, cx| {
                 if app.state.session_epoch == epoch
                     && app.state.sources.collections_seq == req_seq

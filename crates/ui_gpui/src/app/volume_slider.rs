@@ -4,9 +4,9 @@
 use crate::theme::tokens_for;
 use gpui::{
     App, Bounds, Corners, DispatchPhase, Element, ElementId, EntityId, GlobalElementId, Hitbox,
-    HitboxBehavior, InspectorElementId, IntoElement, LayoutId, Length, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, ScrollDelta, ScrollWheelEvent, Style, Window, fill,
-    point, px, size,
+    HitboxBehavior, InspectorElementId, LayoutId, Length, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, ScrollDelta, ScrollEvent, Style, Window, fill, point, px,
+    size,
 };
 use std::panic::Location;
 use std::sync::Arc;
@@ -56,14 +56,6 @@ impl VolumeSliderElement {
             on_preview,
             on_commit,
         }
-    }
-}
-
-impl IntoElement for VolumeSliderElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 
@@ -268,7 +260,7 @@ fn register_volume_listeners(
 
     let wheel_commit = Arc::clone(&on_commit);
     let wheel_vol = display_vol;
-    window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
+    window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
         if phase != DispatchPhase::Bubble || !wheel_hitbox.is_hovered(window) {
             return;
         }

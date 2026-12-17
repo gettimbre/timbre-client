@@ -1,10 +1,11 @@
-//! Shell opacity over the window's native blur.
+//! Shell opacity over the window's native compositor blur.
 //!
-//! On a console session the window is backed by acrylic blur, so a partly
-//! translucent shell reads as frosted glass and nothing behind it stays
-//! legible. Remote desktop sessions replace that blur with a flat fill, so
-//! there the shell is painted fully opaque and the ambient gradient carries
-//! the depth on its own.
+//! On local sessions the window requests `WindowBackgroundAppearance::Blurred`
+//! (Windows Acrylic or Wayland `ext-background-effect` / compositor blur such
+//! as Niri `background-effect { blur true; }`), so a partly translucent shell
+//! reads as frosted glass and nothing behind it stays legible. Remote desktop
+//! sessions replace that blur with a flat fill, so there the shell is painted
+//! fully opaque and the ambient gradient carries the depth on its own.
 
 use std::sync::OnceLock;
 use timbre_client_kernel::ThemeMode;

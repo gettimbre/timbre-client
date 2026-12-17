@@ -265,7 +265,6 @@ impl TimbreApp {
             return empty_stage("No tracks in this playlist yet", tokens);
         }
         let tok = *tokens;
-        let scroll = self.playlist_scroll.clone();
         let view = cx.entity().downgrade();
 
         let list = uniform_list("pl-tracks-list", track_count, move |range, _, cx| {
@@ -299,7 +298,7 @@ impl TimbreApp {
             .unwrap_or_default()
         })
         .size_full()
-        .track_scroll(scroll);
+        .track_scroll(&self.playlist_scroll);
 
         smooth_scroll_list(
             &self.playlist_scroll,

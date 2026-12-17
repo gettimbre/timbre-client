@@ -123,7 +123,7 @@ impl TimbreApp {
         }
 
         div()
-            .flex_shrink()
+            .flex_shrink_1()
             .min_w(px(0.0))
             .flex()
             .flex_wrap()

@@ -121,7 +121,7 @@ impl TimbreApp {
             .items_center()
             .gap(px(12.0))
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                focus_handle.focus(window);
+                focus_handle.focus(window, cx);
                 window.prevent_default();
                 cx.stop_propagation();
             })
@@ -153,7 +153,7 @@ impl TimbreApp {
                             this.trigger_search_motion();
                         }
                         let handle = this.search_input.read(cx).focus_handle().clone();
-                        handle.focus(window);
+                        handle.focus(window, cx);
                         this.sync_leaf_views(cx);
                         cx.notify();
                     })),

@@ -56,7 +56,6 @@ fn classify(kind: TokenKind, line: usize) -> Result<Option<Kind>, String> {
         }
         TokenKind::Ident
         | TokenKind::RawIdent
-        | TokenKind::ForcedKeywordIdent
         | TokenKind::InvalidIdent
         | TokenKind::UnknownPrefix => Ok(Some(Kind::Ident)),
         TokenKind::Lifetime { .. } | TokenKind::RawLifetime | TokenKind::UnknownPrefixLifetime => {

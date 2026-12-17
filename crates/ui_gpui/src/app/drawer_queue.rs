@@ -40,7 +40,6 @@ impl TimbreApp {
         let now_art = now_row.and_then(|r| self.cover_image(r.art_id.as_ref(), ArtSize::Mini, cx));
         let upcoming_len = total.saturating_sub(upcoming_start);
 
-        let scroll = self.queue_scroll.clone();
         let view = cx.entity().downgrade();
         let list_rows = Arc::clone(&rows);
 
@@ -94,7 +93,7 @@ impl TimbreApp {
                         .collect()
                 })
                 .size_full()
-                .track_scroll(scroll);
+                .track_scroll(&self.queue_scroll);
 
                 div()
                     .flex_1()

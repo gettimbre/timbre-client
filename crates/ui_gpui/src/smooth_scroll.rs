@@ -6,8 +6,8 @@
 use crate::scroll_thumb::{ScrollThumbState, paint_scroll_thumb};
 use gpui::{
     AnyElement, App, Bounds, DispatchPhase, Element, ElementId, EntityId, GlobalElementId, Hitbox,
-    HitboxBehavior, InspectorElementId, IntoElement, LayoutId, Pixels, ScrollDelta, ScrollHandle,
-    ScrollWheelEvent, UniformListScrollHandle, Window, point, px,
+    HitboxBehavior, InspectorElementId, IntoElement, LayoutId, Pixels, ScrollDelta, ScrollEvent,
+    ScrollHandle, UniformListScrollHandle, Window, point, px,
 };
 use std::cell::RefCell;
 use std::panic::Location;
@@ -207,10 +207,10 @@ impl ScrollTarget {
 
     pub(crate) fn max_scroll_y(&self) -> f32 {
         match self {
-            Self::Div(h) => f32::from(h.max_offset().height).max(0.0),
+            Self::Div(h) => f32::from(h.max_offset().y).max(0.0),
             Self::Uniform(h) => {
                 let borrow = h.0.borrow();
-                let from_base = f32::from(borrow.base_handle.max_offset().height).max(0.0);
+                let from_base = f32::from(borrow.base_handle.max_offset().y).max(0.0);
                 if from_base > 0.5 {
                     from_base
                 } else if let Some(sz) = borrow.last_item_size {
@@ -273,14 +273,6 @@ struct SmoothScrollElement {
     state: SmoothScrollState,
     reduce_motion: bool,
     child: AnyElement,
-}
-
-impl IntoElement for SmoothScrollElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
 }
 
 impl Element for SmoothScrollElement {
@@ -346,7 +338,7 @@ impl Element for SmoothScrollElement {
             let wheel_hitbox = hitbox.clone();
             let target = self.target.clone();
             let state = self.state.clone();
-            window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
+            window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                 if phase != DispatchPhase::Capture || !wheel_hitbox.should_handle_scroll(window) {
                     return;
                 }

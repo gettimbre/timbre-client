@@ -18,7 +18,7 @@ use crate::lyrics_paint::{
 use crate::scrubber_element::SeekCallback;
 use gpui::{
     App, Bounds, ContentMask, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior,
-    InspectorElementId, IntoElement, LayoutId, Length, Pixels, Style, Window,
+    InspectorElementId, LayoutId, Length, Pixels, Style, Window,
 };
 use std::panic::Location;
 use std::sync::Arc;
@@ -136,14 +136,6 @@ impl SpringLyricsElement {
     #[must_use]
     pub fn on_seek(mut self, callback: SeekCallback) -> Self {
         self.on_seek = Some(callback);
-        self
-    }
-}
-
-impl IntoElement for SpringLyricsElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
         self
     }
 }

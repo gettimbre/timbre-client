@@ -5,8 +5,7 @@ use crate::ambient_element::release_dropped_image_count;
 use crate::frame_clock::SoftwareRender;
 use crate::spike::SpikeView;
 use gpui::{
-    App, Application, AsyncApp, Bounds, Timer, WindowBounds, WindowHandle, WindowOptions,
-    prelude::*, px, size,
+    App, AsyncApp, Bounds, WindowBounds, WindowHandle, WindowOptions, prelude::*, px, size,
 };
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -68,9 +67,13 @@ async fn check_steady_state_caching(
     handle: WindowHandle<SpikeView>,
     cx: &mut AsyncApp,
 ) -> Result<RenderCounts, String> {
-    Timer::after(Duration::from_millis(120)).await;
+    cx.background_executor()
+        .timer(Duration::from_millis(120))
+        .await;
     let c0 = snapshot_counts(handle, cx)?;
-    Timer::after(Duration::from_millis(300)).await;
+    cx.background_executor()
+        .timer(Duration::from_millis(300))
+        .await;
     let c1 = snapshot_counts(handle, cx)?;
     if c1.amb <= c0.amb + 3 || c1.sph <= c0.sph + 3 || c1.lyr <= c0.lyr + 3 || c1.scr <= c0.scr + 3
     {
@@ -95,14 +98,16 @@ async fn check_software_render_pacing(
     handle: WindowHandle<SpikeView>,
     cx: &mut AsyncApp,
 ) -> Result<(), String> {
-    cx.update(|cx| cx.set_global(SoftwareRender(true)))
-        .map_err(|err| format!("failed setting software render: {err}"))?;
-    Timer::after(Duration::from_millis(300)).await;
+    cx.update(|cx| cx.set_global(SoftwareRender(true)));
+    cx.background_executor()
+        .timer(Duration::from_millis(300))
+        .await;
     let s0 = snapshot_counts(handle, cx)?;
-    Timer::after(Duration::from_millis(1000)).await;
+    cx.background_executor()
+        .timer(Duration::from_millis(1000))
+        .await;
     let s1 = snapshot_counts(handle, cx)?;
-    cx.update(|cx| cx.set_global(SoftwareRender(false)))
-        .map_err(|err| format!("failed clearing software render: {err}"))?;
+    cx.update(|cx| cx.set_global(SoftwareRender(false)));
     // 1000 ms at the 250 ms software pace allows 4 frames; 6 leaves timer jitter.
     let deltas = [
         ("amb", s1.amb - s0.amb),
@@ -116,9 +121,13 @@ async fn check_software_render_pacing(
         ));
     }
     let _ = handle.update(cx, |_, window, _| window.refresh());
-    Timer::after(Duration::from_millis(300)).await;
+    cx.background_executor()
+        .timer(Duration::from_millis(300))
+        .await;
     let h0 = snapshot_counts(handle, cx)?;
-    Timer::after(Duration::from_millis(300)).await;
+    cx.background_executor()
+        .timer(Duration::from_millis(300))
+        .await;
     let h1 = snapshot_counts(handle, cx)?;
     if h1.lyr <= h0.lyr + 6 {
         return Err(format!(
@@ -138,11 +147,15 @@ async fn check_theme_and_palette_repaints(
         view.set_theme(ThemeMode::Song, cx);
         view.set_palette(1, cx);
     });
-    Timer::after(Duration::from_millis(100)).await;
+    cx.background_executor()
+        .timer(Duration::from_millis(100))
+        .await;
     let _ = handle.update(cx, |view, _window, cx| {
         view.set_theme(ThemeMode::Light, cx);
     });
-    Timer::after(Duration::from_millis(100)).await;
+    cx.background_executor()
+        .timer(Duration::from_millis(100))
+        .await;
     let after = snapshot_counts(handle, cx)?;
     if after.top <= before.top || after.sel <= before.sel || after.trn <= before.trn {
         return Err(format!(
@@ -158,9 +171,13 @@ async fn check_pause_idle_and_restart(
     cx: &mut AsyncApp,
 ) -> Result<(), String> {
     let _ = handle.update(cx, |view, _window, cx| view.toggle_play(cx));
-    Timer::after(Duration::from_millis(2500)).await;
+    cx.background_executor()
+        .timer(Duration::from_millis(2500))
+        .await;
     let p0 = snapshot_counts(handle, cx)?;
-    Timer::after(Duration::from_millis(350)).await;
+    cx.background_executor()
+        .timer(Duration::from_millis(350))
+        .await;
     let p1 = snapshot_counts(handle, cx)?;
     if p1.amb != p0.amb || p1.sph != p0.sph || p1.lyr != p0.lyr || p1.scr != p0.scr {
         return Err(format!(
@@ -176,7 +193,9 @@ async fn check_pause_idle_and_restart(
         view.clock.seek_ms(12_000);
         view.restart(cx);
     });
-    Timer::after(Duration::from_millis(120)).await;
+    cx.background_executor()
+        .timer(Duration::from_millis(120))
+        .await;
     let after = snapshot_counts(handle, cx)?;
     let pos_ms = handle
         .update(cx, |view, _, _| view.clock.position_ms())
@@ -201,7 +220,9 @@ async fn run_all_runtime_checks(
     check_pause_idle_and_restart(handle, cx).await?;
 
     let _ = handle.update(cx, |view, _window, cx| view.unmount_ambient(cx));
-    Timer::after(Duration::from_millis(120)).await;
+    cx.background_executor()
+        .timer(Duration::from_millis(120))
+        .await;
     let released_after = release_dropped_image_count();
     if released_after <= released_before {
         return Err(format!(
@@ -218,8 +239,8 @@ fn spike_runtime_verifies_cached_isolation_theme_repaints_pause_idle_and_gpu_rel
     let error_slot: Arc<std::sync::Mutex<Option<String>>> = Arc::new(std::sync::Mutex::new(None));
     let err_out = Arc::clone(&error_slot);
 
-    Application::new().run(move |cx: &mut App| {
-        cx.on_window_closed(|cx| {
+    gpui_platform::application().run(move |cx: &mut App| {
+        cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
             }
@@ -227,18 +248,17 @@ fn spike_runtime_verifies_cached_isolation_theme_repaints_pause_idle_and_gpu_rel
         .detach();
 
         let bounds = Bounds::centered(None, size(px(960.0), px(640.0)), cx);
-        let handle = cx
-            .open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    ..WindowOptions::default()
-                },
-                |window, cx| cx.new(|cx| SpikeView::new(Arc::new(NoopLogger), window, cx)),
-            )
-            .expect("open real GPUI window");
+        let opening = cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..WindowOptions::default()
+            },
+            |window, cx| cx.new(|cx| SpikeView::new(Arc::new(NoopLogger), window, cx)),
+        );
 
         let err_task = Arc::clone(&err_out);
         cx.spawn(async move |cx| {
+            let handle = opening.await.expect("open real GPUI window");
             if let Err(msg) = run_all_runtime_checks(handle, released_before, cx).await
                 && let Ok(mut guard) = err_task.lock()
             {
@@ -263,8 +283,8 @@ fn spike_runtime_verifies_cached_isolation_theme_repaints_pause_idle_and_gpu_rel
 fn window_close_alone_fires_ambient_observe_release() {
     let released_before = release_dropped_image_count();
 
-    Application::new().run(move |cx: &mut App| {
-        cx.on_window_closed(|cx| {
+    gpui_platform::application().run(move |cx: &mut App| {
+        cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
             }
@@ -272,18 +292,19 @@ fn window_close_alone_fires_ambient_observe_release() {
         .detach();
 
         let bounds = Bounds::centered(None, size(px(800.0), px(500.0)), cx);
-        let handle = cx
-            .open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    ..WindowOptions::default()
-                },
-                |window, cx| cx.new(|cx| SpikeView::new(Arc::new(NoopLogger), window, cx)),
-            )
-            .expect("open real GPUI window");
+        let opening = cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..WindowOptions::default()
+            },
+            |window, cx| cx.new(|cx| SpikeView::new(Arc::new(NoopLogger), window, cx)),
+        );
 
         cx.spawn(async move |cx| {
-            Timer::after(Duration::from_millis(200)).await;
+            let handle = opening.await.expect("open real GPUI window");
+            cx.background_executor()
+                .timer(Duration::from_millis(200))
+                .await;
             let _ = handle.update(cx, |_, window, _| window.remove_window());
         })
         .detach();

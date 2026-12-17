@@ -3,7 +3,7 @@
 
 use crate::app::TimbreApp;
 use crate::app::state::sources_setup::AuthFlowKind;
-use gpui::{ClipboardItem, Context, Timer};
+use gpui::{ClipboardItem, Context};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
@@ -153,7 +153,7 @@ impl TimbreApp {
         let cancel = Arc::clone(cancel);
         cx.spawn(async move |this, cx| {
             loop {
-                Timer::after(Duration::from_secs(1)).await;
+                cx.background_executor().timer(Duration::from_secs(1)).await;
                 let alive = this
                     .update(cx, |app, cx| {
                         let alive = app.state.session_epoch == epoch

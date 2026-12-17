@@ -164,7 +164,7 @@ pub(crate) fn render_secondary_track_row(
                 div()
                     .max_w(px(180.0))
                     .min_w(px(0.0))
-                    .flex_shrink()
+                    .flex_shrink_1()
                     .text_size(px(12.5))
                     .text_color(tokens.ink_secondary)
                     .child_ellipsis(context_col),
@@ -258,7 +258,7 @@ fn track_title_with_heart(
         .child(
             div()
                 .min_w(px(0.0))
-                .flex_shrink()
+                .flex_shrink_1()
                 .text_size(px(title_px))
                 .font_weight(if is_active {
                     FontWeight::MEDIUM

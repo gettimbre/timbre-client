@@ -4,7 +4,7 @@
 use crate::app::TimbreApp;
 use crate::app::motion::{LOADING_HINT_DELAY, SEARCH_BODY_OMEGA};
 use crate::app::state::SearchScope;
-use gpui::{Context, Timer, point, px};
+use gpui::{Context, point, px};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use timbre_client_core::{RecoveryAction, ToastRecovery};
@@ -75,7 +75,7 @@ impl TimbreApp {
         let epoch = self.state.session_epoch;
 
         cx.spawn(async move |this, cx| {
-            Timer::after(LOADING_HINT_DELAY).await;
+            cx.background_executor().timer(LOADING_HINT_DELAY).await;
             let _ = this.update(cx, |app, cx| {
                 if app.state.session_epoch == epoch
                     && app.state.sources.remote_search_seq == req_seq
@@ -88,7 +88,7 @@ impl TimbreApp {
         .detach();
 
         cx.spawn(async move |this, cx| {
-            Timer::after(REMOTE_SEARCH_DEBOUNCE).await;
+            cx.background_executor().timer(REMOTE_SEARCH_DEBOUNCE).await;
             let _ = this.update(cx, |app, cx| {
                 if app.state.session_epoch != epoch
                     || app.state.sources.remote_search_seq != req_seq

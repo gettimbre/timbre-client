@@ -11,6 +11,7 @@ spike = []
 
 [dependencies]
 gpui.workspace = true
+gpui_platform.workspace = true
 image.workspace = true
 timbre-client-core.workspace = true
 timbre-client-kernel.workspace = true

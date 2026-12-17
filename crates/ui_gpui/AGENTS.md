@@ -14,7 +14,7 @@ the backend-decoupled `AppHost` port, and the desktop application shell
   `timbre-edge-audio-desktop`, `timbre-edge-audio-dsp`, `timbre-edge-palette`,
   `timbre-edge-update`.
 - Must NOT depend on `crates/backends/*`.
-- External (`deps.allow`): `gpui`, `image`.
+- External (`deps.allow`): `gpui`, `gpui_platform`, `image`.
 
 ## Invariants
 

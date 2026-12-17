@@ -206,7 +206,7 @@ fn labeled_field(
         .flex()
         .items_center()
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            focus_handle.focus(window);
+            focus_handle.focus(window, cx);
             window.prevent_default();
             cx.stop_propagation();
         })

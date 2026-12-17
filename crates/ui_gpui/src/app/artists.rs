@@ -147,7 +147,6 @@ impl TimbreApp {
         let selected_id = self.state.selected_artist.id().cloned();
         let total = artists.len();
         let tok = *tokens;
-        let scroll = self.artists_scroll.clone();
         let view = cx.entity().downgrade();
 
         let list = uniform_list("artists-uniform-list", total, move |range, _window, _cx| {
@@ -160,7 +159,7 @@ impl TimbreApp {
                 .collect()
         })
         .size_full()
-        .track_scroll(scroll);
+        .track_scroll(&self.artists_scroll);
 
         div()
             .w(px(split_w))

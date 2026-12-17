@@ -172,7 +172,7 @@ impl TimbreApp {
             cache.clear_and_drop_in(window.as_deref_mut(), cx);
         });
         if let Some(win) = window {
-            self.focus.focus(win);
+            self.focus.focus(win, cx);
         }
         self.expand_sheet.update(cx, ExpandSheetView::snap_closed);
         self.expand_lyrics.update(cx, |v, _| v.clear_intro());

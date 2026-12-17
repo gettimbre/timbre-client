@@ -120,9 +120,9 @@ impl TimbreApp {
         if let Some(win) = window {
             if is_search {
                 let handle = self.search_input.read(cx).focus_handle().clone();
-                handle.focus(win);
+                handle.focus(win, cx);
             } else {
-                self.focus.focus(win);
+                self.focus.focus(win, cx);
             }
         } else if !is_search {
             self.state.needs_root_focus = true;
@@ -234,7 +234,7 @@ impl TimbreApp {
         } else if was_open && !next {
             self.expand_lyrics.update(cx, |v, _| v.clear_intro());
         }
-        self.focus.focus(window);
+        self.focus.focus(window, cx);
         self.sync_leaf_views(cx);
         cx.notify();
     }
@@ -313,7 +313,7 @@ impl TimbreApp {
         self.state.settings_open = next;
         if next {
             if let Some(win) = window {
-                self.focus.focus(win);
+                self.focus.focus(win, cx);
             } else {
                 self.state.needs_root_focus = true;
             }
@@ -322,7 +322,7 @@ impl TimbreApp {
         } else {
             self.smooth_scrolls.settings_devices.cancel();
             if let Some(win) = window {
-                self.focus.focus(win);
+                self.focus.focus(win, cx);
             }
         }
         cx.notify();
@@ -333,7 +333,7 @@ impl TimbreApp {
     pub(crate) fn handle_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.state.recovery.tls_prompt.is_some() {
             self.state.recovery.tls_prompt = None;
-            self.focus.focus(window);
+            self.focus.focus(window, cx);
             self.sync_leaf_views(cx);
             cx.notify();
         } else if self.state.expand_open {
@@ -342,11 +342,11 @@ impl TimbreApp {
             self.toggle_settings(Some(false), Some(window), cx);
         } else if self.state.sources.active_link.is_some() && self.state.route == Route::Sources {
             self.action_cancel_provider_link(cx);
-            self.focus.focus(window);
+            self.focus.focus(window, cx);
         } else if self.state.route.is_album_detail() {
             self.go_back(Some(window), cx);
         } else {
-            self.focus.focus(window);
+            self.focus.focus(window, cx);
             self.sync_leaf_views(cx);
             cx.notify();
         }

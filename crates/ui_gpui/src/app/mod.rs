@@ -317,12 +317,12 @@ impl Render for TimbreApp {
             self.state.sources.needs_link_focus = false;
             if self.state.sources.active_link_needs_input() && self.state.route == Route::Sources {
                 let handle = self.provider_link_input.read(cx).focus_handle().clone();
-                handle.focus(window);
+                handle.focus(window, cx);
             }
         }
         if self.state.needs_root_focus || self.has_stranded_input_focus(window, cx) {
             self.state.needs_root_focus = false;
-            self.focus.focus(window);
+            self.focus.focus(window, cx);
         }
         let tokens = self.theme_tokens(cx);
         let connected = self.state.connection.connected_server.is_some();

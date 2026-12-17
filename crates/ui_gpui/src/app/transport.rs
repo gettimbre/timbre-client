@@ -99,7 +99,7 @@ impl TimbreApp {
             .child(
                 div()
                     .max_w(px(440.0))
-                    .flex_shrink()
+                    .flex_shrink_1()
                     .min_w(px(0.0))
                     .flex()
                     .flex_col()
@@ -116,7 +116,7 @@ impl TimbreApp {
                                     .id("bar-title-expand")
                                     .max_w_full()
                                     .min_w(px(0.0))
-                                    .flex_shrink()
+                                    .flex_shrink_1()
                                     .text_size(px(13.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(tokens.ink_primary)
@@ -362,7 +362,7 @@ fn render_transport_subtitle(
         let mut ar = div()
             .id("bar-artist-link")
             .min_w(px(0.0))
-            .flex_shrink()
+            .flex_shrink_1()
             .child_ellipsis(artist_name.clone());
         if let Some(ar_id) = artist_id {
             ar = ar
@@ -381,7 +381,7 @@ fn render_transport_subtitle(
         let mut al = div()
             .id("bar-album-link")
             .min_w(px(0.0))
-            .flex_shrink()
+            .flex_shrink_1()
             .child_ellipsis(album_name);
         if let Some(al_id) = album_id {
             al = al

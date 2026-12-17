@@ -202,7 +202,6 @@ impl TimbreApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let tok = *tokens;
-        let scroll = self.folders_scroll.clone();
         let view = cx.entity().downgrade();
 
         let list = uniform_list("folders-entries-list", row_count, move |range, _, cx| {
@@ -244,7 +243,7 @@ impl TimbreApp {
             .unwrap_or_default()
         })
         .size_full()
-        .track_scroll(scroll);
+        .track_scroll(&self.folders_scroll);
 
         smooth_scroll_list(
             &self.folders_scroll,

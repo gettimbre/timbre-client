@@ -246,6 +246,7 @@ impl Render for ExpandSheetView {
                 offset: point(px(0.0), px(-8.0)),
                 blur_radius: px(28.0),
                 spread_radius: px(0.0),
+                inset: false,
             }]);
         }
 

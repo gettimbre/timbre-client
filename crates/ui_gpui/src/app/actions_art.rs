@@ -87,14 +87,11 @@ impl TimbreApp {
                 .await;
             let transient = matches!(outcome, ArtFetchOutcome::TransientError);
             let retry_id = id.clone();
-            let next = cache_entity
-                .update(cx, |cache, cx| {
-                    cache.finish_fetch(epoch, id, size, outcome, cx)
-                })
-                .ok()
-                .flatten();
+            let next = cache_entity.update(cx, |cache, cx| {
+                cache.finish_fetch(epoch, id, size, outcome, cx)
+            });
             if transient
-                && let Ok(Some(wait)) =
+                && let Some(wait) =
                     cache_entity.read_with(cx, |cache, _| cache.retry_in(&retry_id, size))
             {
                 // Nothing repaints an idle screen once the backoff expires, so

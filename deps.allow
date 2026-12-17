@@ -3,6 +3,7 @@ bytes Zero-copy byte buffers for HTTP bodies and audio range chunks
 cpal Cross-platform desktop audio device enumeration and output streams in crates/edge/audio_desktop
 flate2 Gzip decoding of tar.gz release archives verified by the desktop self-update in crates/edge/update
 gpui Pure GPUI desktop rendering framework in crates/ui_gpui
+gpui_platform GPUI 0.3 platform backend selector (Wayland/X11 wgpu, Windows, macOS) in crates/ui_gpui
 http Standard HTTP request, response, status, and header types
 http-body-util Body collection and Full body helpers for hyper requests and responses
 hyper HTTP/1.1 and HTTP/2 client transport (and local test servers)

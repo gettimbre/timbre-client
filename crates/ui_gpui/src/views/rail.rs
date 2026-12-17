@@ -264,14 +264,6 @@ impl RailElement {
     }
 }
 
-impl IntoElement for RailElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for RailElement {
     type RequestLayoutState = ();
     type PrepaintState = ();

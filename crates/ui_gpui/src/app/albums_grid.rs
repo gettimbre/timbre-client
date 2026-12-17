@@ -61,7 +61,6 @@ impl TimbreApp {
         let albums = Arc::clone(&self.state.catalog.albums);
         let indices = Arc::clone(&self.state.catalog.filtered_album_indices);
         let row_count = indices.len().div_ceil(cols);
-        let scroll = self.album_grid_scroll.clone();
         let view = cx.entity().downgrade();
 
         let list = uniform_list("albums-grid-rows", row_count, move |range, _window, cx| {
@@ -118,7 +117,7 @@ impl TimbreApp {
         })
         .size_full()
         .pb(px(SCROLL_END_PAD_PX - 32.0))
-        .track_scroll(scroll);
+        .track_scroll(&self.album_grid_scroll);
 
         div()
             .size_full()

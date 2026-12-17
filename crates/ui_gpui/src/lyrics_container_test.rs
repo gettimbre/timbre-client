@@ -13,7 +13,7 @@ use crate::test_host::StubHost;
 use crate::views::LyricsView;
 use gpui::{
     Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta,
-    ScrollWheelEvent, TestAppContext, TouchPhase, VisualTestContext, point, px,
+    ScrollEvent, ScrollSource, TestAppContext, TouchPhase, VisualTestContext, point, px,
 };
 use std::rc::Rc;
 use std::sync::Arc;
@@ -95,11 +95,12 @@ fn center(probe: &LyricsProbe) -> Point<Pixels> {
 }
 
 fn wheel(cx: &mut VisualTestContext, at: Point<Pixels>, lines: f32) {
-    cx.simulate_event(ScrollWheelEvent {
+    cx.simulate_event(ScrollEvent {
         position: at,
         delta: ScrollDelta::Lines(point(0.0, -lines)),
         modifiers: Modifiers::default(),
         touch_phase: TouchPhase::Moved,
+        source: ScrollSource::Pointer,
     });
 }
 

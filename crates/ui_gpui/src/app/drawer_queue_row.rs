@@ -217,7 +217,7 @@ fn queue_text_col(
                 .child(
                     div()
                         .min_w(px(0.0))
-                        .flex_shrink()
+                        .flex_shrink_1()
                         .text_size(px(13.0))
                         .font_weight(if active {
                             FontWeight::SEMIBOLD

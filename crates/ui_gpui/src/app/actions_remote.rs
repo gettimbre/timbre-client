@@ -6,7 +6,7 @@ use crate::app::TimbreApp;
 use crate::app::motion::{LOADING_HINT_DELAY, SEARCH_BODY_OMEGA};
 use crate::app::state::Route;
 use crate::app::state::remote::{DiscographyTab, EntityLink, RemotePage, RemoteRef};
-use gpui::{Context, Timer, Window, point, px};
+use gpui::{Context, Window, point, px};
 use std::sync::Arc;
 use timbre_client_kernel::{AlbumId, ArtistId, PageQuery, ProviderItem, Track};
 
@@ -79,7 +79,7 @@ impl TimbreApp {
     fn wake_for_loading_hint(&self, cx: &mut Context<Self>) {
         let epoch = self.state.session_epoch;
         cx.spawn(async move |this, cx| {
-            Timer::after(LOADING_HINT_DELAY).await;
+            cx.background_executor().timer(LOADING_HINT_DELAY).await;
             let _ = this.update(cx, |app, cx| {
                 if app.state.session_epoch == epoch && app.state.route.remote_page().is_some() {
                     cx.notify();

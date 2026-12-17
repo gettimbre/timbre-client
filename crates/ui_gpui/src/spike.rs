@@ -115,7 +115,7 @@ impl SpikeView {
         });
 
         let focus = cx.focus_handle();
-        focus.focus(window);
+        focus.focus(window, cx);
 
         Self {
             focus,

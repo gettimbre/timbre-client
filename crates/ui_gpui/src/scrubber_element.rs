@@ -5,7 +5,7 @@ use crate::frame_clock::{RepaintSlot, schedule_repaint, scrubber_repaint_interva
 use crate::theme::tokens_for_with_palette;
 use gpui::{
     App, Bounds, Corners, DispatchPhase, Element, ElementId, EntityId, GlobalElementId, Hitbox,
-    HitboxBehavior, InspectorElementId, IntoElement, LayoutId, Length, MouseButton, MouseDownEvent,
+    HitboxBehavior, InspectorElementId, LayoutId, Length, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, Style, Window, fill, point, px, size,
 };
 use std::panic::Location;
@@ -83,14 +83,6 @@ impl ScrubberElement {
     #[must_use]
     pub fn on_seek(mut self, callback: SeekCallback) -> Self {
         self.on_seek = Some(callback);
-        self
-    }
-}
-
-impl IntoElement for ScrubberElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
         self
     }
 }

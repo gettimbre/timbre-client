@@ -13,8 +13,8 @@ use crate::lyrics_input::LyricsProbe;
 use crate::test_host::StubHost;
 use crate::views::LyricsView;
 use gpui::{
-    App, Application, AsyncApp, Bounds, Entity, Timer, WindowBounds, WindowHandle, WindowOptions,
-    prelude::*, px, size,
+    App, AsyncApp, Bounds, Entity, Task, WindowBounds, WindowHandle, WindowOptions, prelude::*, px,
+    size,
 };
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -27,7 +27,7 @@ type Handle = WindowHandle<TimbreApp>;
 /// Per scenario: label and (moved px, one notch px) or why it failed.
 type Report = Vec<(String, Result<(f32, f32), String>)>;
 
-fn open_hidden(cx: &mut App) -> Option<Handle> {
+fn open_hidden(cx: &mut App) -> Task<gpui::Result<Handle>> {
     let bounds = Bounds::centered(None, size(px(1160.0), px(720.0)), cx);
     let host: Arc<dyn AppHost> = Arc::new(StubHost::new());
     cx.open_window(
@@ -51,7 +51,6 @@ fn open_hidden(cx: &mut App) -> Option<Handle> {
             })
         },
     )
-    .ok()
 }
 
 fn load(handle: Handle, cx: &mut AsyncApp) {
@@ -82,7 +81,9 @@ async fn draw(handle: Handle, cx: &mut AsyncApp, lyrics: Option<&Entity<LyricsVi
         }
     });
     let _ = cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear());
-    Timer::after(Duration::from_millis(16)).await;
+    cx.background_executor()
+        .timer(Duration::from_millis(16))
+        .await;
 }
 
 /// Wheel one notch down through the helper and return how far the lyrics
@@ -145,12 +146,8 @@ async fn run(handle: Handle, cx: &mut AsyncApp, dir: PathBuf) -> Result<Report, 
             (app.drawer_lyrics.clone(), app.expand_lyrics.clone())
         })
         .map_err(|e| e.to_string())?;
-    let drawer_probe = drawer
-        .read_with(cx, |v, _| v.probe())
-        .map_err(|e| e.to_string())?;
-    let expand_probe = expand
-        .read_with(cx, |v, _| v.probe())
-        .map_err(|e| e.to_string())?;
+    let drawer_probe = drawer.read_with(cx, |v, _| v.probe());
+    let expand_probe = expand.read_with(cx, |v, _| v.probe());
     let viewport = handle
         .update(cx, |_, window, _| {
             let before = window.viewport_size();
@@ -167,7 +164,7 @@ async fn run(handle: Handle, cx: &mut AsyncApp, dir: PathBuf) -> Result<Report, 
     let mut lines = vec![format!("viewport {viewport:?} -> {after:?}")];
     let mut report = Vec::new();
     for (software, cached) in [(false, false), (false, true), (true, false), (true, true)] {
-        let _ = cx.update(|cx| cx.set_global(SoftwareRender(software)));
+        cx.update(|cx| cx.set_global(SoftwareRender(software)));
         let label = format!("software={software} cached={cached}");
         let _ = handle.update(cx, |app, window, cx| {
             app.toggle_expand(Some(false), window, cx);
@@ -198,15 +195,16 @@ fn real_wheel_messages_scroll_cached_lyrics() {
     let dir = PathBuf::from(std::env::var("TIMBRE_LYRICS_HWND_DIR").expect("handshake dir"));
     let out: Arc<Mutex<Option<Result<Report, String>>>> = Arc::new(Mutex::new(None));
     let slot = Arc::clone(&out);
-    Application::new().run(move |cx: &mut App| {
-        let handle = open_hidden(cx).expect("open hidden window");
+    gpui_platform::application().run(move |cx: &mut App| {
+        let opening = open_hidden(cx);
         cx.spawn(async move |cx| {
+            let handle = opening.await.expect("open hidden window");
             let result = run(handle, cx, dir).await;
             if let Ok(mut s) = slot.lock() {
                 *s = Some(result);
             }
             let _ = handle.update(cx, |_, window, _| window.remove_window());
-            let _ = cx.update(|cx| cx.quit());
+            cx.update(|cx| cx.quit());
         })
         .detach();
     });

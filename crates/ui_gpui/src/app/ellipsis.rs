@@ -3,8 +3,8 @@
 
 use gpui::{
     App, AvailableSpace, Bounds, ContentMask, Div, Element, ElementId, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, Pixels, ShapedLine, SharedString, Stateful, Style,
-    TextAlign, TextStyle, Window, point, prelude::*, px, size,
+    InspectorElementId, LayoutId, Pixels, ShapedLine, SharedString, Stateful, Style, TextAlign,
+    TextStyle, TruncateFrom, Window, point, prelude::*, px, size,
 };
 use std::borrow::Cow;
 use std::panic::Location;
@@ -44,14 +44,6 @@ pub(crate) struct EllipsisLayoutState {
     font_size: Pixels,
     line_height: Pixels,
     natural: Option<ShapedLine>,
-}
-
-impl IntoElement for EllipsisText {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
 }
 
 impl Element for EllipsisText {
@@ -125,16 +117,16 @@ impl Element for EllipsisText {
         if natural.width <= bounds.size.width + px(0.5) {
             return Some(natural.clone());
         }
-        let truncated = {
+        let (truncated, _) = {
             let mut wrapper = window
                 .text_system()
                 .line_wrapper(state.text_style.font(), state.font_size);
-            let mut dummy_runs = Vec::new();
             wrapper.truncate_line(
                 state.clean.clone(),
                 bounds.size.width,
                 "\u{2026}",
-                &mut dummy_runs,
+                &[],
+                TruncateFrom::End,
             )
         };
         if truncated.is_empty() {
@@ -169,7 +161,7 @@ impl Element for EllipsisText {
         };
         let origin = point(bounds.origin.x + offset_x, bounds.origin.y);
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
-            let _ = shaped.paint(origin, state.line_height, window, cx);
+            let _ = shaped.paint(origin, state.line_height, TextAlign::Left, None, window, cx);
         });
     }
 }

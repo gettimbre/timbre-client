@@ -3,9 +3,7 @@
 
 use crate::lyrics_paint::resolve_clicked_timestamp;
 use crate::scrubber_element::SeekCallback;
-use gpui::{
-    DispatchPhase, EntityId, Hitbox, MouseButton, MouseDownEvent, ScrollWheelEvent, Window, px,
-};
+use gpui::{DispatchPhase, EntityId, Hitbox, MouseButton, MouseDownEvent, ScrollEvent, Window, px};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -103,7 +101,7 @@ pub(crate) fn register_lyrics_listeners(
 ) {
     let wheel_hitbox = hitbox.clone();
     let wheel_scroll = Arc::clone(&manual_scroll);
-    window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
+    window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
         #[cfg(test)]
         if phase == DispatchPhase::Bubble {
             wheel_trace::seen(event, wheel_hitbox.is_hovered(window));
@@ -157,12 +155,12 @@ fn unix_now_ms() -> u64 {
 
 #[cfg(test)]
 pub(crate) mod wheel_trace {
-    use gpui::ScrollWheelEvent;
+    use gpui::ScrollEvent;
     use std::sync::Mutex;
 
     pub(crate) static LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-    pub(crate) fn seen(event: &ScrollWheelEvent, hovered: bool) {
+    pub(crate) fn seen(event: &ScrollEvent, hovered: bool) {
         if let Ok(mut log) = LOG.lock() {
             log.push(format!(
                 "at {:?} delta {:?} shift {} hovered {hovered}",
