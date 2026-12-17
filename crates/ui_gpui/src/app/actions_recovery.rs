@@ -61,6 +61,16 @@ impl TimbreApp {
         .detach();
     }
     pub(crate) fn action_sync_now(&mut self, cx: &mut Context<Self>) {
+        self.run_sync_now(true, cx);
+    }
+
+    /// Sync catalog and federated entities after a provider link/unlink that
+    /// already triggered `action_refresh_providers`, avoiding a duplicate fetch.
+    pub(crate) fn action_sync_after_provider_change(&mut self, cx: &mut Context<Self>) {
+        self.run_sync_now(false, cx);
+    }
+
+    fn run_sync_now(&mut self, refresh_providers: bool, cx: &mut Context<Self>) {
         if self.state.connection.offline_mode {
             return;
         }
@@ -74,7 +84,7 @@ impl TimbreApp {
         cx.notify();
         self.spawn_scoped(
             move |host| host.sync_now(),
-            |app, res, cx| {
+            move |app, res, cx| {
                 app.state.connection.busy_syncing = false;
                 match res {
                     Ok(summary) => {
@@ -82,7 +92,7 @@ impl TimbreApp {
                         app.state.recovery.full_page = None;
                         app.sync_sidebar_rail(Instant::now(), cx);
                         app.art_cache.update(cx, |cache, _| cache.clear_missing());
-                        app.action_refresh_library(cx);
+                        app.action_refresh_library_catalog(refresh_providers, cx);
                     }
                     Err(err) => app.route_failure(&err, cx),
                 }

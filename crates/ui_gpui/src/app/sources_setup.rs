@@ -2,6 +2,7 @@
 //! the spring-revealed Configure section built from server `config_fields`.
 
 use crate::app::TimbreApp;
+use crate::app::sources::provider_el_id;
 use crate::app::widgets::{
     borderless_icon_button, popover_shadow, primary_button, secondary_button, secondary_icon_button,
 };
@@ -65,7 +66,7 @@ pub(crate) fn source_capabilities_line(
 }
 
 pub(crate) fn enable_switch(
-    idx: usize,
+    provider_id: &str,
     on: bool,
     busy: bool,
     tokens: &ThemeTokens,
@@ -84,7 +85,7 @@ pub(crate) fn enable_switch(
         )
     };
     div()
-        .id(("src-enable", idx))
+        .id(provider_el_id("src-enable", provider_id))
         .w(px(30.0))
         .h(px(18.0))
         .flex_shrink_0()

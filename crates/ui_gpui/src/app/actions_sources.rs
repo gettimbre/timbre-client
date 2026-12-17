@@ -7,8 +7,8 @@ use crate::app::motion::{
     LOADING_HINT_DELAY, SEARCH_BODY_OMEGA, STAGE_ALBUM_BACK_OMEGA, STAGE_ALBUM_OPEN_OMEGA,
     STAGE_TAB_OMEGA,
 };
+use crate::app::state::ActiveLinkFlow;
 use crate::app::state::sources_library::LibraryTab;
-use crate::app::state::{ActiveLinkFlow, Route};
 use gpui::{ClipboardItem, Context};
 use std::time::{Duration, Instant};
 use timbre_client_kernel::{LinkCompletion, LinkStart, PageQuery, RecoveryKind, Secret};
@@ -20,18 +20,19 @@ impl TimbreApp {
         if self.state.connection.offline_mode {
             return;
         }
+        let req_seq = self.state.sources.next_providers_refresh_seq();
         self.spawn_scoped(
             move |host| host.list_providers(),
-            |app, res, cx| {
+            move |app, res, cx| {
                 if app.state.connection.offline_mode {
                     return;
                 }
-                if let Ok(providers) = res {
-                    app.state.sources.providers = providers;
-                    app.state.sources.reconcile_with_providers();
-                    if !app.state.sources.has_providers() && app.state.route == Route::Sources {
-                        let _ = app.state.apply_route(Route::Albums { detail: None });
-                    }
+                if let Ok(providers) = res
+                    && app
+                        .state
+                        .sources
+                        .apply_providers_refresh(req_seq, providers)
+                {
                     app.sync_sidebar_rail(Instant::now(), cx);
                     cx.notify();
                 }
@@ -87,6 +88,9 @@ impl TimbreApp {
                     });
                     app.state.sources.needs_link_focus =
                         app.state.sources.active_link_needs_input();
+                    if app.state.sources.needs_link_focus {
+                        app.state.needs_root_focus = false;
+                    }
                     let reduce = app.state.reduce_motion;
                     app.state.sources.link_flow_motion.trigger(
                         8.0,
@@ -157,18 +161,9 @@ impl TimbreApp {
                     app.state.sources.needs_link_focus = false;
                     app.provider_link_input
                         .update(cx, |input, cx| input.set_value("", cx));
-                    app.state.needs_root_focus = true;
-                    if let Some(slot) = app
-                        .state
-                        .sources
-                        .providers
-                        .iter_mut()
-                        .find(|p| p.id == updated.id)
-                    {
-                        *slot = updated;
-                    }
+                    app.state.sources.apply_linked_status(updated);
                     app.action_refresh_providers(cx);
-                    app.action_sync_now(cx);
+                    app.action_sync_after_provider_change(cx);
                     cx.notify();
                 }
                 Err(err) => {
@@ -186,14 +181,16 @@ impl TimbreApp {
         );
     }
 
-    /// Dismiss the inline provider link form and restore root keyboard focus.
+    /// Dismiss the inline provider link form without disturbing unrelated focus.
     pub(crate) fn action_cancel_provider_link(&mut self, cx: &mut Context<Self>) {
+        if self.state.sources.active_link.is_none() {
+            return;
+        }
         self.state.sources.active_link = None;
         self.state.sources.link_flow_motion.clear();
         self.state.sources.needs_link_focus = false;
         self.provider_link_input
             .update(cx, |input, cx| input.set_value("", cx));
-        self.state.needs_root_focus = true;
         cx.notify();
     }
 
@@ -241,18 +238,9 @@ impl TimbreApp {
                         app.state.sources.loading_collections_since = None;
                         app.state.sources.collections_motion.clear();
                     }
-                    if let Some(slot) = app
-                        .state
-                        .sources
-                        .providers
-                        .iter_mut()
-                        .find(|p| p.id == provider_id)
-                    {
-                        slot.account_linked = false;
-                        slot.account_display = None;
-                    }
+                    app.state.sources.apply_unlinked(&provider_id);
                     app.action_refresh_providers(cx);
-                    app.action_sync_now(cx);
+                    app.action_sync_after_provider_change(cx);
                     cx.notify();
                 }
                 Err(err) => app.route_failure(&err, cx),

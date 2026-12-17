@@ -162,6 +162,7 @@ impl TimbreApp {
                 input.set_value("", cx);
                 input.configure("Paste here", true, cx);
             });
+            self.state.needs_root_focus = false;
             self.state.sources.needs_link_focus = true;
         }
         self.schedule_flow_tick(&provider.id, &cancel, cx);
@@ -360,6 +361,7 @@ impl TimbreApp {
                         input.set_value("", cx);
                         input.configure("Paste here", true, cx);
                     });
+                    app.state.needs_root_focus = false;
                     app.state.sources.needs_link_focus = true;
                     cx.notify();
                 }

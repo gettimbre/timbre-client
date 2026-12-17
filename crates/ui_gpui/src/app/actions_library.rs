@@ -12,6 +12,14 @@ use timbre_client_kernel::{AlbumId, AlbumSort, ArtistId, PlaylistId, RecoveryKin
 
 impl TimbreApp {
     pub(crate) fn action_refresh_library(&mut self, cx: &mut Context<Self>) {
+        self.action_refresh_library_catalog(true, cx);
+    }
+
+    pub(crate) fn action_refresh_library_catalog(
+        &mut self,
+        refresh_providers: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.state.connection.refresh_seq = self.state.connection.refresh_seq.wrapping_add(1);
         let req_seq = self.state.connection.refresh_seq;
         let req_album_sort = self.state.catalog.album_sort;
@@ -57,7 +65,9 @@ impl TimbreApp {
         // Fetch network folder roots separately so a slow/hanging server never
         // delays the instant local SQLite catalog refresh.
         if !self.state.connection.offline_mode {
-            self.action_refresh_providers(cx);
+            if refresh_providers {
+                self.action_refresh_providers(cx);
+            }
             self.spawn_scoped(
                 move |host| host.list_folders().ok(),
                 |app, folders_opt, cx| {

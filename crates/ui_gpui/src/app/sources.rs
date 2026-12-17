@@ -15,11 +15,17 @@ use crate::app::widgets::{borderless_icon_button, empty_stage, ghost_button, wit
 use crate::icons::Icon;
 use crate::smooth_scroll::smooth_scroll_div;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Background, Context, FontWeight, div, prelude::*, px};
+use gpui::{AnyElement, Background, Context, ElementId, FontWeight, div, prelude::*, px};
 use std::time::Instant;
 use timbre_client_core::auth_flows::SetupBadge;
 use timbre_client_kernel::model_federation::capability;
 use timbre_client_kernel::{ProviderHealth, ProviderStatus};
+
+/// Stable element id bound to a provider id rather than its list index so
+/// hover/tooltip/click state never shifts across refreshes.
+pub(crate) fn provider_el_id(prefix: &str, provider_id: &str) -> ElementId {
+    ElementId::Name(format!("{prefix}-{provider_id}").into())
+}
 
 impl TimbreApp {
     pub(crate) fn render_sources_view(
@@ -112,8 +118,8 @@ impl TimbreApp {
         let providers = self.state.sources.providers.clone();
 
         let mut col = div().w_full().flex().flex_col().gap(px(12.0));
-        for (idx, provider) in providers.iter().enumerate() {
-            col = col.child(self.render_provider_card(idx, provider, tokens, cx));
+        for provider in &providers {
+            col = col.child(self.render_provider_card(provider, tokens, cx));
             if let Some(flow) = &active_link
                 && flow.provider_id == provider.id
             {
@@ -127,7 +133,6 @@ impl TimbreApp {
 
     fn render_provider_card(
         &self,
-        idx: usize,
         provider: &ProviderStatus,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
@@ -158,11 +163,11 @@ impl TimbreApp {
         } else {
             tokens.surface_line
         };
-        let actions = self.render_provider_card_actions(idx, provider, tokens, cx);
+        let actions = self.render_provider_card_actions(provider, tokens, cx);
         let tags = source_capabilities_line(provider, tokens);
 
         div()
-            .id(("src-card", idx))
+            .id(provider_el_id("src-card", &provider.id))
             .w_full()
             .px(px(18.0))
             .py(px(16.0))
@@ -204,7 +209,7 @@ impl TimbreApp {
                     )
                     .child(
                         div()
-                            .id(("src-account", idx))
+                            .id(provider_el_id("src-account", &provider.id))
                             .text_size(px(12.0))
                             .text_color(tokens.ink_faint)
                             .when_some(full_account, |d, full| d.tip(full, self.state.theme))
@@ -219,7 +224,6 @@ impl TimbreApp {
 
     fn render_provider_card_actions(
         &self,
-        idx: usize,
         provider: &ProviderStatus,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
@@ -233,11 +237,16 @@ impl TimbreApp {
         let mut actions = div().flex_shrink_0().flex().items_center().gap(px(8.0));
         if can_browse {
             actions = actions.child(
-                ghost_button(("src-browse", idx), None, "Browse", is_browsing, tokens).on_click(
-                    cx.listener(move |this, _, _, cx| {
-                        this.action_browse_provider_collections(pid_browse.clone(), cx);
-                    }),
-                ),
+                ghost_button(
+                    provider_el_id("src-browse", &provider.id),
+                    None,
+                    "Browse",
+                    is_browsing,
+                    tokens,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.action_browse_provider_collections(pid_browse.clone(), cx);
+                })),
             );
         }
         let wave_ready = provider.health == ProviderHealth::Ready
@@ -254,7 +263,7 @@ impl TimbreApp {
                 .is_some_and(|s| s.provider == provider.id && s.seed.is_none());
             actions = actions.child(
                 ghost_button(
-                    ("src-wave", idx),
+                    provider_el_id("src-wave", &provider.id),
                     Some(Icon::Wave),
                     "My wave",
                     running,
@@ -267,25 +276,35 @@ impl TimbreApp {
         }
         if has_wizard(provider) {
             return self
-                .append_wizard_actions(actions, idx, provider, tokens, cx)
+                .append_wizard_actions(actions, provider, tokens, cx)
                 .into_any_element();
         }
         if provider.auth_kind.requires_account() {
             if provider.account_linked {
                 actions = actions.child(
-                    ghost_button(("src-unlink", idx), None, "Disconnect", false, tokens).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.action_unlink_provider(pid_auth.clone(), cx);
-                        }),
-                    ),
+                    ghost_button(
+                        provider_el_id("src-unlink", &provider.id),
+                        None,
+                        "Disconnect",
+                        false,
+                        tokens,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.action_unlink_provider(pid_auth.clone(), cx);
+                    })),
                 );
             } else {
                 actions = actions.child(
-                    ghost_button(("src-link", idx), None, "Connect", false, tokens).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.action_begin_provider_link(pid_auth.clone(), cx);
-                        }),
-                    ),
+                    ghost_button(
+                        provider_el_id("src-link", &provider.id),
+                        None,
+                        "Connect",
+                        false,
+                        tokens,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.action_begin_provider_link(pid_auth.clone(), cx);
+                    })),
                 );
             }
         }

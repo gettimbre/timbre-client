@@ -7,7 +7,9 @@ use crate::app::text_input::TextInput;
 use gpui::{AppContext, Context, Window};
 use timbre_client_core::auth_flows::{build_update, initial_draft};
 use timbre_client_kernel::server_code::PROVIDERS_FORBIDDEN as FORBIDDEN;
-use timbre_client_kernel::{ClientFailure, ConfigField, ProviderConfig};
+use timbre_client_kernel::{
+    ClientFailure, ConfigField, ProviderConfig, ProviderHealth, ProviderSetupState,
+};
 
 impl TimbreApp {
     /// Open Configure for `provider_id`, or close it when it is already open.
@@ -18,9 +20,15 @@ impl TimbreApp {
         cx: &mut Context<Self>,
     ) {
         if self.state.sources.setup.expanded.as_deref() == Some(&provider_id) {
+            let had_focus = self
+                .setup_inputs
+                .iter()
+                .any(|(_, i)| i.read(cx).is_focused(window));
             self.state.sources.setup.collapse();
             self.setup_inputs.clear();
-            self.state.needs_root_focus = true;
+            if had_focus {
+                self.focus.focus(window, cx);
+            }
             cx.notify();
             return;
         }
@@ -124,14 +132,20 @@ impl TimbreApp {
         self.spawn_scoped(
             move |host| host.put_provider_config(&pid_work, &update),
             move |app, res, cx| {
-                app.state.sources.setup.saving = false;
+                let same_open = app.state.sources.setup.expanded.as_deref() == Some(&pid);
+                if same_open {
+                    app.state.sources.setup.saving = false;
+                }
                 match res {
                     Ok(cfg) => {
                         let fields = cfg.setup.config_fields.clone();
                         app.apply_provider_config(cfg);
-                        app.state.sources.setup.config_notice =
-                            Some("Saved. The source restarted with the new settings.".to_owned());
-                        app.refill_setup_inputs(&fields, cx);
+                        if same_open {
+                            app.state.sources.setup.config_notice = Some(
+                                "Saved. The source restarted with the new settings.".to_owned(),
+                            );
+                            app.refill_setup_inputs(&fields, cx);
+                        }
                         app.action_refresh_providers(cx);
                     }
                     Err(err) => app.note_setup_failure(&pid, &err),
@@ -157,14 +171,19 @@ impl TimbreApp {
         self.spawn_scoped(
             move |host| host.delete_provider_config_key(&pid_work, &key),
             move |app, res, cx| {
-                app.state.sources.setup.saving = false;
+                let same_open = app.state.sources.setup.expanded.as_deref() == Some(&pid);
+                if same_open {
+                    app.state.sources.setup.saving = false;
+                }
                 match res {
                     Ok(cfg) => {
                         let fields = cfg.setup.config_fields.clone();
                         app.apply_provider_config(cfg);
-                        app.state.sources.setup.config_notice =
-                            Some("Value cleared. The source restarted.".to_owned());
-                        app.refill_setup_inputs(&fields, cx);
+                        if same_open {
+                            app.state.sources.setup.config_notice =
+                                Some("Value cleared. The source restarted.".to_owned());
+                            app.refill_setup_inputs(&fields, cx);
+                        }
                         app.action_refresh_providers(cx);
                     }
                     Err(err) => app.note_setup_failure(&pid, &err),
@@ -230,7 +249,13 @@ impl TimbreApp {
             .find(|p| p.id == cfg.id)
         {
             if !cfg.setup.enabled {
-                p.health = timbre_client_kernel::ProviderHealth::Disabled;
+                p.health = ProviderHealth::Disabled;
+            } else if p.health == ProviderHealth::Disabled {
+                p.health = if cfg.setup.setup_state == ProviderSetupState::Error {
+                    ProviderHealth::Failed
+                } else {
+                    ProviderHealth::Ready
+                };
             }
             p.setup = cfg.setup;
         }

@@ -5,6 +5,7 @@
 use crate::app::TimbreApp;
 use crate::app::ellipsis::EllipsisExt;
 use crate::app::motion::motion_wrap_flow;
+use crate::app::sources::provider_el_id;
 use crate::app::sources_setup::enable_switch;
 use crate::app::widgets::ghost_button;
 use crate::app::widgets_links::{has_link, linked_text};
@@ -32,7 +33,6 @@ impl TimbreApp {
     pub(crate) fn append_wizard_actions(
         &self,
         mut actions: Div,
-        idx: usize,
         provider: &ProviderStatus,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
@@ -45,7 +45,7 @@ impl TimbreApp {
             let pid = provider.id.clone();
             actions = actions.child(
                 ghost_button(
-                    ("src-config", idx),
+                    provider_el_id("src-config", &provider.id),
                     Some(Icon::Sliders),
                     "Configure",
                     open,
@@ -66,28 +66,38 @@ impl TimbreApp {
             let pid = provider.id.clone();
             if provider.account_linked {
                 actions = actions.child(
-                    ghost_button(("src-unlink", idx), None, "Disconnect", false, tokens).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.action_unlink_provider(pid.clone(), cx);
-                        }),
-                    ),
+                    ghost_button(
+                        provider_el_id("src-unlink", &provider.id),
+                        None,
+                        "Disconnect",
+                        false,
+                        tokens,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.action_unlink_provider(pid.clone(), cx);
+                    })),
                 );
             } else {
                 let label =
                     primary_hint(&provider.setup.auth_hints).map_or("Connect", sign_in_label);
                 actions = actions.child(
-                    ghost_button(("src-signin", idx), None, label, false, tokens).on_click(
-                        cx.listener(move |this, _, window, cx| {
-                            this.action_start_sign_in(pid.clone(), None, window, cx);
-                        }),
-                    ),
+                    ghost_button(
+                        provider_el_id("src-signin", &provider.id),
+                        None,
+                        label,
+                        false,
+                        tokens,
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.action_start_sign_in(pid.clone(), None, window, cx);
+                    })),
                 );
             }
         }
         if manage {
             let busy = setup.toggling.contains(&provider.id);
             let pid = provider.id.clone();
-            let mut switch = enable_switch(idx, enabled, busy, tokens);
+            let mut switch = enable_switch(&provider.id, enabled, busy, tokens);
             if !busy {
                 switch = switch.on_click(cx.listener(move |this, _, _, cx| {
                     this.action_toggle_provider_enabled(pid.clone(), cx);

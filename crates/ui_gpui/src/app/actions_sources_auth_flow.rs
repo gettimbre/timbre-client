@@ -66,7 +66,6 @@ impl TimbreApp {
         self.state.sources.setup.end_flow();
         self.provider_link_input
             .update(cx, |input, cx| input.set_value("", cx));
-        self.state.needs_root_focus = true;
         cx.notify();
     }
 
@@ -120,18 +119,9 @@ impl TimbreApp {
                 self.clear_relink_toast();
                 self.provider_link_input
                     .update(cx, |input, cx| input.set_value("", cx));
-                self.state.needs_root_focus = true;
-                if let Some(slot) = self
-                    .state
-                    .sources
-                    .providers
-                    .iter_mut()
-                    .find(|p| p.id == status.id)
-                {
-                    *slot = *status;
-                }
+                self.state.sources.apply_linked_status(*status);
                 self.action_refresh_providers(cx);
-                self.action_sync_now(cx);
+                self.action_sync_after_provider_change(cx);
                 cx.notify();
             }
             Ok(LinkPoll::Pending { .. }) => {

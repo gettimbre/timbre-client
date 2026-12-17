@@ -26,6 +26,10 @@ pub mod scroll_thumb;
 pub mod scrubber_element;
 mod shell_backdrop;
 pub mod smooth_scroll;
+#[cfg(test)]
+mod sources_flow_test;
+#[cfg(test)]
+mod sources_test_host;
 pub mod sphere_element;
 #[cfg(feature = "spike")]
 pub mod spike;

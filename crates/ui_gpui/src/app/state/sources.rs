@@ -7,8 +7,8 @@ use crate::app::motion::MotionSlot;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use timbre_client_kernel::{
-    FederatedEntity, LinkStart, ProviderItem, ProviderStatus, TrackId, Unavailability,
-    effective_entity_delivery,
+    FederatedEntity, LinkStart, ProviderHealth, ProviderItem, ProviderSetup, ProviderSetupState,
+    ProviderStatus, TrackId, Unavailability, effective_entity_delivery,
 };
 
 /// Minimum cooldown between duplicate `ProviderAuthRequired` relink toasts.
@@ -47,6 +47,8 @@ pub struct ActiveLinkFlow {
 pub struct SourcesUiState {
     /// Live provider snapshots from `GET /api/v1/providers`.
     pub providers: Vec<ProviderStatus>,
+    /// Latest-wins monotonic sequence for `GET /api/v1/providers` refreshes.
+    pub providers_refresh_seq: u64,
     /// Mirrored remote track entities indexed by wire id (`<provider>~<native>`).
     pub entities_by_id: HashMap<String, FederatedEntity>,
     /// Active inline account-linking flow, if any.
@@ -119,6 +121,55 @@ impl SourcesUiState {
     /// Look up one provider status by id.
     pub fn provider(&self, id: &str) -> Option<&ProviderStatus> {
         self.providers.iter().find(|p| p.id == id)
+    }
+
+    /// Advance the latest-wins sequence for provider-list refreshes.
+    pub fn next_providers_refresh_seq(&mut self) -> u64 {
+        self.providers_refresh_seq = self.providers_refresh_seq.wrapping_add(1);
+        self.providers_refresh_seq
+    }
+
+    /// Merge a link-completion response into the matching provider slot without
+    /// discarding cached setup metadata when the endpoint omits setup fields.
+    pub fn apply_linked_status(&mut self, mut updated: ProviderStatus) {
+        let Some(slot) = self.providers.iter_mut().find(|p| p.id == updated.id) else {
+            return;
+        };
+        if updated.setup == ProviderSetup::default() {
+            let mut preserved = slot.setup.clone();
+            if updated.account_linked
+                && preserved.enabled
+                && preserved.missing_required_config.is_empty()
+                && preserved.last_error.is_none()
+                && updated.health != ProviderHealth::Failed
+            {
+                preserved.setup_state = ProviderSetupState::Linked;
+            }
+            updated.setup = preserved;
+        }
+        *slot = updated;
+    }
+
+    /// Clear linked-account state on one provider immediately after unlink.
+    pub fn apply_unlinked(&mut self, provider_id: &str) {
+        if let Some(slot) = self.providers.iter_mut().find(|p| p.id == provider_id) {
+            slot.account_linked = false;
+            slot.account_display = None;
+            if slot.setup.setup_state == ProviderSetupState::Linked {
+                slot.setup.setup_state = ProviderSetupState::Ready;
+            }
+        }
+    }
+
+    /// Apply a `GET /api/v1/providers` snapshot only when `seq` is still latest
+    /// and the list actually changed.
+    pub fn apply_providers_refresh(&mut self, seq: u64, providers: Vec<ProviderStatus>) -> bool {
+        if self.providers_refresh_seq != seq || self.providers == providers {
+            return false;
+        }
+        self.providers = providers;
+        self.reconcile_with_providers();
+        true
     }
 
     /// Returns `true` when the active link flow mounts `provider_link_input`.
