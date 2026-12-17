@@ -80,7 +80,7 @@ async fn draw(handle: Handle, cx: &mut AsyncApp, lyrics: Option<&Entity<LyricsVi
             cx.notify();
         }
     });
-    let _ = cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear());
+    let _ = cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx));
     cx.background_executor()
         .timer(Duration::from_millis(16))
         .await;
