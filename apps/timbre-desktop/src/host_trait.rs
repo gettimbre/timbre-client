@@ -38,6 +38,10 @@ impl AppHost for DesktopHost {
         self.connect_saved_server_impl(server_id)
     }
 
+    fn connect_local(&self) -> Fallible<ConnectedSession> {
+        self.connect_local_impl()
+    }
+
     fn connect_offline(&self, server_id: &ServerId) -> Fallible<ConnectedSession> {
         self.connect_offline_impl(server_id)
     }

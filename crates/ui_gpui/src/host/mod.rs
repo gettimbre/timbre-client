@@ -15,12 +15,13 @@ pub use types::{
 };
 pub use updates::{ServerUpdateLine, UpdateHost, UpdateStatus, server_update_lines};
 
+use crate::failures::LOCAL_UNSUPPORTED;
 use std::sync::Arc;
 use timbre_client_kernel::{
     Album, AlbumDetail, AlbumId, AlbumSort, ArtId, Artist, ArtistDetail, ArtistId, AudioDeviceInfo,
-    AudioEvent, Capabilities, Fallible, FavoriteKind, Folder, FolderId, LibraryRoot, Logger,
-    LyricsTrack, PlaybackClock, Playlist, PlaylistId, PlaylistSummary, ReplayGainMode,
-    SavePlayQueue, ScanStatus, SearchEntry, ServerId, Track, TrackId,
+    AudioEvent, Capabilities, ClientFailure, Fallible, FavoriteKind, Folder, FolderId, LibraryRoot,
+    Logger, LyricsTrack, PlaybackClock, Playlist, PlaylistId, PlaylistSummary, RecoveryKind,
+    ReplayGainMode, SavePlayQueue, ScanStatus, SearchEntry, ServerId, Track, TrackId,
 };
 
 /// Presentation-facing application host port implemented by `apps/timbre-desktop`.
@@ -51,6 +52,18 @@ pub trait AppHost: ProviderHost + UpdateHost + Send + Sync {
     /// # Errors
     /// Returns `AuthRevoked` if the saved credential is missing or rejected, or a network error.
     fn connect_saved_server(&self, server_id: &ServerId) -> Fallible<ConnectedSession>;
+
+    /// Start (and if needed install) the managed local sidecar server and connect to it.
+    ///
+    /// # Errors
+    /// Returns a classified failure if local server acquisition, bootstrap, or connect fails.
+    fn connect_local(&self) -> Fallible<ConnectedSession> {
+        Err(Box::new(ClientFailure::new(
+            LOCAL_UNSUPPORTED,
+            RecoveryKind::Internal,
+            "Standalone local mode is not supported by this host.",
+        )))
+    }
 
     /// Enter offline mode backed strictly by `server_id`'s local SQLite mirror and blobs.
     ///

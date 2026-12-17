@@ -57,7 +57,7 @@ impl DesktopHost {
             name: params
                 .name
                 .filter(|n| !n.trim().is_empty())
-                .unwrap_or_else(|| default_server_label(&params.base_url)),
+                .unwrap_or_else(|| crate::host_local::default_server_label(&params.base_url)),
             base_url: params.base_url.trim().to_owned(),
             auth_mode: params.auth_mode,
             username: Some(auth_me.user.clone()),
@@ -91,7 +91,10 @@ impl DesktopHost {
                 log_events::KEYCHAIN_WARNING,
                 &[("detail", err.public_message.as_str().log_value())],
             );
-            return Err(err);
+            // Managed local mode can re-provision its key on next launch if no OS keychain runs.
+            if server_id.as_str() != timbre_edge_local_server::LOCAL_SERVER_ID {
+                return Err(err);
+            }
         }
 
         let merged_new_ops = self.commit_active_server(
@@ -181,6 +184,9 @@ impl DesktopHost {
         &self,
         server_id: &ServerId,
     ) -> Fallible<ConnectedSession> {
+        if server_id.as_str() == timbre_edge_local_server::LOCAL_SERVER_ID {
+            return self.connect_local_impl();
+        }
         let saved = self
             .saved_servers()
             .into_iter()
@@ -248,6 +254,10 @@ impl DesktopHost {
     }
 
     pub(crate) fn logout_impl(&self, server_id: &ServerId) -> Fallible {
+        if server_id.as_str() == timbre_edge_local_server::LOCAL_SERVER_ID {
+            self.disconnect_local_impl(server_id);
+            return Ok(());
+        }
         // Invalidate any in-flight track loads or seeks before clearing the session
         // so background stream tasks cannot resurrect audio after sign-out.
         let _ = self.stop_playback_and_invalidate();
@@ -301,20 +311,6 @@ impl DesktopHost {
             &[("server", server_id.as_str().log_value())],
         );
         Ok(())
-    }
-}
-
-fn default_server_label(base_url: &str) -> String {
-    let trimmed = base_url
-        .trim()
-        .strip_prefix("https://")
-        .or_else(|| base_url.trim().strip_prefix("http://"))
-        .unwrap_or(base_url.trim());
-    let host = trimmed.split('/').next().unwrap_or("Timbre");
-    if host.is_empty() {
-        "Timbre".to_owned()
-    } else {
-        host.to_owned()
     }
 }
 

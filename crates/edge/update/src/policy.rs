@@ -10,6 +10,28 @@ use url::Url;
 /// Release repository of the desktop client.
 pub const REPO: &str = "gettimbre/timbre-client";
 
+/// Official GitHub repositories allowed for verified release fetches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReleaseRepo {
+    /// Desktop client (`gettimbre/timbre-client`).
+    Client,
+    /// Timbre server (`gettimbre/timbre`).
+    Server,
+    /// Provider plugins (`gettimbre/timbre-providers`).
+    Providers,
+}
+
+impl ReleaseRepo {
+    /// GitHub `owner/name` slug for this repository.
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::Client => REPO,
+            Self::Server => "gettimbre/timbre",
+            Self::Providers => "gettimbre/timbre-providers",
+        }
+    }
+}
+
 /// Hosts a release lookup or download may touch, including redirect targets.
 pub const ALLOWED_HOSTS: &[&str] = &[
     "api.github.com",
@@ -63,13 +85,33 @@ fn fixed(text: &str) -> Fallible<Url> {
     Url::parse(text).map_err(|err| refused(err.to_string()))
 }
 
+/// `GET` target for the latest published release of `repo`.
+///
+/// # Errors
+/// Never in practice; the text is a constant.
+pub fn latest_api_url_for(repo: ReleaseRepo) -> Fallible<Url> {
+    fixed(&format!(
+        "https://api.github.com/repos/{}/releases/latest",
+        repo.slug()
+    ))
+}
+
 /// `GET` target for the latest published release.
 ///
 /// # Errors
 /// Never in practice; the text is a constant.
 pub fn latest_api_url() -> Fallible<Url> {
+    latest_api_url_for(ReleaseRepo::Client)
+}
+
+/// Web page whose redirect names the latest tag of `repo`.
+///
+/// # Errors
+/// Never in practice; the text is a constant.
+pub fn latest_page_url_for(repo: ReleaseRepo) -> Fallible<Url> {
     fixed(&format!(
-        "https://api.github.com/repos/{REPO}/releases/latest"
+        "https://github.com/{}/releases/latest",
+        repo.slug()
     ))
 }
 
@@ -78,7 +120,7 @@ pub fn latest_api_url() -> Fallible<Url> {
 /// # Errors
 /// Never in practice; the text is a constant.
 pub fn latest_page_url() -> Fallible<Url> {
-    fixed(&format!("https://github.com/{REPO}/releases/latest"))
+    latest_page_url_for(ReleaseRepo::Client)
 }
 
 /// Release list, offered when no package command applies.
@@ -91,11 +133,11 @@ pub fn release_page(version: &Version) -> String {
     format!("https://github.com/{REPO}/releases/tag/{}", version.tag())
 }
 
-/// Download URL of one asset of the `version` release.
+/// Download URL of one asset of the `version` release in `repo`.
 ///
 /// # Errors
 /// Returns `update.url_refused` if `asset` is not a plain file name.
-pub fn asset_url(version: &Version, asset: &str) -> Fallible<Url> {
+pub fn asset_url_for(repo: ReleaseRepo, version: &Version, asset: &str) -> Fallible<Url> {
     if asset.is_empty()
         || !asset
             .bytes()
@@ -105,9 +147,33 @@ pub fn asset_url(version: &Version, asset: &str) -> Fallible<Url> {
         return Err(refused(format!("asset name {asset}")));
     }
     fixed(&format!(
-        "https://github.com/{REPO}/releases/download/{}/{asset}",
+        "https://github.com/{}/releases/download/{}/{asset}",
+        repo.slug(),
         version.tag()
     ))
+}
+
+/// Download URL of one asset of the `version` release.
+///
+/// # Errors
+/// Returns `update.url_refused` if `asset` is not a plain file name.
+pub fn asset_url(version: &Version, asset: &str) -> Fallible<Url> {
+    asset_url_for(ReleaseRepo::Client, version, asset)
+}
+
+/// Read the tag out of a `releases/latest` redirect target for `repo`.
+///
+/// # Errors
+/// Returns `update.url_refused` when the target leaves the allowlist or `repo`,
+/// or `update.bad_version` when the tag is not a version.
+pub fn tag_from_latest_redirect_for(repo: ReleaseRepo, target: &Url) -> Fallible<Version> {
+    check_url(target)?;
+    let prefix = format!("/{}/releases/tag/", repo.slug());
+    let tag = (target.host_str() == Some("github.com"))
+        .then(|| target.path().strip_prefix(prefix.as_str()))
+        .flatten()
+        .ok_or_else(|| refused(format!("redirect path {}", target.path())))?;
+    Version::parse(tag)
 }
 
 /// Read the tag out of a `releases/latest` redirect target such as
@@ -117,13 +183,7 @@ pub fn asset_url(version: &Version, asset: &str) -> Fallible<Url> {
 /// Returns `update.url_refused` when the target leaves the allowlist or the
 /// repository, or `update.bad_version` when the tag is not a version.
 pub fn tag_from_latest_redirect(target: &Url) -> Fallible<Version> {
-    check_url(target)?;
-    let prefix = format!("/{REPO}/releases/tag/");
-    let tag = (target.host_str() == Some("github.com"))
-        .then(|| target.path().strip_prefix(prefix.as_str()))
-        .flatten()
-        .ok_or_else(|| refused(format!("redirect path {}", target.path())))?;
-    Version::parse(tag)
+    tag_from_latest_redirect_for(ReleaseRepo::Client, target)
 }
 
 #[cfg(test)]
@@ -175,5 +235,36 @@ mod tests {
         for bad in ["../x", "a/b", "", ".hidden", "a%2fb", "a b"] {
             assert!(asset_url(&v, bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn server_and_provider_repos_stay_scoped_to_official_slugs() {
+        use super::{ReleaseRepo, asset_url_for, tag_from_latest_redirect_for};
+        let v = crate::Version::parse("0.1.4").unwrap();
+        assert_eq!(
+            asset_url_for(ReleaseRepo::Server, &v, "SHA256SUMS.txt")
+                .unwrap()
+                .as_str(),
+            "https://github.com/gettimbre/timbre/releases/download/v0.1.4/SHA256SUMS.txt"
+        );
+        assert_eq!(
+            asset_url_for(ReleaseRepo::Providers, &v, "SHA256SUMS.txt")
+                .unwrap()
+                .as_str(),
+            "https://github.com/gettimbre/timbre-providers/releases/download/v0.1.4/SHA256SUMS.txt"
+        );
+        let ok = tag_from_latest_redirect_for(
+            ReleaseRepo::Providers,
+            &url("https://github.com/gettimbre/timbre-providers/releases/tag/v0.1.3"),
+        );
+        assert_eq!(ok.map(|ver| ver.to_string()).ok(), Some("0.1.3".to_owned()));
+        // A redirect pointing at a different official repo is rejected for Providers.
+        assert!(
+            tag_from_latest_redirect_for(
+                ReleaseRepo::Providers,
+                &url("https://github.com/gettimbre/timbre/releases/tag/v0.1.4"),
+            )
+            .is_err()
+        );
     }
 }

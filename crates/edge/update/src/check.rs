@@ -123,6 +123,48 @@ fn via_redirect(
     })
 }
 
+/// Look up the latest release version of an allowed Timbre `repo` via the
+/// `releases/latest` redirect first (avoiding anonymous API rate limits),
+/// falling back to the releases API.
+///
+/// # Errors
+/// Returns `update.url_refused` if any hop leaves the allowlist, or the lookup
+/// failure if both redirect and API fail.
+pub fn latest_version_for_repo(
+    transport: &dyn UpdateTransport,
+    repo: policy::ReleaseRepo,
+) -> Fallible<Version> {
+    let redirect =
+        transport::head_redirect(transport, &policy::latest_page_url_for(repo)?, API_LIMITS)
+            .and_then(|target| policy::tag_from_latest_redirect_for(repo, &target));
+    match redirect {
+        Ok(version) => Ok(version),
+        Err(err) if err.code == failures::URL_REFUSED => Err(err),
+        Err(_) => {
+            let headers = vec![(
+                "Accept".to_owned(),
+                "application/vnd.github+json".to_owned(),
+            )];
+            let response = transport::fetch(
+                transport,
+                &Method::GET,
+                policy::latest_api_url_for(repo)?,
+                &headers,
+                API_LIMITS,
+            )?;
+            if response.status != 200 {
+                return Err(bad_response(format!(
+                    "releases API status {}",
+                    response.status
+                )));
+            }
+            let wire: ReleaseWire = serde_json::from_slice(&response.body)
+                .map_err(|err| bad_response(err.to_string()))?;
+            Version::parse(&wire.tag_name)
+        }
+    }
+}
+
 /// Look up the latest release and record the answer in `cache`.
 ///
 /// # Errors

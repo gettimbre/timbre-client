@@ -10,3 +10,5 @@ pub const STREAM_FALLBACK: FailureCode = FailureCode::new("ui.stream_fallback");
 pub const PROVIDERS_UNSUPPORTED: FailureCode = FailureCode::new("ui.providers_unsupported");
 /// Host does not implement self-update.
 pub const UPDATES_UNSUPPORTED: FailureCode = FailureCode::new("ui.updates_unsupported");
+/// Host does not implement standalone local server mode.
+pub const LOCAL_UNSUPPORTED: FailureCode = FailureCode::new("ui.local_unsupported");

@@ -69,6 +69,25 @@ pub fn extract_binary(bytes: &[u8], kind: ArchiveKind, binary: &str) -> Fallible
     }
 }
 
+/// Return all root-level regular file entries whose names match `predicate`.
+///
+/// Every entry in the archive is validated for traversal, symlinks, and count
+/// before any matching file is returned.
+///
+/// # Errors
+/// Returns `update.archive_invalid` for any unsafe entry, duplicate matching
+/// names, an oversized entry, or a corrupt archive.
+pub fn extract_matching(
+    bytes: &[u8],
+    kind: ArchiveKind,
+    predicate: impl Fn(&str) -> bool,
+) -> Fallible<Vec<(String, Vec<u8>)>> {
+    match kind {
+        ArchiveKind::Zip => extract_zip_matching(bytes, predicate),
+        ArchiveKind::TarGz => extract_tar_gz_matching(bytes, predicate),
+    }
+}
+
 fn read_capped(reader: impl Read, declared: u64) -> Fallible<Vec<u8>> {
     if declared > MAX_BINARY_BYTES {
         return Err(invalid("executable too large"));
@@ -150,6 +169,81 @@ fn extract_tar_gz(bytes: &[u8], binary: &str) -> Fallible<Vec<u8>> {
     found.ok_or_else(|| invalid(format!("no {binary} in archive")))
 }
 
+fn extract_zip_matching(
+    bytes: &[u8],
+    predicate: impl Fn(&str) -> bool,
+) -> Fallible<Vec<(String, Vec<u8>)>> {
+    let mut zip =
+        zip::ZipArchive::new(Cursor::new(bytes)).map_err(|err| invalid(err.to_string()))?;
+    if zip.len() > MAX_ENTRIES {
+        return Err(invalid("too many entries"));
+    }
+    let mut matched: Vec<(String, usize)> = Vec::new();
+    for idx in 0..zip.len() {
+        let entry = zip
+            .by_index_raw(idx)
+            .map_err(|err| invalid(err.to_string()))?;
+        let name = entry
+            .name()
+            .map_err(|err| invalid(err.to_string()))?
+            .into_owned();
+        if !entry_path_ok(&name) {
+            return Err(invalid(format!("entry path {name:?}")));
+        }
+        let is_link =
+            entry.is_symlink() || entry.unix_mode().is_some_and(|m| m & S_IFMT == S_IFLNK);
+        if is_link {
+            return Err(invalid(format!("link entry {name:?}")));
+        }
+        if !name.ends_with('/') && !name.contains(['/', '\\']) && predicate(&name) {
+            if matched.iter().any(|(existing, _)| existing == &name) {
+                return Err(invalid(format!("entry {name:?} listed twice")));
+            }
+            matched.push((name, idx));
+        }
+    }
+    let mut out = Vec::with_capacity(matched.len());
+    for (name, idx) in matched {
+        let entry = zip.by_index(idx).map_err(|err| invalid(err.to_string()))?;
+        let declared = entry.size();
+        out.push((name, read_capped(entry, declared)?));
+    }
+    Ok(out)
+}
+
+fn extract_tar_gz_matching(
+    bytes: &[u8],
+    predicate: impl Fn(&str) -> bool,
+) -> Fallible<Vec<(String, Vec<u8>)>> {
+    let mut archive = tar::Archive::new(GzDecoder::new(bytes));
+    let entries = archive.entries().map_err(|err| invalid(err.to_string()))?;
+    let mut out: Vec<(String, Vec<u8>)> = Vec::new();
+    for (count, entry) in entries.enumerate() {
+        if count >= MAX_ENTRIES {
+            return Err(invalid("too many entries"));
+        }
+        let entry = entry.map_err(|err| invalid(err.to_string()))?;
+        let name = String::from_utf8(entry.path_bytes().into_owned())
+            .map_err(|_| invalid("entry path is not UTF-8"))?;
+        let name = name.strip_prefix("./").unwrap_or(&name).to_owned();
+        let kind = entry.header().entry_type();
+        if !(kind.is_file() || kind.is_dir()) {
+            return Err(invalid(format!("entry {name:?} of type {kind:?}")));
+        }
+        if !entry_path_ok(&name) {
+            return Err(invalid(format!("entry path {name:?}")));
+        }
+        if kind.is_file() && !name.contains(['/', '\\']) && predicate(&name) {
+            if out.iter().any(|(existing, _)| existing == &name) {
+                return Err(invalid(format!("entry {name:?} listed twice")));
+            }
+            let declared = entry.size();
+            out.push((name, read_capped(entry, declared)?));
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::entry_path_ok;
@@ -174,5 +268,41 @@ mod tests {
         ] {
             assert!(!entry_path_ok(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn extract_matching_pulls_only_root_matches_and_rejects_traversal() {
+        use super::{ArchiveKind, extract_matching};
+        use flate2::Compression;
+        use flate2::write::GzEncoder;
+
+        let build_tar_gz = |entries: &[(&str, &[u8])]| -> Vec<u8> {
+            let gz = GzEncoder::new(Vec::new(), Compression::fast());
+            let mut tar_builder = tar::Builder::new(gz);
+            for (name, body) in entries {
+                let mut hdr = tar::Header::new_gnu();
+                hdr.set_size(u64::try_from(body.len()).unwrap());
+                hdr.set_mode(0o755);
+                hdr.set_cksum();
+                tar_builder.append_data(&mut hdr, name, *body).unwrap();
+            }
+            tar_builder.into_inner().unwrap().finish().unwrap()
+        };
+
+        let archive = build_tar_gz(&[
+            ("README.md", b"docs"),
+            ("provider-spotify", b"bin-sp"),
+            ("provider-yandex", b"bin-ym"),
+            ("nested/provider-ignored", b"bin-sub"),
+        ]);
+        let got =
+            extract_matching(&archive, ArchiveKind::TarGz, |n| n.starts_with("provider-")).unwrap();
+        assert_eq!(
+            got,
+            vec![
+                ("provider-spotify".to_owned(), b"bin-sp".to_vec()),
+                ("provider-yandex".to_owned(), b"bin-ym".to_vec()),
+            ]
+        );
     }
 }

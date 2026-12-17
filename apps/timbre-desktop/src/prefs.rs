@@ -1,5 +1,6 @@
 //! Conversion between persisted `edge/storage` preference records and `ui_gpui` prefs.
 
+use std::time::{SystemTime, UNIX_EPOCH};
 use timbre_client_core::{RepeatMode, RightTab, SessionState};
 use timbre_client_kernel::{ReplayGainMode, ServerId, ThemeMode, TrackId};
 use timbre_edge_storage::{ClientPrefsRecord, SavedServerRecord};
@@ -98,6 +99,18 @@ pub(crate) fn to_storage(prefs: &UiPrefs) -> ClientPrefsRecord {
         reduce_motion: prefs.session.reduce_motion,
         autoplay_enabled: prefs.session.autoplay_enabled,
     }
+}
+
+pub(crate) fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+pub(crate) fn now_nanos_nonce() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |d| {
+        u64::try_from(d.as_nanos() & u128::from(u64::MAX)).unwrap_or(1)
+    })
 }
 
 #[cfg(test)]

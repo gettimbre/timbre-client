@@ -6330,6 +6330,7 @@ dependencies = [
  "timbre-edge-audio-dsp",
  "timbre-edge-http",
  "timbre-edge-keychain",
+ "timbre-edge-local-server",
  "timbre-edge-palette",
  "timbre-edge-storage",
  "timbre-edge-update",
@@ -6392,6 +6393,16 @@ version = "0.1.4"
 dependencies = [
  "keyring",
  "timbre-client-kernel",
+]
+
+[[package]]
+name = "timbre-edge-local-server"
+version = "0.1.4"
+dependencies = [
+ "serde_json",
+ "timbre-client-kernel",
+ "timbre-edge-http",
+ "timbre-edge-update",
 ]
 
 [[package]]

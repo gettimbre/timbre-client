@@ -6,6 +6,7 @@ mod events;
 mod host;
 mod host_browse;
 mod host_connect;
+mod host_local;
 mod host_offline;
 mod host_outbox;
 mod host_providers;

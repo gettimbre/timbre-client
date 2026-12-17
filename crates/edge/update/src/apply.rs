@@ -28,18 +28,59 @@ const ARCHIVE_LIMITS: Limits = Limits {
     timeout: Duration::from_mins(15),
 };
 
-fn download(
+fn download_for(
     transport: &dyn UpdateTransport,
+    repo: policy::ReleaseRepo,
     version: &Version,
     asset: &str,
     limits: Limits,
 ) -> Fallible<Vec<u8>> {
-    let url = policy::asset_url(version, asset)?;
+    let url = policy::asset_url_for(repo, version, asset)?;
     let response = transport::fetch(transport, &Method::GET, url, &[], limits)?;
     if response.status != 200 {
         return Err(bad_response(format!("{asset}: status {}", response.status)));
     }
     Ok(response.body.to_vec())
+}
+
+/// Fetch `asset` from `repo`'s `version` release and verify its SHA-256 digest
+/// against that release's `SHA256SUMS.txt` before returning the raw archive bytes.
+///
+/// # Errors
+/// Returns `update.sums_invalid`, `update.hash_mismatch`, or a download failure.
+pub fn download_verified_archive_for_repo(
+    transport: &dyn UpdateTransport,
+    repo: policy::ReleaseRepo,
+    version: &Version,
+    asset: &str,
+) -> Fallible<Vec<u8>> {
+    let sums_bytes = download_for(transport, repo, version, "SHA256SUMS.txt", SUMS_LIMITS)?;
+    let sums_text = std::str::from_utf8(&sums_bytes)
+        .map_err(|_| bad_response("SHA256SUMS.txt is not UTF-8"))?;
+    let sums = Sums::parse(sums_text)?;
+    let expected = sums.digest_of(asset).ok_or_else(|| {
+        Box::new(
+            ClientFailure::new(
+                failures::SUMS_INVALID,
+                RecoveryKind::Internal,
+                "The release checksum list does not cover this platform.",
+            )
+            .with_detail(asset.to_owned()),
+        )
+    })?;
+    let archive = download_for(transport, repo, version, asset, ARCHIVE_LIMITS)?;
+    let actual = sha256_hex(&archive);
+    if !digests_match(expected, &actual) {
+        return Err(Box::new(
+            ClientFailure::new(
+                failures::HASH_MISMATCH,
+                RecoveryKind::Internal,
+                "The downloaded release archive does not match its published checksum.",
+            )
+            .with_detail(format!("{asset}: expected {expected}, got {actual}")),
+        ));
+    }
+    Ok(archive)
 }
 
 /// Fetch the `version` archive for `platform`, check it against the
@@ -53,33 +94,13 @@ pub fn download_verified_binary(
     version: &Version,
     platform: &Platform,
 ) -> Fallible<Vec<u8>> {
-    let sums_bytes = download(transport, version, "SHA256SUMS.txt", SUMS_LIMITS)?;
-    let sums_text = std::str::from_utf8(&sums_bytes)
-        .map_err(|_| bad_response("SHA256SUMS.txt is not UTF-8"))?;
-    let sums = Sums::parse(sums_text)?;
     let asset = platform.asset_name(&version.tag());
-    let expected = sums.digest_of(&asset).ok_or_else(|| {
-        Box::new(
-            ClientFailure::new(
-                failures::SUMS_INVALID,
-                RecoveryKind::Internal,
-                "The release checksum list does not cover this platform.",
-            )
-            .with_detail(asset.clone()),
-        )
-    })?;
-    let archive = download(transport, version, &asset, ARCHIVE_LIMITS)?;
-    let actual = sha256_hex(&archive);
-    if !digests_match(expected, &actual) {
-        return Err(Box::new(
-            ClientFailure::new(
-                failures::HASH_MISMATCH,
-                RecoveryKind::Internal,
-                "The downloaded update does not match its published checksum.",
-            )
-            .with_detail(format!("{asset}: expected {expected}, got {actual}")),
-        ));
-    }
+    let archive = download_verified_archive_for_repo(
+        transport,
+        policy::ReleaseRepo::Client,
+        version,
+        &asset,
+    )?;
     extract_binary(&archive, platform.archive, platform.binary)
 }
 

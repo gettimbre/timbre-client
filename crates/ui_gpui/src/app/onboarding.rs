@@ -57,6 +57,7 @@ impl TimbreApp {
                     .child(connect_label),
             )
             .child(self.render_auth_mode_link(tokens, cx))
+            .child(self.render_local_mode_section(tokens, cx))
             .when_some(status_msg, |col, msg| {
                 col.child(
                     div()
@@ -188,6 +189,89 @@ impl TimbreApp {
             .child(label)
             .into_any_element()
     }
+
+    fn render_local_mode_section(
+        &self,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let local_label = if self.state.connection.busy_connecting {
+            "Starting local server..."
+        } else {
+            "Use locally (no server needed)"
+        };
+        div()
+            .w_full()
+            .pt(px(4.0))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(10.0))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(div().flex_1().h(px(1.0)).bg(tokens.surface_line))
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(tokens.ink_faint)
+                            .child("or"),
+                    )
+                    .child(div().flex_1().h(px(1.0)).bg(tokens.surface_line)),
+            )
+            .child(
+                div()
+                    .id("use-locally-btn")
+                    .w_full()
+                    .h(px(40.0))
+                    .rounded(px(8.0))
+                    .bg(tokens.control_fill)
+                    .border_1()
+                    .border_color(tokens.surface_line)
+                    .hover(|s| s.bg(tokens.active_fill).text_color(tokens.ink_primary))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(13.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(tokens.ink_primary)
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| this.action_connect_local(cx)))
+                    .child(local_label),
+            )
+            .into_any_element()
+    }
+
+    pub(crate) fn action_connect_local(&mut self, cx: &mut Context<Self>) {
+        if self.state.connection.busy_connecting {
+            return;
+        }
+        self.state.connection.busy_connecting = true;
+        self.state.connection.onboarding_status =
+            Some("Starting local Timbre server...".to_owned());
+        self.state.bump_session_epoch();
+        self.sync_leaf_views(cx);
+        cx.notify();
+
+        self.spawn_scoped(
+            |host| host.connect_local(),
+            |app, res, cx| {
+                app.state.connection.busy_connecting = false;
+                match res {
+                    Ok(session) => app.on_connected_session(session, cx),
+                    Err(err) => {
+                        app.state.connection.onboarding_status = Some(err.public_message);
+                    }
+                }
+                app.sync_leaf_views(cx);
+                cx.notify();
+            },
+            cx,
+        );
+    }
 }
 
 fn labeled_field(
@@ -255,7 +339,7 @@ fn render_saved_servers(
             .trim_start_matches("http://")
             .trim_end_matches('/')
             .to_owned();
-        let display = if host_label.is_empty() {
+        let display = if srv.server_id.as_str() == "local" || host_label.is_empty() {
             srv.name.clone()
         } else {
             host_label

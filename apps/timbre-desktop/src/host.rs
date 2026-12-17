@@ -8,10 +8,10 @@ use crate::host_stream_remote::PlaybackSources;
 use crate::host_trait::reopen_default_output_blocking;
 use crate::playback_gate::{AudioEngineState, PlaybackGate};
 use crate::prefs;
+pub(crate) use crate::prefs::now_ms;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
-use std::time::{SystemTime, UNIX_EPOCH};
 use timbre_backend_api::{TimbreApiBackend, TimbreApiConfig};
 use timbre_client_core::OutboxQueue;
 use timbre_client_kernel::{
@@ -22,6 +22,7 @@ use timbre_edge_audio_desktop::{AudioDeviceInfo, DesktopAudioOutput};
 use timbre_edge_audio_dsp::AudioEngine;
 use timbre_edge_http::{ArtFetchLimiter, DEFAULT_MAX_CONCURRENT_ART, HttpClient, HttpClientConfig};
 use timbre_edge_keychain::OsKeychainStore;
+use timbre_edge_local_server::LocalServerManager;
 use timbre_edge_storage::{ClientPrefsRecord, SqliteStorage};
 use timbre_ui_gpui::host::{SavedServer, UiPrefs};
 
@@ -55,6 +56,7 @@ pub(crate) struct DesktopHost {
     pub(crate) prefs_unreadable: AtomicBool,
     pub(crate) shutdown_done: AtomicBool,
     pub(crate) updater: crate::host_updates::DesktopUpdater,
+    pub(crate) local_server: Arc<LocalServerManager>,
     pub(crate) logger: Arc<dyn Logger>,
 }
 
@@ -74,6 +76,7 @@ impl DesktopHost {
         self.prefs_writer.shutdown();
         self.play_queue_writer.signal_shutdown();
         self.outbox_flusher.signal_shutdown();
+        self.local_server.stop();
         if let Some(mut output) = self
             .audio_output
             .lock()
@@ -177,6 +180,10 @@ impl DesktopHost {
             prefs_unreadable: AtomicBool::new(prefs_unreadable),
             shutdown_done: AtomicBool::new(false),
             updater: crate::host_updates::DesktopUpdater::new(data_dir, Arc::clone(&logger)),
+            local_server: Arc::new(LocalServerManager::new(
+                data_dir.join("local-server"),
+                Arc::clone(&logger),
+            )),
             logger,
         })
     }
@@ -257,6 +264,7 @@ impl DesktopHost {
         let http = Arc::new(HttpClient::new(HttpClientConfig {
             pin_store: Some(Arc::new(pin_store)),
             logger: Arc::clone(&self.logger),
+            respect_env_proxy: !crate::host_local::is_loopback_url(base_url),
             ..HttpClientConfig::default()
         })?);
         let mut config = TimbreApiConfig::new(base_url, credential);
@@ -326,7 +334,7 @@ impl DesktopHost {
     }
 
     pub(crate) fn restore_outbox(&self, server_id: &ServerId) -> Fallible<OutboxQueue> {
-        let nonce = now_nanos_nonce();
+        let nonce = crate::prefs::now_nanos_nonce();
         let snap = self.storage.load_outbox(server_id)?;
         Ok(OutboxQueue::from_snapshot("desktop", nonce, snap))
     }
@@ -383,16 +391,4 @@ fn spawn_background_writers(
             );
         })?;
     Ok((prefs_writer, play_queue_writer, outbox_flusher))
-}
-
-pub(crate) fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
-}
-
-fn now_nanos_nonce() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |d| {
-        u64::try_from(d.as_nanos() & u128::from(u64::MAX)).unwrap_or(1)
-    })
 }
