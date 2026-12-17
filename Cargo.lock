@@ -6292,7 +6292,7 @@ dependencies = [
 
 [[package]]
 name = "timbre-backend-api"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "bytes",
  "http",
@@ -6310,18 +6310,18 @@ dependencies = [
 
 [[package]]
 name = "timbre-client-core"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "timbre-client-kernel",
 ]
 
 [[package]]
 name = "timbre-client-kernel"
-version = "0.1.4"
+version = "0.1.5"
 
 [[package]]
 name = "timbre-desktop"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "timbre-backend-api",
  "timbre-client-core",
@@ -6340,7 +6340,7 @@ dependencies = [
 
 [[package]]
 name = "timbre-edge-audio-desktop"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "cpal",
  "timbre-client-kernel",
@@ -6349,7 +6349,7 @@ dependencies = [
 
 [[package]]
 name = "timbre-edge-audio-dsp"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "opus-pure",
  "rtrb",
@@ -6360,7 +6360,7 @@ dependencies = [
 
 [[package]]
 name = "timbre-edge-auth"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "serde_json",
  "timbre-client-kernel",
@@ -6369,7 +6369,7 @@ dependencies = [
 
 [[package]]
 name = "timbre-edge-http"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "bytes",
  "http",
@@ -6390,7 +6390,7 @@ dependencies = [
 
 [[package]]
 name = "timbre-edge-keychain"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "keyring",
  "timbre-client-kernel",
@@ -6398,7 +6398,7 @@ dependencies = [
 
 [[package]]
 name = "timbre-edge-local-server"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "serde_json",
  "timbre-client-kernel",
@@ -6408,7 +6408,7 @@ dependencies = [
 
 [[package]]
 name = "timbre-edge-mpris"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "timbre-client-kernel",
  "url",
@@ -6417,7 +6417,7 @@ dependencies = [
 
 [[package]]
 name = "timbre-edge-palette"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "image",
  "timbre-client-kernel",
@@ -6425,7 +6425,7 @@ dependencies = [
 
 [[package]]
 name = "timbre-edge-storage"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "rusqlite",
  "serde",
@@ -6436,7 +6436,7 @@ dependencies = [
 
 [[package]]
 name = "timbre-edge-update"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "bytes",
  "flate2",
@@ -6452,7 +6452,7 @@ dependencies = [
 
 [[package]]
 name = "timbre-ui-gpui"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "gpui",
  "gpui_platform",
@@ -8037,7 +8037,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "ra-ap-rustc_lexer",
  "serde_json",
