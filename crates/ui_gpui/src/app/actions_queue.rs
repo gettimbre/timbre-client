@@ -188,6 +188,7 @@ impl TimbreApp {
         self.playback.clear_active_track();
         self.state.catalog.queue_tracks.clear();
         self.state.catalog.cached_queue_rows = None;
+        self.state.sources.remote.autoplay.reset_session();
         self.queue_scroll.scroll_to_item(0, ScrollStrategy::Top);
         self.clear_lyrics_leaves(0, cx);
         self.state.playback.pending_resume_ms = None;

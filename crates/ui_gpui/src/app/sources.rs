@@ -9,6 +9,7 @@ use crate::app::motion::{LOADING_HINT_DELAY, motion_wrap_flow};
 use crate::app::sources_link::{provider_account_summary, provider_health_pill};
 use crate::app::sources_setup::{setup_badge_pill, source_capabilities_line};
 use crate::app::sources_setup_card::has_wizard;
+use crate::app::state::remote::provider_personal_wave_ready;
 use crate::app::surface::{SCROLL_END_PAD_PX, card_page_header};
 use crate::app::tooltip::TipExt;
 use crate::app::widgets::{borderless_icon_button, empty_stage, ghost_button, with_tnum};
@@ -18,7 +19,6 @@ use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Background, Context, ElementId, FontWeight, div, prelude::*, px};
 use std::time::Instant;
 use timbre_client_core::auth_flows::SetupBadge;
-use timbre_client_kernel::model_federation::capability;
 use timbre_client_kernel::{ProviderHealth, ProviderStatus};
 
 /// Stable element id bound to a provider id rather than its list index so
@@ -249,9 +249,7 @@ impl TimbreApp {
                 })),
             );
         }
-        let wave_ready = provider.health == ProviderHealth::Ready
-            && !provider.needs_link()
-            && provider.has_capability(capability::STATION);
+        let wave_ready = provider_personal_wave_ready(provider);
         if wave_ready {
             let pid_wave = provider.id.clone();
             let running = self

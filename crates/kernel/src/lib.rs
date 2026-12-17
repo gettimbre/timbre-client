@@ -43,13 +43,14 @@ pub use model_browse::{
     SaveBookmark, SavePlayQueue, ScrobbleReport, SearchQuery, SearchResults,
 };
 pub use model_federation::{
-    AudioFormat, AuthHint, BrowserSessionHint, CaptureKind, ConfigField, ConfigRequirement,
-    ConfigUpdate, Delivery, EntityAlias, EntityKind, EntityMetadata, EntitySourceLink,
-    EntitySyncPage, EntityTombstone, FederatedEntity, LinkCompletion, LinkPoll, LinkStart,
-    Loudness, PreviewInfo, ProviderAlbumPage, ProviderArtist, ProviderArtistPage, ProviderAuthKind,
-    ProviderCollectionKind, ProviderConfig, ProviderHealth, ProviderItem, ProviderSearchPage,
-    ProviderSetup, ProviderSetupState, ProviderStatus, StationAction, StationBatch, StationEvent,
-    StationRequest, Unavailability, effective_entity_delivery, unavailable_track_stub,
+    AudioFormat, AuthHint, AutoRadioBatch, AutoRadioRequest, AutoRadioTrack, BrowserSessionHint,
+    CaptureKind, ConfigField, ConfigRequirement, ConfigUpdate, Delivery, EntityAlias, EntityKind,
+    EntityMetadata, EntitySourceLink, EntitySyncPage, EntityTombstone, FederatedEntity,
+    LinkCompletion, LinkPoll, LinkStart, Loudness, PreviewInfo, ProviderAlbumPage, ProviderArtist,
+    ProviderArtistPage, ProviderAuthKind, ProviderCollectionKind, ProviderConfig, ProviderHealth,
+    ProviderItem, ProviderSearchPage, ProviderSetup, ProviderSetupState, ProviderStatus,
+    StationAction, StationBatch, StationEvent, StationRequest, Unavailability,
+    effective_entity_delivery, unavailable_track_stub,
 };
 pub use model_media::{
     ArtworkFetch, AuthCredential, AuthMe, AuthMode, Capabilities, DeviceInfo, LogoutOutcome,

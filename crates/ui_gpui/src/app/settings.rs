@@ -30,6 +30,7 @@ impl TimbreApp {
         let appearance_row = self.render_appearance_row(tokens, cx);
         let rg_row = self.render_replay_gain_row(tokens, cx);
         let motion_row = self.render_motion_row(tokens, cx);
+        let autoplay = self.render_autoplay_section(tokens, cx);
         let dev_list = self.render_output_device_list(tokens, cx);
         let updates = self.render_updates_section(tokens, cx);
 
@@ -98,6 +99,7 @@ impl TimbreApp {
                     .child(section_label("Motion", tokens))
                     .child(motion_row),
             )
+            .child(autoplay)
             .child(
                 div()
                     .flex()

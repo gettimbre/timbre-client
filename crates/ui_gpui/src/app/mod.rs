@@ -7,6 +7,7 @@
 //! running all host network/storage work off the UI thread.
 
 mod actions_art;
+mod actions_autoplay;
 mod actions_connect;
 mod actions_library;
 mod actions_library_detail;
@@ -77,6 +78,7 @@ mod search_remote;
 pub mod search_results;
 mod search_suggest;
 mod settings;
+mod settings_autoplay;
 mod settings_updates;
 mod shortcuts;
 mod sidebar;

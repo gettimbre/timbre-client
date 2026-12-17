@@ -147,7 +147,7 @@ fn build_initial_state(ui_prefs: &UiPrefs) -> AppViewState {
         .server_id
         .clone()
         .or_else(|| ui_prefs.last_server_id.clone());
-    AppViewState {
+    let mut state = AppViewState {
         theme: ui_prefs.session.theme,
         reduce_motion: ui_prefs.session.reduce_motion,
         sidebar_open: ui_prefs.session.sidebar_open,
@@ -169,7 +169,9 @@ fn build_initial_state(ui_prefs: &UiPrefs) -> AppViewState {
             ..PlaybackUiState::default()
         },
         ..AppViewState::default()
-    }
+    };
+    state.sources.remote.autoplay.enabled = ui_prefs.session.autoplay_enabled;
+    state
 }
 
 fn create_art_cache(cx: &mut Context<TimbreApp>) -> Entity<ArtGpuCache> {

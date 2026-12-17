@@ -1,5 +1,6 @@
 //! Pure headless-testable UI state container (`AppViewState`) split into cohesive sub-structs.
 
+pub mod autoplay;
 pub mod catalog;
 mod format;
 pub mod format_meta;
@@ -46,8 +47,7 @@ use timbre_client_kernel::{
 )]
 #[derive(Debug)]
 pub struct AppViewState {
-    /// Monotonically incremented on logout, server switch, and connect so stale
-    /// background callbacks never write into a newer session.
+    /// Monotonic session epoch invalidating stale async callbacks on switch/logout.
     pub session_epoch: u64,
     /// Active visual theme (`Mono`, `Song`, `Light`).
     pub theme: ThemeMode,
@@ -204,8 +204,7 @@ impl AppViewState {
         self.recovery.toast_motion.clear();
     }
 
-    /// Advance [`Self::session_epoch`] to invalidate all in-flight session tasks
-    /// and clear transient sync/scan/download flags that belonged to dropped tasks.
+    /// Advance [`Self::session_epoch`] and clear transient sync/scan/download flags.
     pub fn bump_session_epoch(&mut self) -> u64 {
         self.session_epoch = self.session_epoch.wrapping_add(1);
         self.connection.reset_transient_jobs();
@@ -286,13 +285,12 @@ impl AppViewState {
         SphereMode::Exploring
     }
 
-    /// Clear all server-scoped state on sign-out or server switch while
-    /// preserving global theme, reduced-motion preference, saved server
-    /// profiles, output device selection, and advancing [`Self::session_epoch`].
+    /// Clear server-scoped state on sign-out or switch while preserving global preferences.
     pub fn reset_server_data(&mut self) {
         let next_epoch = self.session_epoch.wrapping_add(1);
         let theme = self.theme;
         let reduce_motion = self.reduce_motion;
+        let autoplay_enabled = self.sources.remote.autoplay.enabled;
         let suggested_seed = self.catalog.suggested_seed.wrapping_add(1).max(1);
         let saved_servers = std::mem::take(&mut self.connection.saved_servers);
         let output_devices = std::mem::take(&mut self.playback.output_devices);
@@ -317,6 +315,7 @@ impl AppViewState {
             needs_root_focus: true,
             ..Self::default()
         };
+        self.sources.remote.autoplay.enabled = autoplay_enabled;
     }
 
     /// Route a [`ClientFailure`] into the appropriate recovery surface

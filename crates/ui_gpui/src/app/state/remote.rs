@@ -2,6 +2,10 @@
 //! active station session, optimistic provider likes, and the capability
 //! gates that decide which remote controls exist at all.
 
+pub use super::autoplay::{
+    AUTOPLAY_BATCH_LIMIT, AUTOPLAY_LOW_WATER, AUTOPLAY_RECENT_CAP, AutoplayState,
+    preferred_wave_provider, provider_personal_wave_ready,
+};
 use super::selection::Selection;
 use super::sources::SourcesUiState;
 pub use super::station::{FeedbackPulse, STATION_LOW_WATER, StationSession};
@@ -165,6 +169,8 @@ pub struct RemoteBrowseState {
     pub likes: LikeLedger,
     /// Running station, if any.
     pub station: Option<StationSession>,
+    /// Server-side Auto-Radio (Autoplay) toggle and session state.
+    pub autoplay: AutoplayState,
     /// Entrance of the station card.
     pub station_motion: MotionSlot,
     /// Spring response of the last feedback press.

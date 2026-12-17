@@ -107,6 +107,8 @@ pub struct SessionState {
     pub replay_gain_mode: ReplayGainMode,
     /// Suppress optional motion (rails snap, ambient/sphere freeze, lyrics jump).
     pub reduce_motion: bool,
+    /// Automatically queue similar tracks when the queue runs low.
+    pub autoplay_enabled: bool,
 }
 
 impl Default for SessionState {
@@ -127,6 +129,7 @@ impl Default for SessionState {
             output_device_id: None,
             replay_gain_mode: ReplayGainMode::Track,
             reduce_motion: false,
+            autoplay_enabled: true,
         }
     }
 }

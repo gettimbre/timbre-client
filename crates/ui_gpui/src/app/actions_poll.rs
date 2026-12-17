@@ -164,39 +164,7 @@ impl TimbreApp {
                 }
                 AudioEvent::TrackEnded { track_key, .. } => {
                     if track_key == self.playback.active_track_key() {
-                        // Use the PlaybackClock generation tracked by ScrobbleTracker (not the
-                        // audio engine's TrackEnded generation) so the final sub-180ms delta
-                        // before EOF is credited even when Track B started in the same poll tick.
-                        let (end_pos, scrobble_gen) = if gapless_started_in_batch {
-                            (
-                                self.playback
-                                    .active_track()
-                                    .map_or(snap.position_ms, |t| t.duration_ms),
-                                self.playback
-                                    .scrobble_generation_id()
-                                    .unwrap_or(snap.generation_id),
-                            )
-                        } else {
-                            (snap.position_ms, snap.generation_id)
-                        };
-                        if let Some(tid) = self.playback.tick_scrobble(end_pos, scrobble_gen, true)
-                        {
-                            self.submit_scrobble_bg(tid, cx);
-                        }
-                        if let Some(tid) = self.playback.complete_track_scrobble() {
-                            self.submit_scrobble_bg(tid, cx);
-                        }
-                        if self.state.playback.playback_state == PlaybackState::Paused {
-                            // Do not auto-advance or unpause when a paused seek reaches EOF.
-                        } else if gapless_started_in_batch {
-                            // TrackStarted in the same batch promotes Track B seamlessly.
-                        } else if let Some(pending) = self.playback.pending_preload()
-                            && pending.queue_generation == self.playback.queue().generation_id()
-                        {
-                            self.state.playback.awaiting_gapless_key = Some(pending.track_key);
-                        } else {
-                            self.action_next_track(true, cx);
-                        }
+                        self.handle_active_track_ended(snap, gapless_started_in_batch, cx);
                         dirty = true;
                     }
                 }
@@ -241,6 +209,52 @@ impl TimbreApp {
         dirty
     }
 
+    fn handle_active_track_ended(
+        &mut self,
+        snap: ClockSnapshot,
+        gapless_started_in_batch: bool,
+        cx: &mut Context<Self>,
+    ) {
+        // Use the PlaybackClock generation tracked by ScrobbleTracker (not the
+        // audio engine's TrackEnded generation) so the final sub-180ms delta
+        // before EOF is credited even when Track B started in the same poll tick.
+        let (end_pos, scrobble_gen) = if gapless_started_in_batch {
+            (
+                self.playback
+                    .active_track()
+                    .map_or(snap.position_ms, |t| t.duration_ms),
+                self.playback
+                    .scrobble_generation_id()
+                    .unwrap_or(snap.generation_id),
+            )
+        } else {
+            (snap.position_ms, snap.generation_id)
+        };
+        if let Some(tid) = self.playback.tick_scrobble(end_pos, scrobble_gen, true) {
+            self.submit_scrobble_bg(tid, cx);
+        }
+        if let Some(tid) = self.playback.complete_track_scrobble() {
+            self.submit_scrobble_bg(tid, cx);
+        }
+        if self.state.playback.playback_state == PlaybackState::Paused {
+            // Do not auto-advance or unpause when a paused seek reaches EOF.
+            return;
+        }
+        if let Some(ended) = self.playback.active_track().cloned() {
+            self.station_on_track_finished(&ended.id, end_pos, cx);
+            self.autoplay_on_track_finished(&ended.id, end_pos, ended.duration_ms, cx);
+        }
+        if gapless_started_in_batch {
+            // TrackStarted in the same batch promotes Track B seamlessly.
+        } else if let Some(pending) = self.playback.pending_preload()
+            && pending.queue_generation == self.playback.queue().generation_id()
+        {
+            self.state.playback.awaiting_gapless_key = Some(pending.track_key);
+        } else {
+            self.action_next_track(true, cx);
+        }
+    }
+
     fn on_gapless_track_promoted(
         &mut self,
         promoted: Track,
@@ -262,6 +276,7 @@ impl TimbreApp {
         let dur_ms = promoted.duration_ms.max(engine_duration_ms);
         self.sync_clock_labels(0, dur_ms, cx);
         self.station_on_track_started(&promoted.id, cx);
+        self.autoplay_on_track_started(&promoted.id, cx);
         self.load_lyrics_for_track(promoted.id.clone(), track_key, cx);
         self.sync_play_queue_remote(cx);
         self.persist_ui_prefs();

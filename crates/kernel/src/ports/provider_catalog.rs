@@ -4,8 +4,8 @@
 use crate::failure::{ClientFailure, Fallible, RecoveryKind, codes};
 use crate::model_browse::{Page, PageQuery};
 use crate::model_federation::{
-    EntityKind, ProviderAlbumPage, ProviderArtistPage, ProviderCollectionKind, ProviderItem,
-    ProviderSearchPage, StationBatch, StationRequest,
+    AutoRadioBatch, AutoRadioRequest, EntityKind, ProviderAlbumPage, ProviderArtistPage,
+    ProviderCollectionKind, ProviderItem, ProviderSearchPage, StationBatch, StationRequest,
 };
 
 /// Extended provider routes (`/api/v1/providers/{p}/...`) gated by provider capabilities.
@@ -90,6 +90,15 @@ pub trait ProviderCatalog {
         _provider: &str,
         _request: &StationRequest,
     ) -> Fallible<StationBatch> {
+        Err(unsupported())
+    }
+
+    /// Start, continue, or report feedback to server-side Auto-Radio
+    /// (`POST /api/v1/radio/auto`).
+    ///
+    /// # Errors
+    /// Returns a classified failure when Auto-Radio is unavailable or fails.
+    fn auto_radio(&self, _request: &AutoRadioRequest) -> Fallible<AutoRadioBatch> {
         Err(unsupported())
     }
 

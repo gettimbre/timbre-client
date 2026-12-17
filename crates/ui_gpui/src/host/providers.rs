@@ -3,10 +3,11 @@
 
 use crate::failures::PROVIDERS_UNSUPPORTED;
 use timbre_client_kernel::{
-    ClientFailure, ConfigUpdate, EntityKind, Fallible, FederatedEntity, LinkCompletion, LinkPoll,
-    LinkStart, Page, PageQuery, PlaylistId, PlaylistSummary, ProviderAlbumPage, ProviderArtistPage,
-    ProviderCollectionKind, ProviderConfig, ProviderItem, ProviderSearchPage, ProviderStatus,
-    RecoveryKind, StationBatch, StationRequest, TrackId,
+    AutoRadioBatch, AutoRadioRequest, ClientFailure, ConfigUpdate, EntityKind, Fallible,
+    FederatedEntity, LinkCompletion, LinkPoll, LinkStart, Page, PageQuery, PlaylistId,
+    PlaylistSummary, ProviderAlbumPage, ProviderArtistPage, ProviderCollectionKind, ProviderConfig,
+    ProviderItem, ProviderSearchPage, ProviderStatus, RecoveryKind, StationBatch, StationRequest,
+    TrackId,
 };
 
 fn providers_unsupported() -> Box<ClientFailure> {
@@ -239,6 +240,14 @@ pub trait ProviderHost: Send + Sync {
         _provider: &str,
         _request: &StationRequest,
     ) -> Fallible<StationBatch> {
+        Err(providers_unsupported())
+    }
+
+    /// Start, continue, or send feedback to server-side Auto-Radio.
+    ///
+    /// # Errors
+    /// Returns a backend, offline, or radio failure.
+    fn auto_radio(&self, _request: &AutoRadioRequest) -> Fallible<AutoRadioBatch> {
         Err(providers_unsupported())
     }
 

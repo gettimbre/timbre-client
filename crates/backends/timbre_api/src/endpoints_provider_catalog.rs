@@ -6,14 +6,16 @@ use crate::wire::federation::{
     ProviderItemWire, ProviderSearchWire, convert_provider_item, convert_provider_search,
 };
 use crate::wire::federation_meta::{
-    ProviderAlbumWire, ProviderArtistPageWire, StationBatchWire, StationRequestWire, TrackIdsWire,
-    convert_provider_album, convert_provider_artist, convert_station,
+    AutoRadioBatchWire, AutoRadioRequestWire, ProviderAlbumWire, ProviderArtistPageWire,
+    StationBatchWire, StationRequestWire, TrackIdsWire, convert_auto_radio, convert_provider_album,
+    convert_provider_artist, convert_station,
 };
 use crate::wire::{PageWire, convert_page};
 use http::Method;
 use timbre_client_kernel::{
-    EntityKind, Fallible, Page, PageQuery, ProviderAlbumPage, ProviderArtistPage, ProviderCatalog,
-    ProviderCollectionKind, ProviderItem, ProviderSearchPage, StationBatch, StationRequest,
+    AutoRadioBatch, AutoRadioRequest, EntityKind, Fallible, Page, PageQuery, ProviderAlbumPage,
+    ProviderArtistPage, ProviderCatalog, ProviderCollectionKind, ProviderItem, ProviderSearchPage,
+    StationBatch, StationRequest,
 };
 
 fn push_window(url: &mut url::Url, limit: usize, offset: usize) {
@@ -112,6 +114,13 @@ impl ProviderCatalog for TimbreApiBackend {
         let body = encode_json_body(&StationRequestWire::new(request))?;
         let wire: StationBatchWire = self.send_json(Method::POST, url, body, true)?;
         convert_station(wire)
+    }
+
+    fn auto_radio(&self, request: &AutoRadioRequest) -> Fallible<AutoRadioBatch> {
+        let url = self.url(&["radio", "auto"])?;
+        let body = encode_json_body(&AutoRadioRequestWire::new(request))?;
+        let wire: AutoRadioBatchWire = self.send_json(Method::POST, url, body, true)?;
+        Ok(convert_auto_radio(wire))
     }
 
     fn provider_set_like(

@@ -90,7 +90,9 @@ impl TimbreApp {
         self.queue_scroll.scroll_to_item(0, ScrollStrategy::Top);
 
         self.state.sources.reset_drm_skip_budget();
+        let single_track = self.playback.queue().len() == 1;
         if let Some(active_id) = self.playback.queue().current_track().cloned() {
+            self.autoplay_on_new_queue(&active_id, single_track, cx);
             self.play_or_hydrate_track_id(active_id, 0, cx);
         }
         self.sync_play_queue_remote(cx);
@@ -137,10 +139,17 @@ impl TimbreApp {
 
     pub(crate) fn action_next_track(&mut self, auto: bool, cx: &mut Context<Self>) {
         self.state.playback.awaiting_gapless_key = None;
+        let outgoing_track = self.playback.active_track().cloned();
         if !auto {
             self.state.sources.reset_drm_skip_budget();
+            if let Some(prev) = outgoing_track.as_ref() {
+                let pos_ms = self.effective_seek_base_ms();
+                self.station_on_manual_next(&prev.id, pos_ms, cx);
+                self.autoplay_on_manual_next(&prev.id, pos_ms, prev.duration_ms, cx);
+            }
         }
         let Some(next_id) = self.playback.advance_next(auto) else {
+            let last_id = outgoing_track.map(|t| t.id);
             let _ = self.host.stop();
             self.host.set_stopped_clock(0, 0);
             self.playback.clear_active_track();
@@ -156,6 +165,9 @@ impl TimbreApp {
             self.sync_clock_labels(0, 0, cx);
             self.persist_ui_prefs();
             self.sync_leaf_views(cx);
+            if auto {
+                self.autoplay_try_continue_at_end(last_id, cx);
+            }
             cx.notify();
             return;
         };

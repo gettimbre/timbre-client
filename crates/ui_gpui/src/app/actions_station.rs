@@ -24,6 +24,7 @@ impl TimbreApp {
         let request = StationRequest::start(seed.clone());
         let session = StationSession::starting(provider.clone(), seed, label);
         let remote = &mut self.state.sources.remote;
+        remote.autoplay.reset_session();
         remote.station = Some(session.clone());
         remote
             .station_motion
@@ -92,6 +93,65 @@ impl TimbreApp {
         }
     }
 
+    /// Report natural completion of a station track so upstream radio models learn.
+    pub(crate) fn station_on_track_finished(
+        &mut self,
+        track_id: &TrackId,
+        position_ms: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(station) = self.state.sources.remote.station.as_mut() else {
+            return;
+        };
+        if !station.owns(track_id.as_str()) {
+            return;
+        }
+        let Some(session) = station.session.clone() else {
+            return;
+        };
+        station.last_feedback = Some((track_id.as_str().to_owned(), StationEvent::Finished));
+        self.send_station_feedback(
+            &session,
+            StationEvent::Finished,
+            track_id.as_str(),
+            position_ms,
+            cx,
+        );
+    }
+
+    /// Report a manual transport skip for an active station track unless skip
+    /// or dislike feedback was already sent from the wave panel.
+    pub(crate) fn station_on_manual_next(
+        &mut self,
+        track_id: &TrackId,
+        position_ms: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(station) = self.state.sources.remote.station.as_mut() else {
+            return;
+        };
+        if !station.owns(track_id.as_str()) {
+            return;
+        }
+        if matches!(
+            station.feedback_for(track_id.as_str()),
+            Some(StationEvent::Skip | StationEvent::Dislike)
+        ) {
+            return;
+        }
+        let Some(session) = station.session.clone() else {
+            return;
+        };
+        station.last_feedback = Some((track_id.as_str().to_owned(), StationEvent::Skip));
+        self.send_station_feedback(
+            &session,
+            StationEvent::Skip,
+            track_id.as_str(),
+            position_ms,
+            cx,
+        );
+    }
+
     fn fetch_station_batch(&mut self, cx: &mut Context<Self>) {
         let Some(station) = self.state.sources.remote.station.as_mut() else {
             return;
@@ -153,7 +213,7 @@ impl TimbreApp {
                 let Err(err) = res else {
                     return;
                 };
-                if event == StationEvent::Started {
+                if matches!(event, StationEvent::Started | StationEvent::Finished) {
                     return;
                 }
                 if let Some(station) = app.state.sources.remote.station.as_mut()

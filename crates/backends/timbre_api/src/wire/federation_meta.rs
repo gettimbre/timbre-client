@@ -1,10 +1,11 @@
 //! Optional provider metadata v2 fields and the extended provider route shapes.
 
-use super::federation::{ProviderItemWire, convert_provider_item};
+use super::federation::{ProviderArtistWire, ProviderItemWire, convert_provider_item};
 use serde::{Deserialize, Serialize};
 use timbre_client_kernel::{
-    AudioFormat, EntityMetadata, Fallible, Loudness, PreviewInfo, ProviderAlbumPage,
-    ProviderArtistPage, ProviderItem, StationBatch, StationRequest,
+    AudioFormat, AutoRadioBatch, AutoRadioRequest, AutoRadioTrack, EntityMetadata, Fallible,
+    Loudness, PreviewInfo, ProviderAlbumPage, ProviderArtist, ProviderArtistPage, ProviderItem,
+    StationBatch, StationRequest,
 };
 
 #[derive(Deserialize)]
@@ -195,4 +196,112 @@ pub(crate) fn convert_station(wire: StationBatchWire) -> Fallible<StationBatch> 
         session: wire.session,
         items: convert_items(wire.items)?,
     })
+}
+
+#[derive(Serialize)]
+pub(crate) struct AutoRadioRequestWire<'a> {
+    action: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    seed_track_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    queue_track_ids: &'a [String],
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    recent_track_ids: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    limit: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    event: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    track_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    position_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    duration_ms: Option<u64>,
+}
+
+impl<'a> AutoRadioRequestWire<'a> {
+    pub(crate) fn new(req: &'a AutoRadioRequest) -> Self {
+        Self {
+            action: req.action.as_str(),
+            seed_track_id: req.seed_track_id.as_deref(),
+            session_id: req.session_id.as_deref(),
+            queue_track_ids: &req.queue_track_ids,
+            recent_track_ids: &req.recent_track_ids,
+            limit: req.limit,
+            event: req.event.map(timbre_client_kernel::StationEvent::as_str),
+            track_id: req.track_id.as_deref(),
+            position_ms: req.position_ms,
+            duration_ms: req.duration_ms,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct AutoRadioTrackWire {
+    id: String,
+    title: String,
+    #[serde(default)]
+    artists: Vec<ProviderArtistWire>,
+    #[serde(default)]
+    album_ref: Option<String>,
+    #[serde(default)]
+    album_name: Option<String>,
+    #[serde(default)]
+    duration_ms: Option<u64>,
+    #[serde(default)]
+    isrc: Option<String>,
+    #[serde(default)]
+    art_id: Option<String>,
+    #[serde(default)]
+    explicit: Option<bool>,
+    #[serde(default)]
+    year: Option<u32>,
+    #[serde(default)]
+    discovery_source: String,
+    #[serde(default)]
+    resolved_source: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct AutoRadioBatchWire {
+    session_id: String,
+    #[serde(default)]
+    source: String,
+    #[serde(default)]
+    items: Vec<AutoRadioTrackWire>,
+}
+
+pub(crate) fn convert_auto_radio(wire: AutoRadioBatchWire) -> AutoRadioBatch {
+    AutoRadioBatch {
+        session_id: wire.session_id,
+        source: wire.source,
+        items: wire
+            .items
+            .into_iter()
+            .map(|item| AutoRadioTrack {
+                id: item.id,
+                title: item.title,
+                artists: item
+                    .artists
+                    .into_iter()
+                    .map(|a| ProviderArtist {
+                        id: a.id,
+                        name: a.name,
+                        role: a.role,
+                    })
+                    .collect(),
+                album_ref: item.album_ref,
+                album_name: item.album_name,
+                duration_ms: item.duration_ms,
+                isrc: item.isrc,
+                art_id: item.art_id,
+                explicit: item.explicit,
+                year: item.year,
+                discovery_source: item.discovery_source,
+                resolved_source: item.resolved_source,
+            })
+            .collect(),
+    }
 }

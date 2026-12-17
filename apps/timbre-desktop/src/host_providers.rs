@@ -5,11 +5,11 @@ use crate::host::DesktopHost;
 use std::sync::PoisonError;
 use timbre_backend_api::TimbreApiBackend;
 use timbre_client_kernel::{
-    Backend, CacheStore, ConfigUpdate, EntityKind, Fallible, FederatedEntity, LinkCompletion,
-    LinkPoll, LinkStart, Page, PageQuery, PlaylistId, PlaylistSummary, PlaylistUpdate,
-    ProviderAlbumPage, ProviderArtistPage, ProviderCatalog, ProviderCollectionKind, ProviderConfig,
-    ProviderItem, ProviderSearchPage, ProviderSetupPort, ProviderStatus, ServerId, StationBatch,
-    StationRequest, Track, TrackId, unavailable_track_stub,
+    AutoRadioBatch, AutoRadioRequest, Backend, CacheStore, ConfigUpdate, EntityKind, Fallible,
+    FederatedEntity, LinkCompletion, LinkPoll, LinkStart, Page, PageQuery, PlaylistId,
+    PlaylistSummary, PlaylistUpdate, ProviderAlbumPage, ProviderArtistPage, ProviderCatalog,
+    ProviderCollectionKind, ProviderConfig, ProviderItem, ProviderSearchPage, ProviderSetupPort,
+    ProviderStatus, ServerId, StationBatch, StationRequest, Track, TrackId, unavailable_track_stub,
 };
 use timbre_ui_gpui::host::ProviderHost;
 
@@ -227,6 +227,11 @@ impl ProviderHost for DesktopHost {
     fn provider_station(&self, provider: &str, request: &StationRequest) -> Fallible<StationBatch> {
         let (_, backend) = self.require_online_backend()?;
         backend.provider_station(provider, request)
+    }
+
+    fn auto_radio(&self, request: &AutoRadioRequest) -> Fallible<AutoRadioBatch> {
+        let (_, backend) = self.require_online_backend()?;
+        backend.auto_radio(request)
     }
 
     fn provider_set_like(

@@ -1,11 +1,13 @@
 //! Federated canonical entity, delivery, availability, and sync domain models.
 
+mod auto_radio;
 mod metadata;
 mod ops;
 mod pages;
 mod providers;
 mod setup;
 
+pub use auto_radio::{AutoRadioBatch, AutoRadioRequest, AutoRadioTrack};
 pub use metadata::{AudioFormat, EntityMetadata, Loudness, PreviewInfo};
 pub use ops::{effective_entity_delivery, unavailable_track_stub};
 pub use pages::{

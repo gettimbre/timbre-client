@@ -50,6 +50,7 @@ pub(crate) fn from_storage(record: ClientPrefsRecord) -> UiPrefs {
         replay_gain_mode: ReplayGainMode::parse(&record.replay_gain_mode)
             .unwrap_or(ReplayGainMode::Track),
         reduce_motion: record.reduce_motion,
+        autoplay_enabled: record.autoplay_enabled,
     };
     UiPrefs {
         servers,
@@ -95,6 +96,7 @@ pub(crate) fn to_storage(prefs: &UiPrefs) -> ClientPrefsRecord {
         queue_original_order: prefs.session.original_order.clone(),
         repeat: prefs.session.repeat.as_str().to_owned(),
         reduce_motion: prefs.session.reduce_motion,
+        autoplay_enabled: prefs.session.autoplay_enabled,
     }
 }
 
@@ -118,10 +120,12 @@ mod tests {
                 queue,
                 shuffle: true,
                 original_order: vec![1, 2, 0],
+                autoplay_enabled: false,
                 ..SessionState::default()
             },
         };
         let restored = from_storage(to_storage(&prefs));
         assert_eq!(restored.session.original_order, vec![1, 2, 0]);
+        assert!(!restored.session.autoplay_enabled);
     }
 }

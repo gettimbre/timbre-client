@@ -146,6 +146,7 @@ impl TimbreApp {
         );
 
         self.station_on_track_started(&track.id, cx);
+        self.autoplay_on_track_started(&track.id, cx);
         self.load_lyrics_for_track(track.id, track_key, cx);
     }
 

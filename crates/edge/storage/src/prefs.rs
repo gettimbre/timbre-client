@@ -85,6 +85,8 @@ pub struct ClientPrefsRecord {
     pub repeat: String,
     /// Suppress optional UI motion when enabled.
     pub reduce_motion: bool,
+    /// Automatically queue similar tracks when the queue runs low.
+    pub autoplay_enabled: bool,
 }
 
 impl Default for ClientPrefsRecord {
@@ -106,6 +108,7 @@ impl Default for ClientPrefsRecord {
             queue_original_order: Vec::new(),
             repeat: "off".to_owned(),
             reduce_motion: false,
+            autoplay_enabled: true,
         }
     }
 }

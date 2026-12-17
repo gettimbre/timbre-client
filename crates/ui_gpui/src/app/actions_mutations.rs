@@ -235,6 +235,7 @@ impl TimbreApp {
             self.state.playback.selected_output_device_id.clone(),
         );
         session.reduce_motion = self.state.reduce_motion;
+        session.autoplay_enabled = self.state.sources.remote.autoplay.enabled;
         UiPrefs {
             servers: self.state.connection.saved_servers.clone(),
             last_server_id: server_id,

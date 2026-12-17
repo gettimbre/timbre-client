@@ -8,7 +8,8 @@ use http::{Response, StatusCode};
 use http_body_util::Full;
 use provider_mock::{empty, find, json, not_found, recorded, serve};
 use timbre_client_kernel::{
-    EntityKind, PageQuery, ProviderCatalog, RecoveryKind, StationEvent, StationRequest,
+    AutoRadioRequest, EntityKind, PageQuery, ProviderCatalog, RecoveryKind, StationEvent,
+    StationRequest,
 };
 
 const TRACK: &str = r#"{"id":"ym~t.7","kind":"track","title":"Wave One","artists":[{"id":"ym~a.1","name":"Act"}],"delivery":"timed"}"#;
@@ -22,6 +23,10 @@ fn route(method: &str, path: &str) -> Response<Full<bytes::Bytes>> {
         ("POST", "/api/v1/providers/ym/station") => json(
             StatusCode::OK,
             format!(r#"{{"session":"wave-9","items":[{TRACK}]}}"#),
+        ),
+        ("POST", "/api/v1/radio/auto") => json(
+            StatusCode::OK,
+            r#"{"session_id":"auto-1","source":"yandex","items":[{"id":"yandex~t.9","title":"Night Drive","artists":[{"id":"yandex~a.1","name":"Act"}],"duration_ms":195000,"discovery_source":"yandex","resolved_source":"library"}]}"#.to_owned(),
         ),
         ("GET", "/api/v1/providers/ym/artists/ym~a.1") => json(
             StatusCode::NOT_IMPLEMENTED,
@@ -136,4 +141,61 @@ fn missing_capability_and_unlinked_writes_keep_their_recovery_kind() {
         .provider_set_like("ym", "ym~t.7", EntityKind::Track, true)
         .unwrap_err();
     assert_eq!(err.recovery, RecoveryKind::ProviderAuthRequired);
+}
+
+#[test]
+fn auto_radio_speaks_the_server_contract() {
+    let (backend, log) = serve(route);
+
+    let batch = backend
+        .auto_radio(&AutoRadioRequest::start(
+            Some("tr-local".to_owned()),
+            vec!["tr-local".to_owned()],
+            vec!["tr-old".to_owned()],
+            Some(8),
+        ))
+        .unwrap();
+    assert_eq!(batch.session_id, "auto-1");
+    assert_eq!(batch.source, "yandex");
+    assert_eq!(batch.items.len(), 1);
+    assert_eq!(batch.items[0].id, "yandex~t.9");
+    assert_eq!(batch.items[0].discovery_source, "yandex");
+    assert_eq!(batch.items[0].resolved_source.as_deref(), Some("library"));
+    assert_eq!(
+        batch.items[0].to_track().map(|t| t.title),
+        Some("Night Drive".to_owned())
+    );
+
+    backend
+        .auto_radio(&AutoRadioRequest::next(
+            "auto-1".to_owned(),
+            vec!["yandex~t.9".to_owned()],
+            vec!["tr-local".to_owned()],
+            Some(8),
+        ))
+        .unwrap();
+    backend
+        .auto_radio(&AutoRadioRequest::feedback(
+            "auto-1".to_owned(),
+            StationEvent::Skip,
+            "yandex~t.9".to_owned(),
+            Some(12_000),
+            Some(195_000),
+        ))
+        .unwrap();
+
+    let reqs = recorded(&log);
+    let bodies: Vec<&str> = reqs
+        .iter()
+        .filter(|r| r.path_and_query == "/api/v1/radio/auto")
+        .map(|r| r.body.as_str())
+        .collect();
+    assert_eq!(
+        bodies,
+        vec![
+            r#"{"action":"start","seed_track_id":"tr-local","queue_track_ids":["tr-local"],"recent_track_ids":["tr-old"],"limit":8}"#,
+            r#"{"action":"next","session_id":"auto-1","queue_track_ids":["yandex~t.9"],"recent_track_ids":["tr-local"],"limit":8}"#,
+            r#"{"action":"feedback","session_id":"auto-1","event":"skip","track_id":"yandex~t.9","position_ms":12000,"duration_ms":195000}"#,
+        ]
+    );
 }
