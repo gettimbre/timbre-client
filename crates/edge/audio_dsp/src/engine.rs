@@ -52,7 +52,7 @@ impl AudioEngine {
         );
 
         let worker_state = DecoderWorker::new(
-            cmd_rx,
+            (cmd_tx.clone(), cmd_rx),
             rings.pcm_tx,
             rings.marker_tx,
             rings.worker_event_tx,

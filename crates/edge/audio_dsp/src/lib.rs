@@ -30,6 +30,7 @@ mod symphonia_seek;
 mod worker;
 mod worker_cmds;
 mod worker_io;
+mod worker_preload;
 mod worker_seek;
 mod worker_splice;
 

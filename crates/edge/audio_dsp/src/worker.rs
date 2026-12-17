@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
 use std::time::Duration;
 
 use rtrb::Producer;
@@ -19,6 +19,7 @@ use crate::resample::ContinuousResampler;
 use crate::ring::{AudioEvent, STEREO_CHANNELS, SharedControl, TimelineMarker};
 use crate::source::AudioSource;
 use crate::worker_io::RING_BACKPRESSURE_POLL;
+use crate::worker_preload::PreloadedTrack;
 use crate::worker_splice::apply_cosine_fade_in_progress;
 
 const IDLE_WAIT_POLL: Duration = Duration::from_millis(10);
@@ -40,6 +41,7 @@ pub(crate) enum WorkerCmd {
         duration_ms: u64,
         queue_generation: u64,
     },
+    PreloadOpened(Box<PreloadedTrack>),
     Seek {
         target_ms: u64,
         expected_track_key: Option<u64>,
@@ -83,17 +85,9 @@ pub(crate) struct ActiveTrack {
     pub(crate) cancel_flag: Arc<AtomicBool>,
 }
 
-pub(crate) struct PreloadedTrack {
-    pub(crate) track_key: u64,
-    pub(crate) decoder: TrackDecoder,
-    pub(crate) replay_gain: ReplayGain,
-    pub(crate) duration_ms: u64,
-    pub(crate) queue_generation: u64,
-    pub(crate) cancel_flag: Arc<AtomicBool>,
-}
-
 pub(crate) struct DecoderWorker {
     cmd_rx: Receiver<WorkerCmd>,
+    pub(crate) cmd_tx: Sender<WorkerCmd>,
     pub(crate) pcm_tx: Producer<f32>,
     pub(crate) marker_tx: Producer<TimelineMarker>,
     pub(crate) event_tx: Producer<AudioEvent>,
@@ -106,6 +100,7 @@ pub(crate) struct DecoderWorker {
     pub(crate) last_emitted_stereo: [f32; STEREO_CHANNELS],
     pub(crate) active: Option<ActiveTrack>,
     pub(crate) preloaded: Option<PreloadedTrack>,
+    pub(crate) preload_opening: Option<Arc<AtomicBool>>,
     pub(crate) last_eof_track: Option<(u64, u64, u64)>,
     pub(crate) raw_pcm: Vec<f32>,
     pub(crate) stereo_pcm: Vec<f32>,
@@ -117,7 +112,7 @@ pub(crate) struct DecoderWorker {
 
 impl DecoderWorker {
     pub(crate) fn new(
-        cmd_rx: Receiver<WorkerCmd>,
+        (cmd_tx, cmd_rx): (Sender<WorkerCmd>, Receiver<WorkerCmd>),
         pcm_tx: Producer<f32>,
         marker_tx: Producer<TimelineMarker>,
         event_tx: Producer<AudioEvent>,
@@ -128,6 +123,7 @@ impl DecoderWorker {
         let rate = output_sample_rate.max(8_000);
         Self {
             cmd_rx,
+            cmd_tx,
             pcm_tx,
             marker_tx,
             event_tx,
@@ -140,6 +136,7 @@ impl DecoderWorker {
             last_emitted_stereo: [0.0, 0.0],
             active: None,
             preloaded: None,
+            preload_opening: None,
             last_eof_track: None,
             raw_pcm: Vec::with_capacity(8_192),
             stereo_pcm: Vec::with_capacity(8_192),
@@ -188,7 +185,7 @@ impl DecoderWorker {
         );
     }
 
-    fn wait_for_cmd(&mut self, timeout: Duration) {
+    pub(crate) fn wait_for_cmd(&mut self, timeout: Duration) {
         match self.cmd_rx.recv_timeout(timeout) {
             Ok(cmd) => self.handle_command(cmd),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -261,6 +258,7 @@ impl DecoderWorker {
                 cancel_seq,
                 reply,
             ),
+            WorkerCmd::PreloadOpened(next) => self.cmd_preload_opened(*next),
             WorkerCmd::SetQueueGeneration(new_gen) => self.cmd_set_queue_generation(new_gen),
             WorkerCmd::SyncOutputSampleRate => self.sync_output_sample_rate(),
             WorkerCmd::SpliceFallback {
@@ -379,7 +377,11 @@ impl DecoderWorker {
                 }
                 let _ = self.try_flush_pending_out();
             }
-            Ok(false) => self.finish_active_track(),
+            Ok(false) => {
+                if self.await_preload_open(gen_id) {
+                    self.finish_active_track();
+                }
+            }
             Err(err) => {
                 if err.code == failures::SOURCE_ABORTED {
                     return;

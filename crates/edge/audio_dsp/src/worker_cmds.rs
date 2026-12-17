@@ -13,7 +13,8 @@ use crate::ogg_opus::ms_to_samples;
 use crate::resample::scale_frames_round;
 use crate::ring::{MarkerKind, TimelineMarker};
 use crate::source::{AbortToken, AudioSource};
-use crate::worker::{ActiveTrack, DecoderWorker, PreloadedTrack};
+use crate::worker::{ActiveTrack, DecoderWorker};
+use crate::worker_preload::PreloadedTrack;
 
 const MAX_TIMED_RESIDUAL_SECS: u64 = 30;
 
@@ -179,77 +180,6 @@ impl DecoderWorker {
                 None
             }
         }
-    }
-
-    pub(crate) fn cmd_preload_next(
-        &mut self,
-        track_key: u64,
-        source: AudioSource,
-        replay_gain: ReplayGain,
-        duration_ms: u64,
-        queue_generation: u64,
-    ) {
-        if self.control.queue_generation.load(Ordering::Acquire) != queue_generation {
-            return;
-        }
-        self.preloaded = None;
-        let cancel_flag = Arc::new(AtomicBool::new(false));
-        self.control
-            .install_preload_cancel(Arc::clone(&cancel_flag));
-        // Re-verify queue_generation after installing the cancel flag to close
-        // any TOCTOU window with a concurrent `set_queue_generation`.
-        if self.control.queue_generation.load(Ordering::Acquire) != queue_generation {
-            return;
-        }
-
-        let hint = source.container_hint().map(str::to_owned);
-        let token = AbortToken::with_cancel(
-            self.control.load_generation_ref(),
-            self.control.load_generation(),
-            Arc::clone(&cancel_flag),
-        );
-        let decoder = match TrackDecoder::open(source.into_abortable(token), hint.as_deref()) {
-            Ok(dec) => dec,
-            Err(err) => {
-                if err.code != failures::SOURCE_ABORTED {
-                    emit(
-                        self.logger.as_ref(),
-                        Level::Warn,
-                        log_events::DECODE_ERROR,
-                        &[
-                            ("track_key", track_key.log_value()),
-                            ("code", err.code.as_str().log_value()),
-                        ],
-                    );
-                }
-                return;
-            }
-        };
-        if self.control.queue_generation.load(Ordering::Acquire) != queue_generation {
-            return;
-        }
-        let effective_duration = if duration_ms > 0 {
-            duration_ms
-        } else {
-            decoder.duration_ms().unwrap_or(0)
-        };
-        self.preloaded = Some(PreloadedTrack {
-            track_key,
-            decoder,
-            replay_gain,
-            duration_ms: effective_duration,
-            queue_generation,
-            cancel_flag,
-        });
-        emit(
-            self.logger.as_ref(),
-            Level::Debug,
-            log_events::TRACK_PRELOADED,
-            &[
-                ("track_key", track_key.log_value()),
-                ("queue_gen", queue_generation.log_value()),
-            ],
-        );
     }
 
     pub(crate) fn finish_active_track(&mut self) {
