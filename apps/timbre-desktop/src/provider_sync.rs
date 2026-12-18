@@ -111,45 +111,50 @@ fn sync_one_kind(
 
 /// Spawn one background thread per eligible provider to refresh its library.
 pub(crate) fn spawn_providers_sync(
-    storage: Arc<SqliteStorage>,
-    server_id: ServerId,
-    backend: Arc<TimbreApiBackend>,
+    storage: &Arc<SqliteStorage>,
+    server_id: &ServerId,
+    backend: &Arc<TimbreApiBackend>,
     providers: Vec<ProviderStatus>,
-    logger: Arc<dyn Logger>,
+    logger: &Arc<dyn Logger>,
 ) {
     for status in providers {
         if !is_library_sync_candidate(&status) {
             continue;
         }
-        let st = Arc::clone(&storage);
+        let st = Arc::clone(storage);
         let srv = server_id.clone();
-        let api = Arc::clone(&backend);
-        let log = Arc::clone(&logger);
+        let api = Arc::clone(backend);
+        let log = Arc::clone(logger);
         let pid = status.id;
         let _ = std::thread::Builder::new()
             .name(format!("timbre-plib-{pid}"))
-            .spawn(move || match sync_one_provider(&st, &srv, api.as_ref(), &pid) {
-                Ok(items) => {
-                    log.emit(
-                        Level::Info,
-                        log_events::PROVIDER_SYNC,
-                        &[
-                            ("provider", pid.as_str().log_value()),
-                            ("items", u64::try_from(items).unwrap_or(u64::MAX).log_value()),
-                        ],
-                    );
-                }
-                Err(err) => {
-                    log.emit(
-                        Level::Warn,
-                        log_events::PROVIDER_SYNC,
-                        &[
-                            ("provider", pid.as_str().log_value()),
-                            ("code", err.code.as_str().log_value()),
-                        ],
-                    );
-                }
-            });
+            .spawn(
+                move || match sync_one_provider(&st, &srv, api.as_ref(), &pid) {
+                    Ok(items) => {
+                        log.emit(
+                            Level::Info,
+                            log_events::PROVIDER_SYNC,
+                            &[
+                                ("provider", pid.as_str().log_value()),
+                                (
+                                    "items",
+                                    u64::try_from(items).unwrap_or(u64::MAX).log_value(),
+                                ),
+                            ],
+                        );
+                    }
+                    Err(err) => {
+                        log.emit(
+                            Level::Warn,
+                            log_events::PROVIDER_SYNC,
+                            &[
+                                ("provider", pid.as_str().log_value()),
+                                ("code", err.code.as_str().log_value()),
+                            ],
+                        );
+                    }
+                },
+            );
     }
 }
 
@@ -167,7 +172,11 @@ impl DesktopHost {
             let Some(backend) = active.backend.clone() else {
                 return;
             };
-            (active.server.server_id.clone(), backend, active.has_providers)
+            (
+                active.server.server_id.clone(),
+                backend,
+                active.has_providers,
+            )
         };
         if !has_providers {
             return;
@@ -180,7 +189,7 @@ impl DesktopHost {
             .name("timbre-plib-list".to_owned())
             .spawn(move || {
                 if let Ok(providers) = backend.providers() {
-                    spawn_providers_sync(storage, server_id, backend, providers, logger);
+                    spawn_providers_sync(&storage, &server_id, &backend, providers, &logger);
                 }
             });
     }
@@ -194,11 +203,11 @@ impl DesktopHost {
             return;
         };
         spawn_providers_sync(
-            Arc::clone(&self.storage),
-            server_id,
-            backend,
+            &self.storage,
+            &server_id,
+            &backend,
             vec![status],
-            Arc::clone(&self.logger),
+            &self.logger,
         );
     }
 
@@ -261,7 +270,11 @@ mod tests {
                 )));
             }
             let (id, more, next_cursor) = match page.cursor.as_deref() {
-                None => (format!("{provider}~{}.1", kind.as_str()), true, Some("p2".to_owned())),
+                None => (
+                    format!("{provider}~{}.1", kind.as_str()),
+                    true,
+                    Some("p2".to_owned()),
+                ),
                 Some("p2") => (format!("{provider}~{}.2", kind.as_str()), false, None),
                 _ => (format!("{provider}~extra"), false, None),
             };
@@ -299,7 +312,8 @@ mod tests {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
-        let dir = std::env::temp_dir().join(format!("timbre_plib_sync_{}_{nanos}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("timbre_plib_sync_{}_{nanos}", std::process::id()));
         let storage = SqliteStorage::open(&dir).unwrap();
         let server = ServerId::new("srv_sync").unwrap();
 

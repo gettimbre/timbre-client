@@ -67,8 +67,9 @@ impl ProviderItemDoc {
     fn into_domain(self) -> Fallible<ProviderItem> {
         let kind = EntityKind::parse(&self.kind)
             .ok_or_else(|| corrupt_err(format!("invalid provider item kind: {}", self.kind)))?;
-        let delivery = Delivery::parse(&self.delivery)
-            .ok_or_else(|| corrupt_err(format!("invalid provider item delivery: {}", self.delivery)))?;
+        let delivery = Delivery::parse(&self.delivery).ok_or_else(|| {
+            corrupt_err(format!("invalid provider item delivery: {}", self.delivery))
+        })?;
         Ok(ProviderItem {
             id: self.id,
             kind,

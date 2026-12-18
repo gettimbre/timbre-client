@@ -5,10 +5,49 @@ use crate::codec::provider_item::{
 };
 use crate::events::db_err;
 use crate::store::SqliteStorage;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use timbre_client_kernel::{
     Fallible, MixSection, MixSectionState, ProviderCollectionKind, ProviderItem, ServerId,
 };
+
+pub(crate) fn migrate_to_v4(conn: &mut Connection) -> Fallible {
+    let tx = conn
+        .transaction()
+        .map_err(|err| db_err("starting schema v4 migration", &err))?;
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS provider_library (
+             provider TEXT NOT NULL,
+             kind TEXT NOT NULL,
+             id TEXT NOT NULL,
+             position INTEGER NOT NULL,
+             generation INTEGER NOT NULL,
+             payload_json TEXT NOT NULL,
+             PRIMARY KEY (provider, kind, id)
+         );
+         CREATE INDEX IF NOT EXISTS idx_provider_library_kind
+             ON provider_library(kind, provider, position);
+         CREATE TABLE IF NOT EXISTS provider_library_state (
+             provider TEXT NOT NULL,
+             kind TEXT NOT NULL,
+             generation INTEGER NOT NULL,
+             fetched_at_ms INTEGER NOT NULL,
+             PRIMARY KEY (provider, kind)
+         );
+         CREATE TABLE IF NOT EXISTS mix_sections (
+             provider TEXT PRIMARY KEY,
+             provider_name TEXT NOT NULL,
+             position INTEGER NOT NULL,
+             fetched_at_ms INTEGER NOT NULL,
+             payload_json TEXT NOT NULL
+         );",
+    )
+    .map_err(|err| db_err("applying SQLite schema v4 migration", &err))?;
+    tx.pragma_update(None, "user_version", 4_i32)
+        .map_err(|err| db_err("updating SQLite user_version to 4", &err))?;
+    tx.commit()
+        .map_err(|err| db_err("committing schema v4 migration", &err))?;
+    Ok(())
+}
 
 /// Last good mix sections loaded from SQLite alongside the oldest timestamp.
 #[derive(Clone, Debug, Default, PartialEq)]

@@ -9,6 +9,7 @@ use timbre_client_kernel::{
 };
 use timbre_edge_storage::{CURRENT_SCHEMA_VERSION, SqliteStorage};
 
+#[expect(clippy::unwrap_used, reason = "integration test helper")]
 fn temp_dir(label: &str) -> std::path::PathBuf {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -18,7 +19,7 @@ fn temp_dir(label: &str) -> std::path::PathBuf {
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("create temp dir");
+    std::fs::create_dir_all(&dir).unwrap();
     dir
 }
 
@@ -69,13 +70,17 @@ fn v3_database_migrates_to_v4_and_keeps_existing_data() {
 
     let storage = SqliteStorage::open(&dir).unwrap();
     assert_eq!(CURRENT_SCHEMA_VERSION, 4);
-    assert!(
+    assert_eq!(
         storage
             .list_provider_library_items(&server, ProviderCollectionKind::SavedAlbums)
             .unwrap()
-            .is_empty()
+            .len(),
+        0
     );
-    assert!(storage.load_mix_sections(&server).unwrap().sections.is_empty());
+    assert_eq!(
+        storage.load_mix_sections(&server).unwrap().sections.len(),
+        0
+    );
 
     let conn = Connection::open(&db_path).unwrap();
     let version: i32 = conn
@@ -184,57 +189,35 @@ fn interrupted_pass_keeps_old_rows_and_complete_pass_sweeps_removed_items() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[expect(clippy::unwrap_used, reason = "integration test helper")]
+fn seed_saved_album(storage: &SqliteStorage, server: &ServerId, provider: &str, id: &str) {
+    let kind = ProviderCollectionKind::SavedAlbums;
+    let generation = storage
+        .begin_provider_library_generation(server, provider, kind)
+        .unwrap();
+    storage
+        .put_provider_library_page(
+            server,
+            provider,
+            kind,
+            generation,
+            0,
+            &[item(id, EntityKind::Album, "Album")],
+        )
+        .unwrap();
+    storage
+        .commit_provider_library_generation(server, provider, kind, generation, 1000)
+        .unwrap();
+}
+
 #[test]
 fn mix_sections_replace_only_ok_and_unlink_clears_single_provider() {
     let dir = temp_dir("unlink");
     let server = ServerId::new("srv_unlink").unwrap();
     let storage = SqliteStorage::open(&dir).unwrap();
 
-    let g_ym = storage
-        .begin_provider_library_generation(&server, "yandex", ProviderCollectionKind::SavedAlbums)
-        .unwrap();
-    storage
-        .put_provider_library_page(
-            &server,
-            "yandex",
-            ProviderCollectionKind::SavedAlbums,
-            g_ym,
-            0,
-            &[item("yandex~al.1", EntityKind::Album, "YM Album")],
-        )
-        .unwrap();
-    storage
-        .commit_provider_library_generation(
-            &server,
-            "yandex",
-            ProviderCollectionKind::SavedAlbums,
-            g_ym,
-            1000,
-        )
-        .unwrap();
-
-    let g_td = storage
-        .begin_provider_library_generation(&server, "tidal", ProviderCollectionKind::SavedAlbums)
-        .unwrap();
-    storage
-        .put_provider_library_page(
-            &server,
-            "tidal",
-            ProviderCollectionKind::SavedAlbums,
-            g_td,
-            0,
-            &[item("tidal~al.1", EntityKind::Album, "Tidal Album")],
-        )
-        .unwrap();
-    storage
-        .commit_provider_library_generation(
-            &server,
-            "tidal",
-            ProviderCollectionKind::SavedAlbums,
-            g_td,
-            1000,
-        )
-        .unwrap();
+    seed_saved_album(&storage, &server, "yandex", "yandex~al.1");
+    seed_saved_album(&storage, &server, "tidal", "tidal~al.1");
 
     storage
         .store_mix_sections(

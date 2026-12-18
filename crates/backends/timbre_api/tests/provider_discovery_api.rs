@@ -247,7 +247,7 @@ fn mix_feed_parses_sections_drops_unknown_mix_and_defaults_unknown_state() {
     assert_eq!(sections[1].provider, "tidal");
     assert_eq!(sections[1].state, MixSectionState::TimedOut);
     assert_eq!(sections[1].error.as_deref(), Some("timeout"));
-    assert!(sections[1].mixes.is_empty());
+    assert_eq!(sections[1].mixes.len(), 0);
 
     assert_eq!(sections[2].provider, "spotify");
     assert_eq!(sections[2].state, MixSectionState::Failed);
