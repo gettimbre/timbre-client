@@ -6,14 +6,26 @@ use crate::scale::px;
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, App, Div, ElementId, Hsla, MouseButton, Stateful, div, prelude::*};
 use timbre_client_core::auth_flows::{TextSpan, is_safe_link, link_label, split_links};
+use timbre_edge_auth::open_in_browser;
 
 const INLINE_LABEL_CHARS: usize = 64;
 
-/// Open `url` in the default browser when it is a safe http(s) link.
+/// Whether the Apple Music app for Windows registers itself for `url`.
+pub(crate) fn is_claimed_by_app(url: &str) -> bool {
+    url.strip_prefix("https://music.apple.com")
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?', '#']))
+}
+
+/// Open `url` in the default browser when it is a safe http(s) link. A link
+/// that an installed app would take goes to Edge or Chrome directly.
 pub(crate) fn open_link(url: &str, cx: &mut App) {
-    if is_safe_link(url) {
-        cx.open_url(url);
+    if !is_safe_link(url) {
+        return;
     }
+    if cfg!(windows) && is_claimed_by_app(url) && open_in_browser(url) {
+        return;
+    }
+    cx.open_url(url);
 }
 
 /// Make `button` open `url`, keeping the click away from its ancestors.
@@ -158,4 +170,17 @@ pub(crate) fn linked_text(
         row = row.child(glued);
     }
     row.into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_claimed_by_app;
+
+    #[test]
+    fn only_the_apple_music_host_is_claimed() {
+        assert!(is_claimed_by_app("https://music.apple.com"));
+        assert!(is_claimed_by_app("https://music.apple.com/us/login"));
+        assert!(!is_claimed_by_app("https://music.apple.com.example.org/"));
+        assert!(!is_claimed_by_app("https://soundcloud.com/"));
+    }
 }

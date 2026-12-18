@@ -17,7 +17,10 @@ pub use types::{
     ArtworkAsset, ConnectParams, ConnectedSession, FavoritesSnapshot, PlayTrackOutcome,
     SavedServer, SyncSummary, UiPrefs, derive_server_id,
 };
-pub use updates::{ServerUpdateLine, UpdateHost, UpdateStatus, server_update_lines};
+pub use updates::{
+    LOCAL_SERVER_ID, ServerUpdateLine, UpdateHost, UpdateStatus, server_update_lines,
+    visible_server_lines,
+};
 
 use crate::failures::LOCAL_UNSUPPORTED;
 use std::sync::Arc;

@@ -8,7 +8,7 @@ use timbre_client_kernel::{
     AudioFormat, EntityMetadata, Loudness, LyricsLine, LyricsTrack, PreviewInfo,
 };
 use timbre_ui_gpui::app::state::format_meta::{
-    format_preview_note, format_stream_quality, remote_track_detail_lines,
+    format_preview_note, format_stream_quality, plays_preview, remote_track_detail_lines,
 };
 use timbre_ui_gpui::lyrics_element::lyrics_intro_alpha;
 use timbre_ui_gpui::views::pick_lyrics_track;
@@ -74,6 +74,25 @@ fn preview_and_rich_metadata_read_as_detail_lines() {
         Some("AAC 256 kbps")
     );
     assert_eq!(format_preview_note(&lossy, 30_000), None);
+    assert!(!plays_preview(&lossy, 30_000, false));
+}
+
+#[test]
+fn the_preview_label_goes_away_once_the_full_track_plays() {
+    let with_full = |full_duration_ms| EntityMetadata {
+        preview: Some(PreviewInfo {
+            is_preview: true,
+            full_duration_ms,
+        }),
+        ..EntityMetadata::default()
+    };
+    assert!(plays_preview(&with_full(Some(214_000)), 30_000, false));
+    assert!(plays_preview(&with_full(None), 30_000, false));
+    // Resolved to another source.
+    assert!(!plays_preview(&with_full(Some(214_000)), 30_000, true));
+    // Full length, whatever the catalog flag says.
+    assert!(!plays_preview(&with_full(Some(188_000)), 188_000, false));
+    assert!(!plays_preview(&with_full(None), 188_000, false));
 }
 
 #[test]

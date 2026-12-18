@@ -340,11 +340,12 @@ fn render_saved_servers(
             .trim_start_matches("http://")
             .trim_end_matches('/')
             .to_owned();
-        let display = if srv.server_id.as_str() == "local" || host_label.is_empty() {
-            srv.name.clone()
-        } else {
-            host_label
-        };
+        let display =
+            if srv.server_id.as_str() == crate::host::LOCAL_SERVER_ID || host_label.is_empty() {
+                srv.name.clone()
+            } else {
+                host_label
+            };
 
         chips = chips.child(
             div()

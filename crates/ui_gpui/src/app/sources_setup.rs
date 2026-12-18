@@ -12,7 +12,25 @@ use crate::scale::px;
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, FontWeight, Hsla, div, hsla, prelude::*};
 use timbre_client_core::auth_flows::{SetupBadge, group_fields};
-use timbre_client_kernel::{ConfigField, ConfigRequirement, ProviderStatus};
+use timbre_client_kernel::{ConfigField, ConfigRequirement, ProviderHealth, ProviderStatus};
+
+/// Whether the health pill adds anything to the setup badge. A source that is
+/// ready or connected has finished starting, whatever the last probe said.
+pub(crate) const fn shows_health_pill(badge: &SetupBadge, health: ProviderHealth) -> bool {
+    match health {
+        ProviderHealth::Degraded => true,
+        ProviderHealth::Starting => !matches!(badge, SetupBadge::Ready | SetupBadge::Connected(_)),
+        _ => false,
+    }
+}
+
+/// `v1.2.3`, or `None` when the server does not know the version.
+pub(crate) fn version_label(raw: &str) -> Option<String> {
+    let version = raw.trim().trim_start_matches(['v', 'V']);
+    version
+        .starts_with(|c: char| c.is_ascii_digit())
+        .then(|| format!("v{version}"))
+}
 
 pub(crate) fn setup_badge_pill(badge: &SetupBadge, tokens: &ThemeTokens) -> AnyElement {
     let amber = hsla(0.11, 0.85, 0.56, 1.0);
@@ -337,4 +355,35 @@ pub(crate) fn inline_note(
             tokens,
         ))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{shows_health_pill, version_label};
+    use timbre_client_core::auth_flows::SetupBadge;
+    use timbre_client_kernel::ProviderHealth;
+
+    #[test]
+    fn unknown_versions_are_not_shown() {
+        for raw in ["", "  ", "unknown", "vunknown", "dev", "-"] {
+            assert_eq!(version_label(raw), None, "{raw:?}");
+        }
+        assert_eq!(version_label("0.1.6").as_deref(), Some("v0.1.6"));
+        assert_eq!(version_label(" v0.1.6").as_deref(), Some("v0.1.6"));
+    }
+
+    #[test]
+    fn starting_is_hidden_once_the_source_is_usable() {
+        let starting = ProviderHealth::Starting;
+        assert!(!shows_health_pill(&SetupBadge::Ready, starting));
+        assert!(shows_health_pill(&SetupBadge::NeedsSetup, starting));
+        assert!(!shows_health_pill(
+            &SetupBadge::Ready,
+            ProviderHealth::Ready
+        ));
+        assert!(shows_health_pill(
+            &SetupBadge::Ready,
+            ProviderHealth::Degraded
+        ));
+    }
 }

@@ -52,6 +52,22 @@ pub fn release_type_badge(album_type: Option<&str>) -> Option<&'static str> {
     }
 }
 
+/// Longest clip a provider serves as a preview when the full length is unknown.
+const MAX_PREVIEW_MS: u64 = 90_000;
+
+/// Whether audio of `playable_ms` is a preview of the item described by `meta`.
+pub fn plays_preview(meta: &EntityMetadata, playable_ms: u64, other_source: bool) -> bool {
+    let Some(preview) = meta.preview.filter(|p| p.is_preview) else {
+        return false;
+    };
+    !other_source
+        && preview
+            .full_duration_ms
+            .map_or(playable_ms <= MAX_PREVIEW_MS, |full| {
+                playable_ms.saturating_add(2_000) < full
+            })
+}
+
 /// `30s preview of 3:34` for preview-only tracks; `playable_ms` is the preview length.
 pub fn format_preview_note(meta: &EntityMetadata, playable_ms: u64) -> Option<String> {
     let preview = meta.preview.filter(|p| p.is_preview)?;

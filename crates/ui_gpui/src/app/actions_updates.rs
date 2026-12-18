@@ -2,7 +2,7 @@
 //! admin server-update block. Host calls run on the background executor.
 
 use crate::app::TimbreApp;
-use crate::host::{AppHost, ServerUpdateLine, UpdateStatus, server_update_lines};
+use crate::host::{AppHost, ServerUpdateLine, UpdateStatus, visible_server_lines};
 use gpui::{ClipboardItem, Context};
 use std::sync::Arc;
 use timbre_client_kernel::Fallible;
@@ -92,15 +92,21 @@ impl TimbreApp {
 
     /// Fetch the admin server block; quietly empty for non-admins and old servers.
     pub(crate) fn refresh_server_updates(&mut self, cx: &mut Context<Self>) {
-        if self.state.connection.offline_mode || self.state.connection.connected_server.is_none() {
+        let connection = &self.state.connection;
+        let Some(server) = connection
+            .connected_server
+            .as_ref()
+            .filter(|_| !connection.offline_mode)
+        else {
             self.updates.server_lines.clear();
             return;
-        }
+        };
+        let server_id = server.server_id.clone();
         self.spawn_scoped(
             |host| host.server_update_status(),
-            |app, res, cx| {
+            move |app, res, cx| {
                 app.updates.server_lines = match res {
-                    Ok(Some(status)) => server_update_lines(&status),
+                    Ok(Some(status)) => visible_server_lines(server_id.as_str(), &status),
                     Ok(None) | Err(_) => Vec::new(),
                 };
                 cx.notify();

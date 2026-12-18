@@ -6,6 +6,9 @@ use timbre_client_kernel::{
 };
 use timbre_edge_update::is_newer;
 
+/// Server id of the sidecar this app runs itself.
+pub const LOCAL_SERVER_ID: &str = "local";
+
 /// What the Settings pane and banner know about desktop updates.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UpdateStatus {
@@ -90,6 +93,15 @@ pub fn server_update_lines(status: &ServerUpdateStatus) -> Vec<ServerUpdateLine>
     lines
 }
 
+/// Lines shown while connected to `server_id`. The local sidecar is updated
+/// together with the app, so a command for it would only mislead.
+pub fn visible_server_lines(server_id: &str, status: &ServerUpdateStatus) -> Vec<ServerUpdateLine> {
+    if server_id == LOCAL_SERVER_ID {
+        return Vec::new();
+    }
+    server_update_lines(status)
+}
+
 /// Update operations layered onto [`super::AppHost`]; the defaults describe
 /// a host without self-update.
 pub trait UpdateHost: Send + Sync {
@@ -146,7 +158,7 @@ pub trait UpdateHost: Send + Sync {
 
 #[cfg(test)]
 mod tests {
-    use super::{UpdateStatus, server_update_lines};
+    use super::{UpdateStatus, server_update_lines, visible_server_lines};
     use timbre_client_kernel::{ComponentVersions, ServerInstall, ServerUpdateStatus};
 
     fn versions(current: &str, latest: Option<&str>) -> ComponentVersions {
@@ -186,6 +198,8 @@ mod tests {
         let lines = server_update_lines(&status);
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].label, "Server");
+        assert_eq!(visible_server_lines("home-1a2b", &status).len(), 1);
+        assert_eq!(visible_server_lines("local", &status), Vec::new());
         assert_eq!(
             lines[0].command,
             "docker compose pull && docker compose up -d"

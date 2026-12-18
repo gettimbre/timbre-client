@@ -7,7 +7,9 @@ use crate::app::TimbreApp;
 use crate::app::ellipsis::EllipsisExt;
 use crate::app::motion::{LOADING_HINT_DELAY, motion_wrap_flow};
 use crate::app::sources_link::{provider_account_summary, provider_health_pill};
-use crate::app::sources_setup::{setup_badge_pill, source_capabilities_line};
+use crate::app::sources_setup::{
+    setup_badge_pill, shows_health_pill, source_capabilities_line, version_label,
+};
 use crate::app::sources_setup_card::has_wizard;
 use crate::app::state::remote::provider_personal_wave_ready;
 use crate::app::surface::{SCROLL_END_PAD_PX, card_page_header};
@@ -138,19 +140,14 @@ impl TimbreApp {
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let health_pill = if matches!(
-            provider.health,
-            ProviderHealth::Starting | ProviderHealth::Degraded
-        ) {
-            div()
-                .flex()
-                .gap(px(6.0))
-                .child(setup_badge_pill(&SetupBadge::of(provider), tokens))
-                .child(provider_health_pill(provider.health, tokens))
-                .into_any_element()
-        } else {
-            setup_badge_pill(&SetupBadge::of(provider), tokens)
-        };
+        let badge = SetupBadge::of(provider);
+        let health_pill = div()
+            .flex()
+            .gap(px(6.0))
+            .child(setup_badge_pill(&badge, tokens))
+            .when(shows_health_pill(&badge, provider.health), |row| {
+                row.child(provider_health_pill(provider.health, tokens))
+            });
         let card_note = self.setup_card_note(provider, tokens);
         let account_line = provider_account_summary(provider);
         let full_account = provider
@@ -199,12 +196,12 @@ impl TimbreApp {
                                     .child(provider.display_name.clone()),
                             )
                             .child(health_pill)
-                            .when(!provider.version.is_empty(), |row| {
+                            .when_some(version_label(&provider.version), |row, version| {
                                 row.child(
                                     with_tnum(
                                         div().text_size(px(11.0)).text_color(tokens.ink_faint),
                                     )
-                                    .child(format!("v{}", provider.version)),
+                                    .child(version),
                                 )
                             }),
                     )

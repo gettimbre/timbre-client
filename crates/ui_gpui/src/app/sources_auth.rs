@@ -2,6 +2,7 @@
 //! and login-window flows, plus the paste step.
 
 use crate::app::TimbreApp;
+use crate::app::sources_auth_link::login_link_row;
 use crate::app::sources_setup::inline_note;
 use crate::app::state::sources_setup::{AuthFlow, AuthFlowKind};
 use crate::app::widgets::{
@@ -162,7 +163,7 @@ impl TimbreApp {
                     "A sign-in window is open. Sign in there; it closes by itself when Timbre has what it needs.",
                     tokens,
                 ))
-                .child(url_link("auth-window-url", login_url, 12.0, tokens))
+                .child(login_link_row(login_url, false, copied, tokens, cx))
                 .when(!instructions.is_empty(), |d| {
                     d.child(linked_text("auth-instr", instructions, 12.5, tokens.ink_secondary, tokens))
                 })
@@ -173,28 +174,11 @@ impl TimbreApp {
                 login_url,
                 instructions,
             } => {
-                let url = login_url.clone();
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(10.0))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(px(10.0))
-                            .child(
-                                opens_link(secondary_icon_button(
-                                    "auth-browser",
-                                    Icon::ArrowRight,
-                                    "Open in Browser",
-                                    false,
-                                    tokens,
-                                ), &url),
-                            )
-                            .child(url_link("auth-login-url", login_url, 12.0, tokens)),
-                    )
+                    .child(login_link_row(login_url, true, copied, tokens, cx))
                     .when(!instructions.is_empty(), |d| {
                         d.child(linked_text("auth-instr", instructions, 12.5, tokens.ink_secondary, tokens))
                     })

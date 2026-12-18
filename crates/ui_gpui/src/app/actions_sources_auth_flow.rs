@@ -76,6 +76,13 @@ impl TimbreApp {
             flow.copied_until = Some(Instant::now() + Duration::from_millis(1_500));
         }
         cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(1_550))
+                .await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
     }
 
     pub(crate) fn current_flow_provider(&self, cancel: &Arc<AtomicBool>) -> Option<String> {

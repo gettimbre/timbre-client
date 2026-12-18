@@ -3,15 +3,15 @@
 //! loudness, genres, and the related / wave / station feedback controls.
 
 use crate::app::TimbreApp;
-use crate::app::state::format_meta::remote_track_detail_lines;
+use crate::app::state::format_meta::{plays_preview, remote_track_detail_lines};
 use crate::app::state::remote::{RemotePage, RemoteRef};
 use crate::app::widgets::render_meta_chip;
 use crate::icons::{Icon, icon};
 use crate::scale::px;
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*};
-use timbre_client_kernel::EntityKind;
 use timbre_client_kernel::model_federation::capability;
+use timbre_client_kernel::{EntityKind, Track};
 
 const MAX_GENRE_CHIPS: usize = 4;
 
@@ -41,6 +41,22 @@ fn text_action(
 }
 
 impl TimbreApp {
+    /// Whether the playing audio is a truncated preview. The catalog flag belongs
+    /// to the requested source, so it stops counting once another one plays.
+    pub(crate) fn active_track_is_preview(&self, track: &Track) -> bool {
+        self.state
+            .sources
+            .entities_by_id
+            .get(track.id.as_str())
+            .is_some_and(|entity| {
+                plays_preview(
+                    &entity.meta,
+                    track.duration_ms,
+                    self.active_source_pill(track).is_some(),
+                )
+            })
+    }
+
     /// Remote details block under the Expand title; `None` for local tracks.
     pub(crate) fn render_expand_remote_extras(
         &mut self,
@@ -56,10 +72,17 @@ impl TimbreApp {
             track.title.clone(),
             track.duration_ms,
         );
+        let preview = self.active_track_is_preview(track);
         let feedback = self.render_station_feedback(1, tokens, cx);
         let sources = &self.state.sources;
         let meta = sources.entities_by_id.get(&track_id).map(|e| &e.meta);
-        let lines = meta.map_or_else(Vec::new, |m| remote_track_detail_lines(m, playable_ms));
+        let lines = meta.map_or_else(Vec::new, |m| {
+            let mut shown = m.clone();
+            if !preview {
+                shown.preview = None;
+            }
+            remote_track_detail_lines(&shown, playable_ms)
+        });
         let genres: Vec<SharedString> = meta.map_or_else(Vec::new, |m| {
             m.genres
                 .iter()

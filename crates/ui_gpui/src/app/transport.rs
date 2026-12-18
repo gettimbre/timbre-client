@@ -61,7 +61,7 @@ impl TimbreApp {
         let cover_img = self.focal_cover_image(track.cover_art_id.as_ref(), ArtSize::Mini, cx);
         let fav = self.state.catalog.is_track_favorite(&track.id);
         let tid = track.id.clone();
-        let preview = self.state.sources.is_preview_only(&track.id);
+        let preview = self.active_track_is_preview(track);
         let source_pill = self.active_source_pill(track);
         let subtitle_row = render_transport_subtitle(track, &self.state.sources, tokens, cx);
         let expand_tip = if self.state.expand_open {

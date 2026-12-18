@@ -92,6 +92,7 @@ mod sidebar_nav;
 mod sidebar_pinned;
 mod sources;
 mod sources_auth;
+mod sources_auth_link;
 mod sources_collections;
 mod sources_library;
 mod sources_link;
