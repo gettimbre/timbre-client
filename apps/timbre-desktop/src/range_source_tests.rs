@@ -69,22 +69,19 @@ fn stalled_range_read_aborts_promptly_on_cancel_token() {
     );
 }
 
-#[test]
-fn short_full_body_answer_fails_instead_of_ending_the_track() {
-    use std::io::{Read, Write};
+/// Read 64 bytes at `offset` of a 1 MiB track from a server that gives
+/// `head` and 1000 bytes of body to every request.
+fn read_short_answer(head: &'static str, offset: u64) -> std::io::Result<usize> {
+    use std::io::Read;
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock listener");
     let addr = listener.local_addr().expect("local addr");
-    let server_thread = std::thread::spawn(move || {
-        if let Ok((mut stream, _)) = listener.accept() {
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
             let mut req = [0_u8; 4096];
             let _ = stream.read(&mut req);
-            let body = vec![7_u8; 1000];
-            let head = format!(
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            );
+            let head = format!("{head}\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n");
             let _ = stream.write_all(head.as_bytes());
-            let _ = stream.write_all(&body);
+            let _ = stream.write_all(&[7_u8; 1000]);
         }
     });
 
@@ -103,11 +100,20 @@ fn short_full_body_answer_fails_instead_of_ending_the_track() {
         Arc::new(NoopLogger),
     );
     let token = AbortToken::new(Arc::new(AtomicU64::new(1)), 1);
-    let mut buf = [0_u8; 64];
-    let res = src.read_at(300 * 1024, &mut buf, &token);
-    let _ = server_thread.join();
+    src.read_at(offset, &mut [0_u8; 64], &token)
+}
 
-    let err = res.expect_err("a body that does not cover the range must not read as EOF");
+#[test]
+fn short_full_body_answer_fails_instead_of_ending_the_track() {
+    let err = read_short_answer("HTTP/1.1 200 OK", 300 * 1024)
+        .expect_err("a body that does not cover the range must not read as EOF");
+    assert_eq!(err.kind(), ErrorKind::InvalidData);
+}
+
+#[test]
+fn short_partial_answer_is_not_cached_as_a_whole_chunk() {
+    let head = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-999/1048576";
+    let err = read_short_answer(head, 0).expect_err("1000 bytes are not the whole chunk");
     assert_eq!(err.kind(), ErrorKind::InvalidData);
 }
 

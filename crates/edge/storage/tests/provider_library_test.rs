@@ -1,4 +1,4 @@
-//! Integration tests for schema v4 migration, generational provider library
+//! Integration tests for schema migration to v5, generational provider library
 //! caching, mix section persistence, and per-provider unlink cleanup.
 
 use rusqlite::Connection;
@@ -47,7 +47,7 @@ fn item(id: &str, kind: EntityKind, title: &str) -> ProviderItem {
 }
 
 #[test]
-fn v3_database_migrates_to_v4_and_keeps_existing_data() {
+fn v3_database_migrates_to_v5_and_keeps_existing_data() {
     let dir = temp_dir("v3_migrate");
     let server = ServerId::new("srv_main").unwrap();
     let profile_dir = dir.join("profiles").join("srv_main");
@@ -69,7 +69,7 @@ fn v3_database_migrates_to_v4_and_keeps_existing_data() {
     }
 
     let storage = SqliteStorage::open(&dir).unwrap();
-    assert_eq!(CURRENT_SCHEMA_VERSION, 4);
+    assert_eq!(CURRENT_SCHEMA_VERSION, 5);
     assert_eq!(
         storage
             .list_provider_library_items(&server, ProviderCollectionKind::SavedAlbums)
@@ -86,7 +86,7 @@ fn v3_database_migrates_to_v4_and_keeps_existing_data() {
     let version: i32 = conn
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 4);
+    assert_eq!(version, 5);
     let artist_name: String = conn
         .query_row("SELECT name FROM artists WHERE id = 'ar-1'", [], |r| {
             r.get(0)
@@ -133,7 +133,6 @@ fn interrupted_pass_keeps_old_rows_and_complete_pass_sweeps_removed_items() {
         .unwrap();
 
     // Start a second pass that updates t.2 and adds t.3, then abort before commit.
-    // Both old rows (t.1 and t.2) must remain visible.
     let gen2 = storage
         .begin_provider_library_generation(&server, "tidal", kind)
         .unwrap();
@@ -146,23 +145,26 @@ fn interrupted_pass_keeps_old_rows_and_complete_pass_sweeps_removed_items() {
             gen2,
             0,
             &[
-                item("tidal~t.2", EntityKind::Track, "Two"),
+                item("tidal~t.2", EntityKind::Track, "Two Renamed"),
                 item("tidal~t.3", EntityKind::Track, "Three"),
             ],
         )
         .unwrap();
 
-    let visible: Vec<String> = storage
+    let visible: Vec<(String, String)> = storage
         .list_provider_library_items(&server, kind)
         .unwrap()
         .into_iter()
-        .map(|i| i.id)
+        .map(|i| (i.id, i.title))
         .collect();
-    assert!(visible.contains(&"tidal~t.1".to_owned()));
-    assert!(visible.contains(&"tidal~t.2".to_owned()));
+    let row = |id: &str, title: &str| (id.to_owned(), title.to_owned());
+    assert_eq!(
+        visible,
+        [row("tidal~t.1", "One"), row("tidal~t.2", "Two")],
+        "an unfinished pass must not show"
+    );
 
-    // Wait: note that row `t.1` is still in gen1; a complete gen3 without `t.1`
-    // must replace it and sweep `t.1`, `t.2`, and the uncommitted `t.3`.
+    // A complete gen3 without `t.1` must sweep it and the uncommitted `t.3`.
     let gen3 = storage
         .begin_provider_library_generation(&server, "tidal", kind)
         .unwrap();

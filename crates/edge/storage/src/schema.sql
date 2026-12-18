@@ -184,6 +184,16 @@ CREATE TABLE IF NOT EXISTS provider_library (
 
 CREATE INDEX IF NOT EXISTS idx_provider_library_kind ON provider_library(kind, provider, position);
 
+CREATE TABLE IF NOT EXISTS provider_library_staging (
+    provider TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    generation INTEGER NOT NULL,
+    payload_json TEXT NOT NULL,
+    PRIMARY KEY (provider, kind, id)
+);
+
 CREATE TABLE IF NOT EXISTS provider_library_state (
     provider TEXT NOT NULL,
     kind TEXT NOT NULL,

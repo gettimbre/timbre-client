@@ -259,7 +259,19 @@ impl HttpRangeMediaSource {
                 "mismatched HTTP 206 range start",
             ));
         } else {
-            self.insert_chunk(chunk_idx, fetched.data, fetched.etag);
+            // A short chunk would read as EOF at its end for as long as it
+            // stays cached. Decoders take `UnexpectedEof` for the end too.
+            let want =
+                usize::try_from(chunk_end.saturating_add(1) - chunk_start).unwrap_or(usize::MAX);
+            let mut data = fetched.data;
+            if data.len() < want {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "range body ended early",
+                ));
+            }
+            data.truncate(want);
+            self.insert_chunk(chunk_idx, data, fetched.etag);
         }
         Ok(())
     }

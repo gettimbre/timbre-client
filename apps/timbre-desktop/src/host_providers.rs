@@ -77,8 +77,9 @@ impl ProviderHost for DesktopHost {
         provider: &str,
         completion: &LinkCompletion,
     ) -> Fallible<ProviderStatus> {
-        let (_, backend) = self.require_online_backend()?;
+        let (server_id, backend) = self.require_online_backend()?;
         let status = backend.complete_provider_link(provider, completion)?;
+        self.account_epochs.account_changed(&server_id, provider);
         self.spawn_single_provider_library_sync(&status);
         Ok(status)
     }
@@ -122,9 +123,10 @@ impl ProviderHost for DesktopHost {
         provider: &str,
         completion: &LinkCompletion,
     ) -> Fallible<LinkPoll> {
-        let (_, backend) = self.require_online_backend()?;
+        let (server_id, backend) = self.require_online_backend()?;
         let poll = backend.poll_provider_auth(provider, completion)?;
         if let LinkPoll::Linked(status) = &poll {
+            self.account_epochs.account_changed(&server_id, provider);
             self.spawn_single_provider_library_sync(status);
         }
         Ok(poll)
@@ -133,9 +135,7 @@ impl ProviderHost for DesktopHost {
     fn unlink_provider(&self, provider: &str) -> Fallible {
         let (server_id, backend) = self.require_online_backend()?;
         backend.unlink_provider(provider)?;
-        self.library_syncs.cancel(&server_id, provider);
-        let _ = self.storage.delete_provider_data(&server_id, provider);
-        self.library_syncs.rows_changed();
+        self.forget_provider_account(&server_id, provider);
         Ok(())
     }
 

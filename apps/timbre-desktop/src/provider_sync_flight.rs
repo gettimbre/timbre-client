@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use timbre_client_kernel::ServerId;
 
 #[derive(Default)]
@@ -30,25 +30,33 @@ impl LibrarySyncs {
         self.revision.fetch_add(1, Ordering::AcqRel);
     }
 
-    /// Claim the provider; `false` when a pass is already running.
-    pub(crate) fn begin(&self, server: &ServerId, provider: &str) -> bool {
+    /// Claim the provider; `None` when a pass is already running.
+    pub(crate) fn begin(self: &Arc<Self>, server: &ServerId, provider: &str) -> Option<SyncClaim> {
         let mut passes = self.lock();
         let key = (server.clone(), provider.to_owned());
         if passes.contains_key(&key) {
-            return false;
+            return None;
         }
-        passes.insert(key, Pass::default());
-        true
+        passes.insert(key.clone(), Pass::default());
+        Some(SyncClaim {
+            syncs: Arc::clone(self),
+            key,
+            held: true,
+        })
     }
 
     /// Claim the provider for a newly linked account. A running pass belongs
     /// to the previous one, so it is cancelled and its worker starts over.
-    pub(crate) fn begin_for_new_account(&self, server: &ServerId, provider: &str) -> bool {
-        if self.begin(server, provider) {
-            return true;
+    pub(crate) fn begin_for_new_account(
+        self: &Arc<Self>,
+        server: &ServerId,
+        provider: &str,
+    ) -> Option<SyncClaim> {
+        let claim = self.begin(server, provider);
+        if claim.is_none() {
+            self.mark(server, provider, true);
         }
-        self.mark(server, provider, true);
-        false
+        claim
     }
 
     pub(crate) fn cancel(&self, server: &ServerId, provider: &str) {
@@ -59,18 +67,6 @@ impl LibrarySyncs {
         self.lock()
             .get(&(server.clone(), provider.to_owned()))
             .is_some_and(|p| p.cancelled)
-    }
-
-    /// End the pass. `true` keeps the claim: the worker has to run again for
-    /// the account that was linked meanwhile.
-    pub(crate) fn finish(&self, server: &ServerId, provider: &str) -> bool {
-        let mut passes = self.lock();
-        let key = (server.clone(), provider.to_owned());
-        let rerun = passes.remove(&key).is_some_and(|p| p.rerun);
-        if rerun {
-            passes.insert(key, Pass::default());
-        }
-        rerun
     }
 
     fn mark(&self, server: &ServerId, provider: &str, rerun: bool) {
@@ -85,27 +81,84 @@ impl LibrarySyncs {
     }
 }
 
+/// Ownership of one provider's pass. Dropping it frees the provider, so a
+/// worker that panics or never starts does not block later passes.
+pub(crate) struct SyncClaim {
+    syncs: Arc<LibrarySyncs>,
+    key: (ServerId, String),
+    held: bool,
+}
+
+impl SyncClaim {
+    pub(crate) fn provider(&self) -> &str {
+        &self.key.1
+    }
+
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.syncs.is_cancelled(&self.key.0, &self.key.1)
+    }
+
+    /// End the pass. The claim comes back when the worker has to run again
+    /// for the account that was linked meanwhile.
+    pub(crate) fn finish(mut self) -> Option<Self> {
+        {
+            let mut passes = self.syncs.lock();
+            if let Some(pass) = passes.get_mut(&self.key)
+                && pass.rerun
+            {
+                *pass = Pass::default();
+            } else {
+                passes.remove(&self.key);
+                self.held = false;
+            }
+        }
+        self.held.then_some(self)
+    }
+}
+
+impl Drop for SyncClaim {
+    fn drop(&mut self) {
+        if self.held {
+            self.syncs.lock().remove(&self.key);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn second_pass_waits_and_account_changes_discard_the_running_one() {
-        let syncs = LibrarySyncs::default();
+        let syncs = Arc::new(LibrarySyncs::default());
         let server = ServerId::new("srv_flight").unwrap();
-        assert!(syncs.begin(&server, "tidal"));
-        assert!(!syncs.begin(&server, "tidal"));
-        assert!(syncs.begin(&server, "yandex"));
+        let tidal = syncs.begin(&server, "tidal").unwrap();
+        assert!(syncs.begin(&server, "tidal").is_none());
+        let yandex = syncs.begin(&server, "yandex").unwrap();
 
         syncs.cancel(&server, "tidal");
-        assert!(syncs.is_cancelled(&server, "tidal"));
-        assert!(!syncs.is_cancelled(&server, "yandex"));
+        assert!(tidal.is_cancelled());
+        assert!(!yandex.is_cancelled());
         // Linked again while the old pass is still winding down.
-        assert!(!syncs.begin_for_new_account(&server, "tidal"));
-        assert!(syncs.finish(&server, "tidal"));
-        assert!(!syncs.is_cancelled(&server, "tidal"));
-        assert!(!syncs.begin(&server, "tidal"));
-        assert!(!syncs.finish(&server, "tidal"));
-        assert!(syncs.begin(&server, "tidal"));
+        assert!(syncs.begin_for_new_account(&server, "tidal").is_none());
+        let tidal = tidal.finish().expect("runs again for the new account");
+        assert!(!tidal.is_cancelled());
+        assert!(syncs.begin(&server, "tidal").is_none());
+        assert!(tidal.finish().is_none());
+        assert!(syncs.begin(&server, "tidal").is_some());
+    }
+
+    #[test]
+    fn a_worker_that_dies_with_a_rerun_pending_frees_the_provider() {
+        let syncs = Arc::new(LibrarySyncs::default());
+        let server = ServerId::new("srv_flight").unwrap();
+        let claim = syncs.begin(&server, "tidal").unwrap();
+        assert!(syncs.begin_for_new_account(&server, "tidal").is_none());
+        let worker = std::thread::spawn(move || {
+            let _claim = claim;
+            panic!("worker died");
+        });
+        assert!(worker.join().is_err());
+        assert!(syncs.begin(&server, "tidal").is_some());
     }
 }

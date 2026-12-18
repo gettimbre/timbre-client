@@ -244,7 +244,7 @@ impl AppHost for DesktopHost {
             guard.engine.play();
         }
         if self.active_output_device().is_none() {
-            self.spawn_reopen_default_output();
+            self.output_link.spawn_reopen();
         }
     }
 
@@ -356,38 +356,5 @@ impl AppHost for DesktopHost {
 
     fn logger(&self) -> Arc<dyn Logger> {
         Arc::clone(&self.logger)
-    }
-}
-
-pub(crate) fn reopen_default_output_blocking(
-    audio_output: &std::sync::Mutex<Option<timbre_edge_audio_desktop::DesktopAudioOutput>>,
-    audio_engine: &std::sync::Mutex<crate::playback_gate::AudioEngineState>,
-    logger: &dyn Logger,
-) {
-    let mut out_guard = audio_output.lock().unwrap_or_else(PoisonError::into_inner);
-    let Some(output) = out_guard.as_mut() else {
-        return;
-    };
-    if output.has_active_device() {
-        return;
-    }
-    match output.switch_device(None) {
-        Ok(info) => {
-            audio_engine
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .engine
-                .set_output_sample_rate(info.default_sample_rate);
-        }
-        Err(err) => {
-            logger.emit(
-                timbre_client_kernel::Level::Warn,
-                crate::events::log_events::AUDIO_INIT_FAILED,
-                &[(
-                    "error",
-                    timbre_client_kernel::LogValue::log_value(err.public_message.as_str()),
-                )],
-            );
-        }
     }
 }

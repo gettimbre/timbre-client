@@ -13,7 +13,7 @@ use timbre_client_kernel::{
 
 const SCHEMA_SQL: &str = include_str!("schema.sql");
 /// Current SQLite mirror schema version stored in `PRAGMA user_version`.
-pub const CURRENT_SCHEMA_VERSION: i32 = 4;
+pub const CURRENT_SCHEMA_VERSION: i32 = 5;
 /// Maximum allowed byte length for a filesystem-safe server profile id.
 pub const MAX_SERVER_ID_LEN: usize = 64;
 
@@ -327,6 +327,10 @@ fn open_and_migrate(path: &Path) -> Fallible<Connection> {
     if version < 4 {
         crate::provider_library::migrate_to_v4(&mut conn)?;
         version = 4;
+    }
+    if version < 5 {
+        crate::provider_library::migrate_to_v5(&mut conn)?;
+        version = 5;
     }
     debug_assert_eq!(version, CURRENT_SCHEMA_VERSION);
     Ok(conn)

@@ -326,4 +326,4 @@ pub(crate) fn commit_stitched_seek_reload(
 
 #[cfg(test)]
 #[path = "host_seek_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -145,16 +145,15 @@ fn hash_and_stage_part(
     let part_path = blobs_dir.join(safe_temp);
     let (sha256, bytes) = hash_file_sha256(&part_path)?;
     validate_sha256_hex(&sha256)?;
-    if let Some(expected_total) = job.total_bytes
-        && bytes != expected_total
-    {
+    // An empty file would be served as the downloaded track from then on.
+    if bytes == 0 || job.total_bytes.is_some_and(|expected| bytes != expected) {
         return Err(Box::new(
             ClientFailure::new(
                 failures::DOWNLOAD_INCOMPLETE,
                 RecoveryKind::Internal,
                 "Downloaded file length did not match expected total bytes.",
             )
-            .with_detail(format!("actual={bytes} expected={expected_total}")),
+            .with_detail(format!("actual={bytes} expected={:?}", job.total_bytes)),
         ));
     }
     let final_path = blobs_dir.join(format!("{sha256}.blob"));

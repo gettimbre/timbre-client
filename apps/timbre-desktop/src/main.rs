@@ -1,6 +1,7 @@
 //! Desktop binary composition root for Timbre.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod account_epochs;
 mod coalescing;
 mod crash;
 mod events;
@@ -12,6 +13,7 @@ mod host_local;
 mod host_mpris;
 mod host_offline;
 mod host_outbox;
+mod host_output;
 mod host_providers;
 mod host_seek;
 mod host_stream;

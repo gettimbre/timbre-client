@@ -49,6 +49,31 @@ pub(crate) fn migrate_to_v4(conn: &mut Connection) -> Fallible {
     Ok(())
 }
 
+/// Pages of a running pass wait in a table of their own, so an interrupted
+/// pass never shows up as half a library.
+pub(crate) fn migrate_to_v5(conn: &mut Connection) -> Fallible {
+    let tx = conn
+        .transaction()
+        .map_err(|err| db_err("starting schema v5 migration", &err))?;
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS provider_library_staging (
+             provider TEXT NOT NULL,
+             kind TEXT NOT NULL,
+             id TEXT NOT NULL,
+             position INTEGER NOT NULL,
+             generation INTEGER NOT NULL,
+             payload_json TEXT NOT NULL,
+             PRIMARY KEY (provider, kind, id)
+         );",
+    )
+    .map_err(|err| db_err("applying SQLite schema v5 migration", &err))?;
+    tx.pragma_update(None, "user_version", 5_i32)
+        .map_err(|err| db_err("updating SQLite user_version to 5", &err))?;
+    tx.commit()
+        .map_err(|err| db_err("committing schema v5 migration", &err))?;
+    Ok(())
+}
+
 /// Last good mix sections loaded from SQLite alongside the oldest timestamp.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StoredMixFeed {
@@ -84,19 +109,19 @@ impl SqliteStorage {
             .map_err(|err| db_err("reading provider_library_state", &err))?;
         let staged: Option<i64> = conn
             .query_row(
-                "SELECT MAX(generation) FROM provider_library
+                "SELECT MAX(generation) FROM provider_library_staging
                  WHERE provider = ?1 AND kind = ?2",
                 params![provider, kind_str],
                 |row| row.get(0),
             )
             .optional()
-            .map_err(|err| db_err("reading max provider_library generation", &err))?
+            .map_err(|err| db_err("reading staged provider_library generation", &err))?
             .flatten();
         let prev = committed.unwrap_or(0).max(staged.unwrap_or(0));
         Ok(u64::try_from(prev).unwrap_or(0).saturating_add(1))
     }
 
-    /// Upsert one page of `provider_library` rows stamped with `generation`.
+    /// Stage one page of `provider_library` rows stamped with `generation`.
     ///
     /// Rows remain invisible to [`Self::list_provider_library_items`] until
     /// [`Self::commit_provider_library_generation`] finishes the pass.
@@ -126,7 +151,8 @@ impl SqliteStorage {
             let pos = i64::try_from(start_position.saturating_add(offset)).unwrap_or(i64::MAX);
             let payload = encode_provider_item(item)?;
             tx.execute(
-                "INSERT INTO provider_library (provider, kind, id, position, generation, payload_json)
+                "INSERT INTO provider_library_staging
+                   (provider, kind, id, position, generation, payload_json)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT(provider, kind, id) DO UPDATE SET
                    position = excluded.position,
@@ -134,15 +160,15 @@ impl SqliteStorage {
                    payload_json = excluded.payload_json",
                 params![provider, kind_str, item.id, pos, gen_i64, payload],
             )
-            .map_err(|err| db_err("upserting provider_library row", &err))?;
+            .map_err(|err| db_err("staging provider_library row", &err))?;
         }
         tx.commit()
             .map_err(|err| db_err("committing provider_library page tx", &err))?;
         Ok(())
     }
 
-    /// Publish a completed pass for `(provider, kind)` by deleting rows from
-    /// any other generation and updating `provider_library_state` atomically.
+    /// Publish a completed pass for `(provider, kind)`: replace its rows with
+    /// the staged ones and update `provider_library_state` atomically.
     ///
     /// # Errors
     /// Returns a storage error when the transaction fails.
@@ -163,11 +189,24 @@ impl SqliteStorage {
         let gen_i64 = i64::try_from(generation).unwrap_or(i64::MAX);
         let ts = i64::try_from(fetched_at_ms).unwrap_or(i64::MAX);
         tx.execute(
-            "DELETE FROM provider_library
-             WHERE provider = ?1 AND kind = ?2 AND generation != ?3",
+            "DELETE FROM provider_library WHERE provider = ?1 AND kind = ?2",
+            params![provider, kind_str],
+        )
+        .map_err(|err| db_err("clearing replaced provider_library rows", &err))?;
+        tx.execute(
+            "INSERT INTO provider_library
+               (provider, kind, id, position, generation, payload_json)
+             SELECT provider, kind, id, position, generation, payload_json
+             FROM provider_library_staging
+             WHERE provider = ?1 AND kind = ?2 AND generation = ?3",
             params![provider, kind_str, gen_i64],
         )
-        .map_err(|err| db_err("sweeping stale provider_library rows", &err))?;
+        .map_err(|err| db_err("publishing staged provider_library rows", &err))?;
+        tx.execute(
+            "DELETE FROM provider_library_staging WHERE provider = ?1 AND kind = ?2",
+            params![provider, kind_str],
+        )
+        .map_err(|err| db_err("clearing provider_library_staging", &err))?;
         tx.execute(
             "INSERT INTO provider_library_state (provider, kind, generation, fetched_at_ms)
              VALUES (?1, ?2, ?3, ?4)
@@ -182,13 +221,7 @@ impl SqliteStorage {
         Ok(())
     }
 
-    /// Read all cached rows for `kind` across every provider in upstream order.
-    ///
-    /// Does not filter by `provider_library_state.generation`: with
-    /// `PRIMARY KEY (provider, kind, id)`, updating an existing item during a
-    /// pass bumps its `generation` in place, so filtering on the committed
-    /// generation would hide existing items after an interrupted pass. Stale
-    /// rows are swept only when [`Self::commit_provider_library_generation`] runs.
+    /// Read all published rows for `kind` across every provider in upstream order.
     ///
     /// # Errors
     /// Returns a storage error when querying or decoding fails.
@@ -321,6 +354,11 @@ impl SqliteStorage {
                 params![provider],
             )
             .map_err(|err| db_err("deleting provider_library rows", &err))?;
+        tx.execute(
+            "DELETE FROM provider_library_staging WHERE provider = ?1",
+            params![provider],
+        )
+        .map_err(|err| db_err("deleting provider_library_staging rows", &err))?;
         tx.execute(
             "DELETE FROM provider_library_state WHERE provider = ?1",
             params![provider],

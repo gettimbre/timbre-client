@@ -27,7 +27,7 @@ impl Logger for NullLogger {
     fn emit(&self, _: Level, _: LogEvent, _: &[(&str, Value<'_>)]) {}
 }
 
-fn make_wav_pcm16(sample_rate: u32, duration_ms: u64) -> Vec<u8> {
+pub(crate) fn make_wav_pcm16(sample_rate: u32, duration_ms: u64) -> Vec<u8> {
     let frames = usize::try_from((u64::from(sample_rate) * duration_ms) / 1_000).unwrap_or(0);
     let data_bytes = frames * 4;
     let data_u32 = u32::try_from(data_bytes).unwrap_or(0);
@@ -56,7 +56,7 @@ fn make_wav_pcm16(sample_rate: u32, duration_ms: u64) -> Vec<u8> {
     out
 }
 
-fn sample_track() -> Track {
+pub(crate) fn sample_track() -> Track {
     Track {
         id: TrackId::new("trk-seek").expect("track id"),
         title: "Seekable".to_owned(),

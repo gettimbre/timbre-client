@@ -155,7 +155,7 @@ impl DesktopHost {
         if self.active_output_device().is_none() {
             // Reopen the OS default audio device on this background thread if the sink
             // was parked after a disconnect or headless launch.
-            self.try_reopen_default_output();
+            self.output_link.reopen_if_parked();
         }
         let (server_id, backend_opt) = self.active_backend()?;
         let (request, meta) =
