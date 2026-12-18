@@ -19,6 +19,8 @@ mod lyrics_fixtures;
 #[cfg(all(test, feature = "spike", windows))]
 mod lyrics_hwnd_test;
 mod lyrics_input;
+#[cfg(all(test, feature = "spike"))]
+mod lyrics_offset_test;
 pub mod lyrics_paint;
 #[cfg(test)]
 mod player_recovery_test;

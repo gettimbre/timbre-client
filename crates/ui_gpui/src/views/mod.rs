@@ -3,11 +3,12 @@
 
 mod ambient_sphere;
 mod lyrics;
+mod lyrics_offset_bar;
 mod rail;
 mod scrubber_clock;
 
 pub use ambient_sphere::{AmbientView, SphereView};
-pub use lyrics::{LyricsView, empty_lyrics_engine, pick_lyrics_track};
+pub use lyrics::{LyricsOffsetCallback, LyricsView, empty_lyrics_engine, pick_lyrics_track};
 pub(crate) use rail::{DrawerTabProbe, RailView, SidebarNavProbe};
 pub(crate) use scrubber_clock::VolumeSliderView;
 pub use scrubber_clock::{ClockLabelView, ScrubberView};

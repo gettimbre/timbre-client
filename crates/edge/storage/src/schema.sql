@@ -165,3 +165,9 @@ CREATE TABLE IF NOT EXISTS entity_aliases (
     from_id TEXT PRIMARY KEY,
     to_id TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS lyrics_offsets (
+    track_id TEXT PRIMARY KEY,
+    offset_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL
+);

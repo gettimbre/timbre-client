@@ -5,6 +5,7 @@
 pub mod ambient;
 pub mod auth_flows;
 pub mod lyrics;
+mod lyrics_offset;
 pub mod outbox;
 pub mod playback;
 pub mod queue;
@@ -20,8 +21,10 @@ pub mod unified_search;
 
 pub use ambient::{AMBIENT_BYTE_LEN, AMBIENT_HEIGHT, AMBIENT_WIDTH, AmbientField, target_palette};
 pub use lyrics::{
-    DEFAULT_SPRING_DAMPING, DEFAULT_SPRING_STIFFNESS, LyricsEngine, SpringScroll, WordProgress,
-    viewport_edge_alpha,
+    DEFAULT_SPRING_DAMPING, DEFAULT_SPRING_STIFFNESS, LYRICS_OFFSET_MAX_MS, LYRICS_OFFSET_MIN_MS,
+    LYRICS_OFFSET_STEP_MS, LyricsEngine, SpringScroll, WordProgress, clamp_lyrics_offset_ms,
+    effective_lyrics_position_ms, format_lyrics_offset, seek_position_for_lyric,
+    step_lyrics_offset_ms, viewport_edge_alpha,
 };
 pub use outbox::{
     DeadLetterEntry, DeliveryOutcome, OutboxOp, OutboxOpKind, OutboxQueue, OutboxSnapshot,

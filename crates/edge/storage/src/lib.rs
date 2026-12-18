@@ -7,6 +7,7 @@ pub mod art_store;
 mod browse;
 mod codec;
 mod events;
+mod lyrics_offsets;
 pub mod offline;
 pub mod prefs;
 pub mod store;

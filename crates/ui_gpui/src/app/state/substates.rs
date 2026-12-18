@@ -131,6 +131,8 @@ impl Default for ConnectionState {
 pub struct PlaybackUiState {
     /// Whether the active track currently has synced or unsynced lyrics loaded.
     pub has_lyrics: bool,
+    /// Per-track user calibration offset (milliseconds) for synced lyrics.
+    pub lyrics_offset_ms: i32,
     /// Displayed integer elapsed seconds (notifies clock leaves only when changing).
     pub elapsed_secs: u64,
     /// Last observed transport playback state.
@@ -190,6 +192,7 @@ impl Default for PlaybackUiState {
     fn default() -> Self {
         Self {
             has_lyrics: false,
+            lyrics_offset_ms: 0,
             elapsed_secs: 0,
             playback_state: PlaybackState::Stopped,
             output_devices: Vec::new(),

@@ -5,12 +5,14 @@
 //! device switching, artwork retrieval, and persisted UI preferences.
 
 mod diagnostics;
+mod lyrics;
 mod media_controls;
 mod providers;
 mod types;
 mod updates;
 
 pub use diagnostics::DiagnosticsHost;
+pub use lyrics::LyricsHost;
 pub use media_controls::MediaControlsHost;
 pub use providers::ProviderHost;
 pub use types::{
@@ -33,31 +35,27 @@ use timbre_client_kernel::{
 
 /// Presentation-facing application host port implemented by `apps/timbre-desktop`.
 pub trait AppHost:
-    ProviderHost + UpdateHost + MediaControlsHost + DiagnosticsHost + Send + Sync
+    ProviderHost + UpdateHost + MediaControlsHost + DiagnosticsHost + LyricsHost + Send + Sync
 {
     /// List persisted server profiles.
     fn saved_servers(&self) -> Vec<SavedServer>;
 
     /// Probe `GET /api/v1/capabilities` to discover auth modes and surface LAN TOFU pins.
-    ///
     /// # Errors
     /// Returns a classified `ClientFailure` (including `TlsPinMismatch` on untrusted LAN certs).
     fn probe_server(&self, base_url: &str) -> Fallible<Capabilities>;
 
     /// Persist a trusted SHA-256 LAN TLS certificate fingerprint for `(server_id, host_port)`.
-    ///
     /// # Errors
     /// Returns a storage failure if the pin cannot be saved.
     fn trust_tls_pin(&self, server_id: &ServerId, host_port: &str, sha256_hex: &str) -> Fallible;
 
     /// Connect, store credentials in OS keychain, verify `/api/v1/auth/me`, and run initial sync.
-    ///
     /// # Errors
     /// Returns a classified failure on TLS, auth, network, or storage errors.
     fn connect_server(&self, params: ConnectParams) -> Fallible<ConnectedSession>;
 
     /// Reconnect to an already-saved server profile using its keychain credential.
-    ///
     /// # Errors
     /// Returns `AuthRevoked` if the saved credential is missing or rejected, or a network error.
     fn connect_saved_server(&self, server_id: &ServerId) -> Fallible<ConnectedSession>;

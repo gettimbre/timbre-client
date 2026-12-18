@@ -1,15 +1,21 @@
-//! Isolated `LyricsView` animating leaf and shared empty-lyrics engine builder.
+//! Isolated `LyricsView` animating leaf, synced timing calibration control,
+//! and shared empty-lyrics engine builder.
 
 use crate::app::motion::LYRICS_INTRO;
 use crate::lyrics_element::SpringLyricsElement;
+use crate::scale::px;
 use crate::scrubber_element::SeekCallback;
-use gpui::{Context, Render, SharedString, Window, prelude::*};
+use crate::views::lyrics_offset_bar::render_offset_bar;
+use gpui::{App, Context, Render, SharedString, Window, div, prelude::*};
 use std::sync::Arc;
 #[cfg(all(test, feature = "spike"))]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
-use timbre_client_core::LyricsEngine;
+use timbre_client_core::{LyricsEngine, clamp_lyrics_offset_ms};
 use timbre_client_kernel::{LyricsTrack, PlaybackClock, ThemeMode};
+
+/// Callback fired when the user adjusts or resets the synced lyrics timing offset.
+pub type LyricsOffsetCallback = Arc<dyn Fn(i32, &mut App) + Send + Sync>;
 
 /// Construct an empty [`LyricsEngine`] for tracks with no lyrics or while loading.
 pub fn empty_lyrics_engine() -> Arc<LyricsEngine> {
@@ -31,7 +37,8 @@ pub fn pick_lyrics_track(tracks: &[LyricsTrack]) -> Option<LyricsTrack> {
         .cloned()
 }
 
-/// Dedicated leaf view hosting `SpringLyricsElement`.
+/// Dedicated leaf view hosting `SpringLyricsElement` and, for synced lyrics,
+/// an unobtrusive `+/-0.25s` timing calibration bar.
 pub struct LyricsView {
     id: SharedString,
     track_key: u64,
@@ -41,10 +48,12 @@ pub struct LyricsView {
     font_size_px: f32,
     line_height_px: f32,
     zoom: f32,
+    offset_ms: i32,
     intro_started: Option<Instant>,
     reduce_motion: bool,
     hidden: bool,
     on_seek: Option<SeekCallback>,
+    on_offset_change: Option<LyricsOffsetCallback>,
     #[cfg(all(test, feature = "spike"))]
     renders: Arc<AtomicU64>,
     #[cfg(test)]
@@ -96,15 +105,37 @@ impl LyricsView {
             font_size_px,
             line_height_px,
             zoom: 1.0,
+            offset_ms: 0,
             intro_started: None,
             reduce_motion: false,
             hidden: false,
             on_seek,
+            on_offset_change: None,
             #[cfg(all(test, feature = "spike"))]
             renders: Arc::new(AtomicU64::new(0)),
             #[cfg(test)]
             probe: std::rc::Rc::default(),
         }
+    }
+
+    /// Attach a callback invoked when the user adjusts or resets the lyrics sync offset.
+    pub fn set_on_offset_change(&mut self, callback: Option<LyricsOffsetCallback>) {
+        self.on_offset_change = callback;
+    }
+
+    /// Current synced lyrics timing offset in milliseconds.
+    pub const fn offset_ms(&self) -> i32 {
+        self.offset_ms
+    }
+
+    /// Update the synced lyrics timing offset and notify only this leaf view.
+    pub fn set_offset_ms(&mut self, offset_ms: i32, cx: &mut Context<Self>) {
+        let clamped = clamp_lyrics_offset_ms(offset_ms);
+        if self.offset_ms == clamped {
+            return;
+        }
+        self.offset_ms = clamped;
+        cx.notify();
     }
 
     #[cfg(all(test, feature = "spike"))]
@@ -184,7 +215,7 @@ impl LyricsView {
 }
 
 impl Render for LyricsView {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(all(test, feature = "spike"))]
         self.renders.fetch_add(1, Ordering::Relaxed);
         if self
@@ -204,6 +235,7 @@ impl Render for LyricsView {
             self.font_size_px * self.zoom,
             self.line_height_px * self.zoom,
         )
+        .offset_ms(self.offset_ms)
         .intro_started(self.intro_started)
         .reduce_motion(self.reduce_motion)
         .hidden(self.hidden);
@@ -214,6 +246,23 @@ impl Render for LyricsView {
         {
             el = el.probe(std::rc::Rc::clone(&self.probe));
         }
-        el
+        if self.engine.track().synced && self.engine.line_count() > 0 {
+            let bar = render_offset_bar(
+                &self.id,
+                self.theme,
+                self.offset_ms,
+                self.on_offset_change.as_ref(),
+                cx,
+            );
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(div().flex_1().min_h(px(0.0)).w_full().child(el))
+                .child(bar)
+                .into_any_element()
+        } else {
+            el.into_any_element()
+        }
     }
 }

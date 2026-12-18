@@ -13,9 +13,19 @@ use timbre_client_kernel::{
 use timbre_edge_audio_desktop::{AudioDeviceInfo, list_output_devices};
 use timbre_edge_audio_dsp::AudioEvent;
 use timbre_ui_gpui::host::{
-    AppHost, ArtworkAsset, ConnectParams, ConnectedSession, FavoritesSnapshot, PlayTrackOutcome,
-    SavedServer, SyncSummary, UiPrefs,
+    AppHost, ArtworkAsset, ConnectParams, ConnectedSession, FavoritesSnapshot, LyricsHost,
+    PlayTrackOutcome, SavedServer, SyncSummary, UiPrefs,
 };
+
+impl LyricsHost for DesktopHost {
+    fn lyrics_offset_ms(&self, track_id: &TrackId) -> Fallible<i32> {
+        self.lyrics_offset_ms_impl(track_id)
+    }
+
+    fn set_lyrics_offset_ms(&self, track_id: &TrackId, offset_ms: i32) -> Fallible {
+        self.set_lyrics_offset_ms_impl(track_id, offset_ms)
+    }
+}
 
 impl AppHost for DesktopHost {
     fn saved_servers(&self) -> Vec<SavedServer> {

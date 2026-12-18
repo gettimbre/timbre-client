@@ -383,4 +383,18 @@ impl CacheStore for SqliteStorage {
             dead_letter,
         })
     }
+
+    fn lyrics_offset_ms(&self, server: &ServerId, track_id: &TrackId) -> Fallible<i32> {
+        self.lyrics_offset_ms_inner(server, track_id)
+    }
+
+    fn set_lyrics_offset_ms(
+        &self,
+        server: &ServerId,
+        track_id: &TrackId,
+        offset_ms: i32,
+        updated_at_ms: u64,
+    ) -> Fallible {
+        self.set_lyrics_offset_ms_inner(server, track_id, offset_ms, updated_at_ms)
+    }
 }

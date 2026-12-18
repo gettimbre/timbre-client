@@ -103,7 +103,7 @@ pub mod state;
 mod station_panel;
 mod surface;
 pub mod text_input;
-mod tooltip;
+pub(crate) mod tooltip;
 mod tracks;
 mod tracks_row;
 mod transport;
@@ -195,6 +195,7 @@ pub struct TimbreApp {
     pub(crate) settings_devices_scroll: ScrollHandle,
     pub(crate) smooth_scrolls: SmoothScrollStates,
     pub(crate) updates: actions_updates::UpdatesUi,
+    pub(crate) lyrics_offset_saves: actions_stream::LyricsOffsetSaver,
 }
 
 impl TimbreApp {

@@ -2,6 +2,12 @@
 
 use timbre_client_kernel::{LyricsLine, LyricsTrack};
 
+pub use crate::lyrics_offset::{
+    LYRICS_OFFSET_MAX_MS, LYRICS_OFFSET_MIN_MS, LYRICS_OFFSET_STEP_MS, clamp_lyrics_offset_ms,
+    effective_lyrics_position_ms, format_lyrics_offset, seek_position_for_lyric,
+    step_lyrics_offset_ms,
+};
+
 /// Default scroll spring stiffness for synced lyrics tracking.
 pub const DEFAULT_SPRING_STIFFNESS: f32 = 36.0;
 /// Default scroll spring damping for synced lyrics tracking.
@@ -72,6 +78,12 @@ impl LyricsEngine {
         }
     }
 
+    /// Return the active line index after applying a signed timing `offset_ms`.
+    pub fn active_line_with_offset(&self, position_ms: u64, offset_ms: i32) -> Option<usize> {
+        let effective_ms = effective_lyrics_position_ms(position_ms, offset_ms)?;
+        self.active_line(effective_ms)
+    }
+
     /// Return `(start_ms, end_ms)` display window for `line_idx`.
     pub fn line_window(&self, line_idx: usize, track_duration_ms: u64) -> Option<(u64, u64)> {
         let line = self.track.lines.get(line_idx)?;
@@ -97,6 +109,20 @@ impl LyricsEngine {
         fraction_in_window(position_ms, start_ms, end_ms)
     }
 
+    /// Normalized progress (`0.0..=1.0`) across a synced line with signed `offset_ms`.
+    pub fn line_progress_with_offset(
+        &self,
+        line_idx: usize,
+        position_ms: u64,
+        offset_ms: i32,
+        track_duration_ms: u64,
+    ) -> f32 {
+        let Some(effective_ms) = effective_lyrics_position_ms(position_ms, offset_ms) else {
+            return 0.0;
+        };
+        self.line_progress(line_idx, effective_ms, track_duration_ms)
+    }
+
     /// Compute per-word illumination progress for `line_idx`.
     ///
     /// Uses exact [`timbre_client_kernel::WordCue`] timestamps when present
@@ -118,6 +144,18 @@ impl LyricsEngine {
             return enhanced_word_progress(line, line_end, position_ms);
         }
         plain_synced_word_progress(line, line_start, line_end, position_ms)
+    }
+
+    /// Compute per-word illumination progress for `line_idx` with signed `offset_ms`.
+    pub fn word_progress_with_offset(
+        &self,
+        line_idx: usize,
+        position_ms: u64,
+        offset_ms: i32,
+        track_duration_ms: u64,
+    ) -> Vec<WordProgress> {
+        let effective_ms = effective_lyrics_position_ms(position_ms, offset_ms).unwrap_or(0);
+        self.word_progress(line_idx, effective_ms, track_duration_ms)
     }
 }
 
@@ -278,112 +316,5 @@ pub fn viewport_edge_alpha(y_center: f32, viewport_height: f32, edge_margin: f32
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use timbre_client_kernel::WordCue;
-
-    #[test]
-    fn enhanced_lrc_tracks_leading_text_and_word_illumination() {
-        let track = LyricsTrack {
-            language: Some("en".to_owned()),
-            description: None,
-            synced: true,
-            lines: vec![
-                LyricsLine {
-                    start_ms: Some(1_000),
-                    text: "Hold onto the light".to_owned(),
-                    words: vec![
-                        WordCue {
-                            start_ms: 1_000,
-                            text: "Hold".to_owned(),
-                        },
-                        WordCue {
-                            start_ms: 1_500,
-                            text: "onto".to_owned(),
-                        },
-                        WordCue {
-                            start_ms: 2_000,
-                            text: "the light".to_owned(),
-                        },
-                    ],
-                },
-                LyricsLine {
-                    start_ms: Some(3_000),
-                    text: "Falling into blue".to_owned(),
-                    words: Vec::new(),
-                },
-            ],
-        };
-        let engine = LyricsEngine::new(track);
-        assert_eq!(engine.active_line(500), None);
-        assert_eq!(engine.active_line(1_000), Some(0));
-        assert_eq!(engine.active_line(3_200), Some(1));
-
-        let words = engine.word_progress(0, 1_750, 10_000);
-        assert_eq!(words.len(), 3);
-        assert_eq!(words[0].text, "Hold");
-        assert!((words[0].progress - 1.0).abs() < 1e-5);
-        assert!((words[1].progress - 0.5).abs() < 1e-5);
-        assert!((words[2].progress - 0.0).abs() < 1e-5);
-
-        let plain = engine.word_progress(1, 4_500, 6_000);
-        assert_eq!(plain.len(), 3);
-        assert!((plain[0].progress - 1.0).abs() < 1e-5);
-        assert!((plain[1].progress - 0.5).abs() < 1e-5);
-        assert!((plain[2].progress - 0.0).abs() < 1e-5);
-    }
-
-    #[test]
-    fn duplicate_timestamps_both_end_at_next_strictly_greater_timestamp() {
-        let track = LyricsTrack {
-            language: None,
-            description: None,
-            synced: true,
-            lines: vec![
-                LyricsLine {
-                    start_ms: Some(1_000),
-                    text: "Voice A".to_owned(),
-                    words: Vec::new(),
-                },
-                LyricsLine {
-                    start_ms: Some(1_000),
-                    text: "Voice B".to_owned(),
-                    words: Vec::new(),
-                },
-                LyricsLine {
-                    start_ms: Some(4_000),
-                    text: "Next line".to_owned(),
-                    words: Vec::new(),
-                },
-            ],
-        };
-        let engine = LyricsEngine::new(track);
-        assert_eq!(engine.line_window(0, 60_000), Some((1_000, 4_000)));
-        assert_eq!(engine.line_window(1, 60_000), Some((1_000, 4_000)));
-        assert_eq!(engine.line_window(2, 60_000), Some((4_000, 60_000)));
-    }
-
-    #[test]
-    fn spring_converges_without_overshoot_or_nan_and_edges_attenuate() {
-        let mut spring = SpringScroll::new(0.0);
-        let mut max_seen = 0.0_f32;
-        for _ in 0..180 {
-            let p = spring.step(240.0, 1.0 / 60.0);
-            assert!(p.is_finite());
-            max_seen = max_seen.max(p);
-        }
-        assert!((spring.position() - 240.0).abs() < 0.5);
-        assert!(
-            max_seen <= 241.0,
-            "critically damped spring overshot: {max_seen}"
-        );
-
-        let before_nan = spring.position();
-        assert_eq!(spring.step(f32::NAN, 0.016), before_nan);
-
-        assert_eq!(viewport_edge_alpha(0.0, 400.0, 80.0), 0.0);
-        assert_eq!(viewport_edge_alpha(200.0, 400.0, 80.0), 1.0);
-        assert_eq!(viewport_edge_alpha(400.0, 400.0, 80.0), 0.0);
-        assert!((viewport_edge_alpha(40.0, 400.0, 80.0) - 0.5).abs() < 1e-5);
-    }
-}
+#[path = "lyrics_tests.rs"]
+mod tests;

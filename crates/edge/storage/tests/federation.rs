@@ -116,7 +116,7 @@ fn v1_to_v2_migration_resets_playlists_and_activity_while_preserving_catalog() {
     }
 
     let storage = SqliteStorage::open(&root).unwrap();
-    assert_eq!(CURRENT_SCHEMA_VERSION, 2);
+    assert_eq!(CURRENT_SCHEMA_VERSION, 3);
     // Catalog cursor must remain intact; playlists & activity must reset to START.
     assert_eq!(
         storage.sync_cursor(&srv, SyncDomain::Catalog).unwrap(),

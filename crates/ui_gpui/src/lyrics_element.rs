@@ -5,8 +5,8 @@
 //! reduced motion), supports a paint-time 180 ms glyph intro, and delegates
 //! click-to-seek and wheel scrolling to `lyrics_input`.
 
-use crate::app::motion::{LYRICS_INTRO, ease_out_cubic};
 use crate::frame_clock::{RepaintSlot, schedule_repaint};
+pub use crate::lyrics_input::lyrics_intro_alpha;
 use crate::lyrics_input::{
     ManualScrollState, is_manual_scroll_active, manual_scroll_remaining_ms,
     register_lyrics_listeners,
@@ -22,8 +22,9 @@ use gpui::{
 };
 use std::panic::Location;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
-use timbre_client_core::{LyricsEngine, SpringScroll};
+use timbre_client_core::{LyricsEngine, SpringScroll, clamp_lyrics_offset_ms};
 use timbre_client_kernel::{PlaybackClock, PlaybackState, ThemeMode};
 
 struct LyricsPaintState {
@@ -31,6 +32,7 @@ struct LyricsPaintState {
     engine: Option<Arc<LyricsEngine>>,
     font_size_bits: u32,
     last_width: f32,
+    last_offset_ms: i32,
     lines: Vec<ShapedLyricLine>,
     spring: SpringScroll,
     last_frame: Option<Instant>,
@@ -45,6 +47,7 @@ impl LyricsPaintState {
             engine: None,
             font_size_bits: 0,
             last_width: 0.0,
+            last_offset_ms: 0,
             lines: Vec::new(),
             spring: SpringScroll::new(0.0),
             last_frame: None,
@@ -63,6 +66,7 @@ pub struct SpringLyricsElement {
     theme: ThemeMode,
     font_size_px: f32,
     line_height_px: f32,
+    offset_ms: i32,
     intro_started: Option<Instant>,
     reduce_motion: bool,
     hidden: bool,
@@ -88,6 +92,7 @@ impl SpringLyricsElement {
             theme,
             font_size_px: 26.0,
             line_height_px: 48.0,
+            offset_ms: 0,
             intro_started: None,
             reduce_motion: false,
             hidden: false,
@@ -129,6 +134,13 @@ impl SpringLyricsElement {
     #[must_use]
     pub fn hidden(mut self, hidden: bool) -> Self {
         self.hidden = hidden;
+        self
+    }
+
+    /// Apply a signed user sync calibration offset in milliseconds.
+    #[must_use]
+    pub const fn offset_ms(mut self, offset_ms: i32) -> Self {
+        self.offset_ms = clamp_lyrics_offset_ms(offset_ms);
         self
     }
 
@@ -218,15 +230,12 @@ impl Element for SpringLyricsElement {
 }
 
 impl SpringLyricsElement {
-    fn paint_frame(
+    fn sync_shaped_state(
         &self,
         state: &mut LyricsPaintState,
-        bounds: Bounds<Pixels>,
+        viewport_width: f32,
         window: &mut Window,
-        cx: &mut App,
-    ) -> Vec<(u64, f32, f32)> {
-        let viewport_height = crate::scale::design(bounds.size.height);
-        let viewport_width = crate::scale::design(bounds.size.width);
+    ) {
         // Window pixels: shaped runs of another interface scale do not fit.
         let font_bits = f32::from(crate::scale::px(self.font_size_px)).to_bits();
         let engine_changed = !state
@@ -251,9 +260,26 @@ impl SpringLyricsElement {
             state.track_id = Some(self.track_key);
             state.engine = Some(Arc::clone(&self.engine));
             state.font_size_bits = font_bits;
+            state.last_offset_ms = self.offset_ms;
             state.last_frame = None;
             state.manual.reset();
+        } else if state.last_offset_ms != self.offset_ms {
+            state.last_offset_ms = self.offset_ms;
+            // Changing sync calibration immediately re-engages auto-follow to show the shift.
+            state.manual.active.store(false, Ordering::Release);
         }
+    }
+
+    fn paint_frame(
+        &self,
+        state: &mut LyricsPaintState,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<(u64, f32, f32)> {
+        let viewport_height = crate::scale::design(bounds.size.height);
+        let viewport_width = crate::scale::design(bounds.size.width);
+        self.sync_shaped_state(state, viewport_width, window);
 
         let max_scroll = (lyrics_content_height(&state.lines) - viewport_height).max(0.0);
         ManualScrollState::store_f32(&state.manual.max_scroll_bits, max_scroll);
@@ -261,7 +287,10 @@ impl SpringLyricsElement {
         let snap = self.clock.snapshot();
         let synced = self.engine.track().synced;
         let active_line = synced
-            .then(|| self.engine.active_line(snap.position_ms))
+            .then(|| {
+                self.engine
+                    .active_line_with_offset(snap.position_ms, self.offset_ms)
+            })
             .flatten();
         let manual_active = is_manual_scroll_active(&state.manual, synced);
         let target_scroll = if manual_active {
@@ -307,6 +336,7 @@ impl SpringLyricsElement {
                 &state.lines,
                 &self.engine,
                 snap.position_ms,
+                self.offset_ms,
                 snap.duration_ms,
                 active_line,
                 bounds,
@@ -363,26 +393,4 @@ impl SpringLyricsElement {
             );
         }
     }
-}
-
-/// Glyph alpha of the lyrics fade-in at `now` and whether it is still running.
-pub fn lyrics_intro_alpha(
-    started: Option<Instant>,
-    reduce_motion: bool,
-    now: Instant,
-) -> (f32, bool) {
-    if reduce_motion {
-        return (1.0, false);
-    }
-    let Some(t0) = started else {
-        return (1.0, false);
-    };
-    let elapsed = now.saturating_duration_since(t0);
-    if elapsed >= LYRICS_INTRO {
-        return (1.0, false);
-    }
-    (
-        ease_out_cubic(elapsed.as_secs_f32() / LYRICS_INTRO.as_secs_f32()),
-        true,
-    )
 }

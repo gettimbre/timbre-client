@@ -118,6 +118,7 @@ impl TimbreApp {
             settings_devices_scroll: ScrollHandle::new(),
             smooth_scrolls: SmoothScrollStates::default(),
             updates: crate::app::actions_updates::UpdatesUi::new(host_status),
+            lyrics_offset_saves: crate::app::actions_stream::LyricsOffsetSaver::default(),
         };
 
         app.spawn_device_enum(false, cx);

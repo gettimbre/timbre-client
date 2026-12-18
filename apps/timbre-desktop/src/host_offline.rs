@@ -28,6 +28,17 @@ impl DesktopHost {
         Ok(Vec::new())
     }
 
+    pub(crate) fn lyrics_offset_ms_impl(&self, track_id: &TrackId) -> Fallible<i32> {
+        let server_id = self.active_server_id()?;
+        self.storage.lyrics_offset_ms(&server_id, track_id)
+    }
+
+    pub(crate) fn set_lyrics_offset_ms_impl(&self, track_id: &TrackId, offset_ms: i32) -> Fallible {
+        let server_id = self.active_server_id()?;
+        self.storage
+            .set_lyrics_offset_ms(&server_id, track_id, offset_ms, now_ms())
+    }
+
     pub(crate) fn download_track_offline_impl(&self, track: &Track) -> Fallible {
         if track.id.is_remote() {
             return Err(failures::offline_unsupported(

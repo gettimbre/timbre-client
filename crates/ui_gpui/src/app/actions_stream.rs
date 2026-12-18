@@ -9,21 +9,98 @@ use crate::log_events::STREAM_FALLBACK_STATE;
 use crate::scale::px;
 use crate::views::{empty_lyrics_engine, pick_lyrics_track};
 use gpui::{Context, ScrollStrategy, Window, point};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
-use timbre_client_core::{LyricsEngine, RecoveryContext, RecoveryRouter, RecoverySurface};
+use timbre_client_core::{
+    LyricsEngine, RecoveryContext, RecoveryRouter, RecoverySurface, clamp_lyrics_offset_ms,
+};
 use timbre_client_kernel::{ClientFailure, Level, LogValue, RecoveryKind, TrackId};
+
+/// Latest-wins serialized writer for per-track lyrics sync offset updates so
+/// rapid `+/-0.25s` clicks never persist out of order and never block the UI thread.
+#[derive(Clone, Default)]
+pub(crate) struct LyricsOffsetSaver {
+    pending: Arc<Mutex<HashMap<TrackId, i32>>>,
+    write_gate: Arc<Mutex<()>>,
+}
+
+impl LyricsOffsetSaver {
+    pub(crate) fn enqueue(&self, track_id: TrackId, offset_ms: i32) {
+        self.pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(track_id, offset_ms);
+    }
+
+    pub(crate) fn pending_for(&self, track_id: &TrackId) -> Option<i32> {
+        self.pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(track_id)
+            .copied()
+    }
+
+    pub(crate) fn flush_track(&self, host: &dyn crate::host::AppHost, track_id: &TrackId) {
+        let _gate = self
+            .write_gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let next = self
+            .pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(track_id);
+        if let Some(offset_ms) = next {
+            let _ = host.set_lyrics_offset_ms(track_id, offset_ms);
+        }
+    }
+
+    pub(crate) fn clear(&self) {
+        self.pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+}
 
 impl TimbreApp {
     /// Synchronously clear drawer and Expand lyrics leaves so a previous track's
     /// lines never linger while a new track loads or after clearing the queue.
     pub(crate) fn clear_lyrics_leaves(&mut self, track_key: u64, cx: &mut Context<Self>) {
         self.state.playback.has_lyrics = false;
+        self.state.playback.lyrics_offset_ms = 0;
         let empty = empty_lyrics_engine();
+        self.drawer_lyrics.update(cx, |v, cx| {
+            v.set_offset_ms(0, cx);
+            v.set_lyrics(track_key, Arc::clone(&empty), cx);
+        });
+        self.expand_lyrics.update(cx, |v, cx| {
+            v.set_offset_ms(0, cx);
+            v.set_lyrics(track_key, empty, cx);
+        });
+    }
+
+    /// Update and persist the synced lyrics timing offset for the active track
+    /// without rebuilding cached workspace panes.
+    pub(crate) fn action_set_lyrics_offset(&mut self, offset_ms: i32, cx: &mut Context<Self>) {
+        let clamped = clamp_lyrics_offset_ms(offset_ms);
+        self.state.playback.lyrics_offset_ms = clamped;
         self.drawer_lyrics
-            .update(cx, |v, cx| v.set_lyrics(track_key, Arc::clone(&empty), cx));
+            .update(cx, |v, cx| v.set_offset_ms(clamped, cx));
         self.expand_lyrics
-            .update(cx, |v, cx| v.set_lyrics(track_key, empty, cx));
+            .update(cx, |v, cx| v.set_offset_ms(clamped, cx));
+        let Some(track_id) = self.playback.active_track().map(|t| t.id.clone()) else {
+            return;
+        };
+        let saver = self.lyrics_offset_saves.clone();
+        saver.enqueue(track_id.clone(), clamped);
+        let host = Arc::clone(&self.host);
+        cx.background_executor()
+            .spawn(async move {
+                saver.flush_track(host.as_ref(), &track_id);
+            })
+            .detach();
     }
 
     pub(crate) fn load_lyrics_for_track(
@@ -35,21 +112,35 @@ impl TimbreApp {
         if self.state.sources.lyrics_known_absent(track_id.as_str()) {
             return;
         }
+        let saver = self.lyrics_offset_saves.clone();
         self.spawn_scoped(
-            move |host| host.track_lyrics(&track_id).unwrap_or_default(),
-            move |app, tracks, cx| {
+            move |host| {
+                let tracks = host.track_lyrics(&track_id).unwrap_or_default();
+                let offset_ms = saver
+                    .pending_for(&track_id)
+                    .unwrap_or_else(|| host.lyrics_offset_ms(&track_id).unwrap_or(0));
+                (tracks, clamp_lyrics_offset_ms(offset_ms))
+            },
+            move |app, (tracks, offset_ms), cx| {
                 if app.playback.active_track_key() != track_key {
                     return;
                 }
                 let chosen = pick_lyrics_track(&tracks);
-                app.state.playback.has_lyrics = chosen.is_some();
                 let arrived = chosen.is_some();
+                let synced = chosen.as_ref().is_some_and(|t| t.synced);
+                let applied_offset = if synced { offset_ms } else { 0 };
+                app.state.playback.has_lyrics = arrived;
+                app.state.playback.lyrics_offset_ms = applied_offset;
                 let engine =
                     chosen.map_or_else(empty_lyrics_engine, |tr| Arc::new(LyricsEngine::new(tr)));
-                app.drawer_lyrics
-                    .update(cx, |v, cx| v.set_lyrics(track_key, Arc::clone(&engine), cx));
-                app.expand_lyrics
-                    .update(cx, |v, cx| v.set_lyrics(track_key, engine, cx));
+                app.drawer_lyrics.update(cx, |v, cx| {
+                    v.set_offset_ms(applied_offset, cx);
+                    v.set_lyrics(track_key, Arc::clone(&engine), cx);
+                });
+                app.expand_lyrics.update(cx, |v, cx| {
+                    v.set_offset_ms(applied_offset, cx);
+                    v.set_lyrics(track_key, engine, cx);
+                });
                 if arrived {
                     // Remote lyrics land well after the track starts; fade them in.
                     let now = Instant::now();
@@ -132,6 +223,7 @@ impl TimbreApp {
         self.playback.queue_mut().set_queue(Vec::new(), None, 1);
         self.playback.clear_active_track();
         self.clear_lyrics_leaves(0, cx);
+        self.lyrics_offset_saves.clear();
         self.state.reset_server_data();
         self.scrubber
             .update(cx, |v, cx| v.set_pending_position_ms(None, cx));

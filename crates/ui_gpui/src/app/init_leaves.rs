@@ -8,8 +8,8 @@ use crate::frame_clock::software_render;
 use crate::host::AppHost;
 use crate::scrubber_element::SeekCallback;
 use crate::views::{
-    AmbientView, ClockLabelView, LyricsView, ScrubberView, SphereView, VolumeSliderView,
-    empty_lyrics_engine,
+    AmbientView, ClockLabelView, LyricsOffsetCallback, LyricsView, ScrubberView, SphereView,
+    VolumeSliderView, empty_lyrics_engine,
 };
 use gpui::{Context, Entity, prelude::*};
 use std::sync::Arc;
@@ -69,8 +69,12 @@ pub(crate) fn create_leaf_views(
     let vol_commit: VolumeCallback = Arc::new(move |next: f32, cx| {
         let _ = weak_vol_commit.update(cx, |app, cx| app.action_set_volume(next, cx));
     });
+    let weak_offset = cx.weak_entity();
+    let offset_cb: LyricsOffsetCallback = Arc::new(move |offset_ms, cx| {
+        let _ = weak_offset.update(cx, |app, cx| app.action_set_lyrics_offset(offset_ms, cx));
+    });
     let (drawer_lyrics, expand_lyrics) =
-        create_lyrics_leaves(&clock, theme, reduce_motion, &seek_cb, cx);
+        create_lyrics_leaves(&clock, theme, reduce_motion, &seek_cb, &offset_cb, cx);
     let bar_elapsed_label = cx.new(|cx| {
         let mut v = ClockLabelView::new(theme, false);
         v.set_secs(initial_elapsed_secs, cx);
@@ -121,6 +125,7 @@ fn create_lyrics_leaves(
     theme: ThemeMode,
     reduce_motion: bool,
     seek_cb: &SeekCallback,
+    offset_cb: &LyricsOffsetCallback,
     cx: &mut Context<TimbreApp>,
 ) -> (Entity<LyricsView>, Entity<LyricsView>) {
     let empty_lyrics = empty_lyrics_engine();
@@ -135,6 +140,7 @@ fn create_lyrics_leaves(
             32.0,
             Some(Arc::clone(seek_cb)),
         );
+        v.set_on_offset_change(Some(Arc::clone(offset_cb)));
         v.set_reduce_motion(reduce_motion, cx);
         v
     });
@@ -149,6 +155,7 @@ fn create_lyrics_leaves(
             52.0,
             Some(Arc::clone(seek_cb)),
         );
+        v.set_on_offset_change(Some(Arc::clone(offset_cb)));
         v.set_reduce_motion(reduce_motion, cx);
         v
     });

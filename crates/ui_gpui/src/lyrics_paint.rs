@@ -3,7 +3,7 @@
 use crate::scale::px;
 use crate::theme::lyric_word_color;
 use gpui::{Bounds, FontWeight, Hsla, Pixels, ShapedLine, SharedString, TextRun, Window, point};
-use timbre_client_core::{LyricsEngine, viewport_edge_alpha};
+use timbre_client_core::{LyricsEngine, seek_position_for_lyric, viewport_edge_alpha};
 use timbre_client_kernel::{LyricsLine, ThemeMode};
 
 /// Maximum vertical micro-lift applied to an illuminated word on the active line.
@@ -174,6 +174,7 @@ pub(crate) fn paint_visible_lines(
     shaped_lines: &[ShapedLyricLine],
     engine: &LyricsEngine,
     position_ms: u64,
+    offset_ms: i32,
     duration_ms: u64,
     active_line: Option<usize>,
     bounds: Bounds<Pixels>,
@@ -200,7 +201,11 @@ pub(crate) fn paint_visible_lines(
             continue;
         }
         if let Some(start_ms) = shaped_line.start_ms {
-            targets.push((start_ms, line_top, line_bottom));
+            targets.push((
+                seek_position_for_lyric(start_ms, offset_ms),
+                line_top,
+                line_bottom,
+            ));
         }
         let glyph_alpha = (edge_alpha * intro_alpha).clamp(0.0, 1.0);
         if glyph_alpha <= 0.01 {
@@ -209,8 +214,9 @@ pub(crate) fn paint_visible_lines(
 
         let is_active = active_line == Some(line_idx);
         let line_alpha = line_distance_alpha(line_idx, active_line);
-        let active_words =
-            is_active.then(|| engine.word_progress(line_idx, position_ms, duration_ms));
+        let active_words = is_active.then(|| {
+            engine.word_progress_with_offset(line_idx, position_ms, offset_ms, duration_ms)
+        });
         let past_line = active_line.is_some_and(|act| line_idx < act);
         let padding_top =
             (shaped_line.row_height_px - shaped_line.max_ascent - shaped_line.max_descent) * 0.5;

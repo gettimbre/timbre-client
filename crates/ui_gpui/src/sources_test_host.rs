@@ -216,6 +216,7 @@ impl ProviderHost for SourcesTestHost {
 }
 
 impl crate::host::MediaControlsHost for SourcesTestHost {}
+impl crate::host::LyricsHost for SourcesTestHost {}
 
 impl AppHost for SourcesTestHost {
     fn saved_servers(&self) -> Vec<SavedServer> {

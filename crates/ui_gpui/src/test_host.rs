@@ -5,8 +5,9 @@ use crate::host::{
     SavedServer, SyncSummary, UiPrefs,
 };
 use crate::spike_data::{SAMPLE_DURATION_MS, SAMPLE_RATE_HZ};
-use std::sync::Arc;
-use timbre_client_core::{RightTab, SessionState};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use timbre_client_core::{RightTab, SessionState, clamp_lyrics_offset_ms};
 use timbre_client_kernel::{
     Album, AlbumDetail, AlbumId, AlbumSort, ArtId, Artist, ArtistDetail, ArtistId, AudioDeviceInfo,
     AudioEvent, Capabilities, ClientFailure, FailureCode, Fallible, FavoriteKind, Folder, FolderId,
@@ -17,6 +18,8 @@ use timbre_client_kernel::{
 
 pub(crate) struct StubHost {
     pub(crate) clock: Arc<PlaybackClock>,
+    pub(crate) lyrics_by_track: Mutex<HashMap<TrackId, Vec<LyricsTrack>>>,
+    pub(crate) lyrics_offsets: Mutex<HashMap<TrackId, i32>>,
     logger: Arc<dyn Logger>,
 }
 
@@ -27,6 +30,8 @@ impl StubHost {
         clock.set_state(PlaybackState::Playing);
         Self {
             clock,
+            lyrics_by_track: Mutex::new(HashMap::new()),
+            lyrics_offsets: Mutex::new(HashMap::new()),
             logger: Arc::new(NoopLogger),
         }
     }
@@ -44,6 +49,29 @@ impl crate::host::ProviderHost for StubHost {}
 impl crate::host::UpdateHost for StubHost {}
 impl crate::host::DiagnosticsHost for StubHost {}
 impl crate::host::MediaControlsHost for StubHost {}
+impl crate::host::LyricsHost for StubHost {
+    fn lyrics_offset_ms(&self, track_id: &TrackId) -> Fallible<i32> {
+        let guard = self
+            .lyrics_offsets
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Ok(guard.get(track_id).copied().unwrap_or(0))
+    }
+
+    fn set_lyrics_offset_ms(&self, track_id: &TrackId, offset_ms: i32) -> Fallible {
+        let mut guard = self
+            .lyrics_offsets
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let clamped = clamp_lyrics_offset_ms(offset_ms);
+        if clamped == 0 {
+            guard.remove(track_id);
+        } else {
+            guard.insert(track_id.clone(), clamped);
+        }
+        Ok(())
+    }
+}
 
 impl AppHost for StubHost {
     fn saved_servers(&self) -> Vec<SavedServer> {
@@ -112,8 +140,12 @@ impl AppHost for StubHost {
     fn track_by_id(&self, _: &TrackId) -> Fallible<Option<Track>> {
         Ok(None)
     }
-    fn track_lyrics(&self, _: &TrackId) -> Fallible<Vec<LyricsTrack>> {
-        Ok(Vec::new())
+    fn track_lyrics(&self, track_id: &TrackId) -> Fallible<Vec<LyricsTrack>> {
+        let guard = self
+            .lyrics_by_track
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Ok(guard.get(track_id).cloned().unwrap_or_default())
     }
     fn offline_track_ids(&self) -> Fallible<Vec<TrackId>> {
         Ok(Vec::new())

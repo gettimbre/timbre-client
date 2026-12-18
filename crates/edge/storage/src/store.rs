@@ -13,7 +13,7 @@ use timbre_client_kernel::{
 
 const SCHEMA_SQL: &str = include_str!("schema.sql");
 /// Current SQLite mirror schema version stored in `PRAGMA user_version`.
-pub const CURRENT_SCHEMA_VERSION: i32 = 2;
+pub const CURRENT_SCHEMA_VERSION: i32 = 3;
 /// Maximum allowed byte length for a filesystem-safe server profile id.
 pub const MAX_SERVER_ID_LEN: usize = 64;
 
@@ -304,6 +304,24 @@ fn open_and_migrate(path: &Path) -> Fallible<Connection> {
         tx.commit()
             .map_err(|err| db_err("committing schema v2 migration", &err))?;
         version = 2;
+    }
+    if version < 3 {
+        let tx = conn
+            .transaction()
+            .map_err(|err| db_err("starting schema v3 migration", &err))?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS lyrics_offsets (
+                 track_id TEXT PRIMARY KEY,
+                 offset_ms INTEGER NOT NULL,
+                 updated_at_ms INTEGER NOT NULL
+             );",
+        )
+        .map_err(|err| db_err("applying SQLite schema v3 migration", &err))?;
+        tx.pragma_update(None, "user_version", 3_i32)
+            .map_err(|err| db_err("updating SQLite user_version to 3", &err))?;
+        tx.commit()
+            .map_err(|err| db_err("committing schema v3 migration", &err))?;
+        version = 3;
     }
     debug_assert_eq!(version, CURRENT_SCHEMA_VERSION);
     Ok(conn)

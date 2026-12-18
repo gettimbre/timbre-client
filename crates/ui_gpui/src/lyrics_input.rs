@@ -1,13 +1,14 @@
 //! Pointer and wheel interaction state (`ManualScrollState`) for
 //! `SpringLyricsElement`: click-to-seek and temporary manual wheel override.
 
+use crate::app::motion::{LYRICS_INTRO, ease_out_cubic};
 use crate::lyrics_paint::resolve_clicked_timestamp;
 use crate::scale::px;
 use crate::scrubber_element::SeekCallback;
 use gpui::{DispatchPhase, EntityId, Hitbox, MouseButton, MouseDownEvent, ScrollEvent, Window};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use timbre_client_kernel::PlaybackClock;
 
 const MANUAL_SCROLL_RESUME_MS: u64 = 4_000;
@@ -147,6 +148,28 @@ pub(crate) fn register_lyrics_listeners(
             cx.notify(view_id);
         }
     });
+}
+
+/// Glyph alpha of the lyrics fade-in at `now` and whether it is still running.
+pub fn lyrics_intro_alpha(
+    started: Option<Instant>,
+    reduce_motion: bool,
+    now: Instant,
+) -> (f32, bool) {
+    if reduce_motion {
+        return (1.0, false);
+    }
+    let Some(t0) = started else {
+        return (1.0, false);
+    };
+    let elapsed = now.saturating_duration_since(t0);
+    if elapsed >= LYRICS_INTRO {
+        return (1.0, false);
+    }
+    (
+        ease_out_cubic(elapsed.as_secs_f32() / LYRICS_INTRO.as_secs_f32()),
+        true,
+    )
 }
 
 fn unix_now_ms() -> u64 {

@@ -221,4 +221,28 @@ pub trait CacheStore: Send + Sync {
     /// # Errors
     /// Returns a storage failure if the query fails.
     fn load_outbox(&self, server: &ServerId) -> Fallible<OutboxSnapshot>;
+
+    /// Read the persisted lyrics timing offset (in milliseconds) for `track_id`, defaulting to `0`.
+    ///
+    /// # Errors
+    /// Returns a storage failure if the local database cannot be queried.
+    fn lyrics_offset_ms(&self, server: &ServerId, track_id: &TrackId) -> Fallible<i32> {
+        let _ = (server, track_id);
+        Ok(0)
+    }
+
+    /// Persist or clear (`offset_ms == 0`) the lyrics timing offset for `track_id`.
+    ///
+    /// # Errors
+    /// Returns a storage failure if the write fails.
+    fn set_lyrics_offset_ms(
+        &self,
+        server: &ServerId,
+        track_id: &TrackId,
+        offset_ms: i32,
+        updated_at_ms: u64,
+    ) -> Fallible {
+        let _ = (server, track_id, offset_ms, updated_at_ms);
+        Ok(())
+    }
 }
