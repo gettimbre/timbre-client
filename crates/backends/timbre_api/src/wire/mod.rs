@@ -5,6 +5,7 @@ pub(crate) mod browse;
 pub(crate) mod catalog;
 pub(crate) mod federation;
 pub(crate) mod federation_meta;
+pub(crate) mod mixes;
 pub(crate) mod provider_setup;
 pub(crate) mod sync;
 pub(crate) mod unified_search;

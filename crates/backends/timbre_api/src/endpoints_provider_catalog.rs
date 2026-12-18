@@ -10,13 +10,14 @@ use crate::wire::federation_meta::{
     StationBatchWire, StationRequestWire, TrackIdsWire, convert_auto_radio, convert_provider_album,
     convert_provider_artist, convert_station,
 };
+use crate::wire::mixes::{MixFeedWire, convert_mix_feed};
 use crate::wire::unified_search::{UnifiedSearchWire, convert_unified_search};
 use crate::wire::{PageWire, convert_page};
 use http::Method;
 use timbre_client_kernel::{
-    AutoRadioBatch, AutoRadioRequest, EntityKind, Fallible, Page, PageQuery, ProviderAlbumPage,
-    ProviderArtistPage, ProviderCatalog, ProviderCollectionKind, ProviderItem, ProviderSearchPage,
-    StationBatch, StationRequest, UnifiedSearchResponse,
+    AutoRadioBatch, AutoRadioRequest, EntityKind, Fallible, MixSection, Page, PageQuery,
+    ProviderAlbumPage, ProviderArtistPage, ProviderCatalog, ProviderCollectionKind, ProviderItem,
+    ProviderSearchPage, StationBatch, StationRequest, UnifiedSearchResponse,
 };
 
 fn push_window(url: &mut url::Url, limit: usize, offset: usize) {
@@ -136,6 +137,12 @@ impl ProviderCatalog for TimbreApiBackend {
         let body = encode_json_body(&StationRequestWire::new(request))?;
         let wire: StationBatchWire = self.send_json(Method::POST, url, body, true)?;
         convert_station(wire)
+    }
+
+    fn mix_feed(&self) -> Fallible<Vec<MixSection>> {
+        let url = self.url(&["mixes"])?;
+        let wire: MixFeedWire = self.send_json(Method::GET, url, Vec::new(), true)?;
+        convert_mix_feed(wire)
     }
 
     fn auto_radio(&self, request: &AutoRadioRequest) -> Fallible<AutoRadioBatch> {

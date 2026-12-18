@@ -173,6 +173,8 @@ pub mod capability {
     pub const LYRICS: &str = "lyrics";
     /// Typed personal collections (`GET .../collections?kind=`).
     pub const TYPED_COLLECTIONS: &str = "typed_collections";
+    /// Personal stations and generated playlists (`GET /api/v1/mixes`).
+    pub const MIXES: &str = "mixes";
 }
 
 impl ProviderStatus {

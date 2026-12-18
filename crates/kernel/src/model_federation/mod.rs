@@ -2,6 +2,7 @@
 
 mod auto_radio;
 mod metadata;
+mod mixes;
 mod ops;
 mod pages;
 mod providers;
@@ -10,6 +11,7 @@ mod unified_search;
 
 pub use auto_radio::{AutoRadioBatch, AutoRadioRequest, AutoRadioTrack};
 pub use metadata::{AudioFormat, EntityMetadata, Loudness, PreviewInfo};
+pub use mixes::{Mix, MixKind, MixSection, MixSectionState};
 pub use ops::{effective_entity_delivery, unavailable_track_stub};
 pub use pages::{
     ProviderAlbumPage, ProviderArtistPage, ProviderCollectionKind, StationAction, StationBatch,

@@ -8,8 +8,8 @@ use http::{Response, StatusCode};
 use http_body_util::Full;
 use provider_mock::{empty, find, json, not_found, recorded, serve};
 use timbre_client_kernel::{
-    AutoRadioRequest, EntityKind, PageQuery, ProviderCatalog, RecoveryKind, StationEvent,
-    StationRequest,
+    AutoRadioRequest, EntityKind, MixKind, MixSectionState, PageQuery, ProviderCatalog,
+    RecoveryKind, StationEvent, StationRequest,
 };
 
 const TRACK: &str = r#"{"id":"ym~t.7","kind":"track","title":"Wave One","artists":[{"id":"ym~a.1","name":"Act"}],"delivery":"timed"}"#;
@@ -197,5 +197,91 @@ fn auto_radio_speaks_the_server_contract() {
             r#"{"action":"next","session_id":"auto-1","queue_track_ids":["yandex~t.9"],"recent_track_ids":["tr-local"],"limit":8}"#,
             r#"{"action":"feedback","session_id":"auto-1","event":"skip","track_id":"yandex~t.9","position_ms":12000,"duration_ms":195000}"#,
         ]
+    );
+}
+
+fn mixes_route(method: &str, path: &str) -> Response<Full<bytes::Bytes>> {
+    match (method, path) {
+        ("GET", "/api/v1/mixes") => json(
+            StatusCode::OK,
+            r#"{"sections":[
+                {"provider":"yandex","provider_name":"Yandex Music","state":"ok","mixes":[
+                    {"mix":"station","item":{"id":"yandex~st.user.onyourwave","kind":"playlist","title":"My Wave","delivery":"bytes"}},
+                    {"mix":"future_kind","item":{"id":"yandex~fx.1","kind":"playlist","title":"Ignored","delivery":"bytes"}},
+                    {"mix":"playlist","item":{"id":"yandex~pl.42.1003","kind":"playlist","title":"Daily Mix 1","description":"Made for you","art_id":"pa~0123456789abcdef0123456789abcdef","delivery":"bytes"}}
+                ]},
+                {"provider":"tidal","provider_name":"TIDAL","state":"timed_out","error":"timeout","mixes":[]},
+                {"provider":"spotify","provider_name":"Spotify","state":"brand_new_state","error":"account_not_linked","mixes":[]}
+            ]}"#.to_owned(),
+        ),
+        ("POST", "/api/v1/providers/yandex/station") => json(
+            StatusCode::OK,
+            r#"{"session":"st-9","items":[{"id":"yandex~t.1","kind":"track","title":"Wave Track","artists":[{"id":"yandex~a.1","name":"Artist"}],"delivery":"bytes"}]}"#.to_owned(),
+        ),
+        _ => not_found(),
+    }
+}
+
+#[test]
+fn mix_feed_parses_sections_drops_unknown_mix_and_defaults_unknown_state() {
+    let (backend, log) = serve(mixes_route);
+
+    let sections = backend.mix_feed().unwrap();
+    assert_eq!(sections.len(), 3);
+
+    let ym = &sections[0];
+    assert_eq!(ym.provider, "yandex");
+    assert_eq!(ym.provider_name, "Yandex Music");
+    assert_eq!(ym.state, MixSectionState::Ok);
+    assert_eq!(ym.error, None);
+    assert_eq!(ym.mixes.len(), 2);
+    assert_eq!(ym.mixes[0].kind, MixKind::Station);
+    assert_eq!(ym.mixes[0].item.id, "yandex~st.user.onyourwave");
+    assert_eq!(ym.mixes[1].kind, MixKind::Playlist);
+    assert_eq!(ym.mixes[1].item.id, "yandex~pl.42.1003");
+    assert_eq!(
+        ym.mixes[1].item.meta.description.as_deref(),
+        Some("Made for you")
+    );
+
+    assert_eq!(sections[1].provider, "tidal");
+    assert_eq!(sections[1].state, MixSectionState::TimedOut);
+    assert_eq!(sections[1].error.as_deref(), Some("timeout"));
+    assert!(sections[1].mixes.is_empty());
+
+    assert_eq!(sections[2].provider, "spotify");
+    assert_eq!(sections[2].state, MixSectionState::Failed);
+    assert_eq!(sections[2].error.as_deref(), Some("account_not_linked"));
+
+    let reqs = recorded(&log);
+    assert_eq!(reqs.len(), 1);
+    assert_eq!(reqs[0].path_and_query, "/api/v1/mixes");
+}
+
+#[test]
+fn mix_feed_404_reports_not_found() {
+    let (backend, _log) = serve(|_, _| not_found());
+    let err = backend.mix_feed().unwrap_err();
+    assert_eq!(err.http_status, Some(404));
+    assert_eq!(err.recovery, RecoveryKind::NotFound);
+}
+
+#[test]
+fn station_start_by_id_sends_station_without_seed() {
+    let (backend, log) = serve(mixes_route);
+
+    let batch = backend
+        .provider_station(
+            "yandex",
+            &StationRequest::start_station("yandex~st.user.onyourwave".to_owned()),
+        )
+        .unwrap();
+    assert_eq!(batch.session, "st-9");
+    assert_eq!(batch.items.len(), 1);
+
+    let reqs = recorded(&log);
+    assert_eq!(
+        reqs[0].body,
+        r#"{"action":"start","station":"yandex~st.user.onyourwave"}"#
     );
 }

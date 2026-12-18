@@ -4,9 +4,9 @@
 use crate::failure::{ClientFailure, Fallible, RecoveryKind, codes};
 use crate::model_browse::{Page, PageQuery};
 use crate::model_federation::{
-    AutoRadioBatch, AutoRadioRequest, EntityKind, ProviderAlbumPage, ProviderArtistPage,
-    ProviderCollectionKind, ProviderItem, ProviderSearchPage, StationBatch, StationRequest,
-    UnifiedSearchResponse,
+    AutoRadioBatch, AutoRadioRequest, EntityKind, MixSection, ProviderAlbumPage,
+    ProviderArtistPage, ProviderCollectionKind, ProviderItem, ProviderSearchPage, StationBatch,
+    StationRequest, UnifiedSearchResponse,
 };
 
 /// Extended provider routes (`/api/v1/providers/{p}/...`) gated by provider capabilities.
@@ -105,6 +105,14 @@ pub trait ProviderCatalog {
         _provider: &str,
         _request: &StationRequest,
     ) -> Fallible<StationBatch> {
+        Err(unsupported())
+    }
+
+    /// Fetch native stations and generated playlists across providers (`GET /api/v1/mixes`).
+    ///
+    /// # Errors
+    /// Returns a classified failure when the route is absent (`404`) or fails.
+    fn mix_feed(&self) -> Fallible<Vec<MixSection>> {
         Err(unsupported())
     }
 

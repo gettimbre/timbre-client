@@ -109,6 +109,8 @@ pub struct StationRequest {
     pub seed: Option<String>,
     /// Kind of [`Self::seed`].
     pub seed_kind: Option<EntityKind>,
+    /// Native station id for [`StationAction::Start`]; mutually exclusive with `seed`.
+    pub station: Option<String>,
     /// Session token returned by an earlier call.
     pub session: Option<String>,
     /// Feedback event.
@@ -136,6 +138,21 @@ impl StationRequest {
             action: StationAction::Start,
             seed,
             seed_kind,
+            station: None,
+            session: None,
+            event: None,
+            track: None,
+            position_ms: None,
+        }
+    }
+
+    /// Start a native station identified by its wire id (`<provider>~st.<id>`).
+    pub fn start_station(station_id: String) -> Self {
+        Self {
+            action: StationAction::Start,
+            seed: None,
+            seed_kind: None,
+            station: Some(station_id),
             session: None,
             event: None,
             track: None,
