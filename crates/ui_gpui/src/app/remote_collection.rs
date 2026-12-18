@@ -12,8 +12,9 @@ use crate::app::state::remote::RemoteRef;
 use crate::app::widgets::{empty_stage, primary_icon_button, secondary_icon_button};
 use crate::icons::Icon;
 use crate::scale::px;
+use crate::smooth_scroll::smooth_scroll_list;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, FontWeight, div, prelude::*};
+use gpui::{AnyElement, Context, FontWeight, div, prelude::*, uniform_list};
 use timbre_client_kernel::{ArtId, PageQuery, ProviderItem};
 
 const COLLECTION_PAGE_LIMIT: usize = 100;
@@ -232,30 +233,58 @@ impl TimbreApp {
                 .into_any_element();
         }
 
-        let mut rows = div().w_full().flex().flex_col().gap(px(2.0));
-        for (idx, item) in items.iter().enumerate() {
-            rows = rows.child(self.render_remote_track_row(
-                "rc-tr",
-                idx,
-                u32::try_from(idx.saturating_add(1)).unwrap_or(u32::MAX),
-                item,
-                RemoteList::Collection,
-                true,
-                tokens,
-                cx,
-            ));
-        }
+        let total = items.len();
+        let tok = *tokens;
+        let view_list = cx.entity().downgrade();
+        let list = uniform_list("remote-collection-list", total, move |range, _, cx| {
+            let Some(app_entity) = view_list.upgrade() else {
+                return Vec::new();
+            };
+            app_entity.update(cx, |app, cx| {
+                let Some(items) = app.state.sources.remote.collection.value() else {
+                    return Vec::new();
+                };
+                let mut rows = Vec::with_capacity(range.len());
+                for idx in range {
+                    let Some(item) = items.get(idx) else {
+                        continue;
+                    };
+                    rows.push(app.render_remote_track_row(
+                        "rc-tr",
+                        idx,
+                        u32::try_from(idx.saturating_add(1)).unwrap_or(u32::MAX),
+                        item,
+                        RemoteList::Collection,
+                        true,
+                        &tok,
+                        cx,
+                    ));
+                }
+                rows
+            })
+        })
+        .size_full()
+        .pb(px(if has_more { 8.0 } else { 28.0 }))
+        .track_scroll(&self.remote_collection_scroll);
+
+        let rows = smooth_scroll_list(
+            &self.remote_collection_scroll,
+            &self.smooth_scrolls.remote_collection,
+            self.state.reduce_motion,
+            list,
+        );
 
         div()
-            .w_full()
+            .size_full()
+            .min_h(px(0.0))
             .flex()
             .flex_col()
             .gap(px(10.0))
             .child(header)
-            .child(rows)
+            .child(div().flex_1().min_h(px(0.0)).w_full().child(rows))
             .when(has_more, |col| {
                 col.child(
-                    div().pt(px(8.0)).child(
+                    div().pt(px(8.0)).pb(px(20.0)).child(
                         secondary_icon_button(
                             "rc-more",
                             Icon::Plus,

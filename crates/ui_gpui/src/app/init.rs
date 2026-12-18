@@ -106,6 +106,7 @@ impl TimbreApp {
             artists_scroll: UniformListScrollHandle::new(),
             tracks_scroll: UniformListScrollHandle::new(),
             playlist_scroll: UniformListScrollHandle::new(),
+            remote_collection_scroll: UniformListScrollHandle::new(),
             folders_scroll: UniformListScrollHandle::new(),
             queue_scroll: UniformListScrollHandle::new(),
             album_detail_scroll: ScrollHandle::new(),
@@ -119,20 +120,30 @@ impl TimbreApp {
             smooth_scrolls: SmoothScrollStates::default(),
             updates: crate::app::actions_updates::UpdatesUi::new(host_status),
             lyrics_offset_saves: crate::app::actions_stream::LyricsOffsetSaver::default(),
+            art_retry_deadline: None,
         };
 
-        app.spawn_device_enum(false, cx);
-        app.start_auto_update_check(cx);
-        app.start_media_controls_loop(window, cx);
-        app.sync_mpris_state();
+        app.start_background_tasks(ui_prefs.last_server_id, window, cx);
+        app
+    }
+
+    fn start_background_tasks(
+        &mut self,
+        last_server_id: Option<timbre_client_kernel::ServerId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.spawn_device_enum(false, cx);
+        self.start_auto_update_check(cx);
+        self.start_media_controls_loop(window, cx);
+        self.sync_mpris_state();
         start_polling_loops(window, cx);
-        if let Some(last_id) = ui_prefs.last_server_id {
+        if let Some(last_id) = last_server_id {
             cx.spawn(async move |this, cx| {
                 let _ = this.update(cx, |app, cx| app.action_connect_saved(last_id, cx));
             })
             .detach();
         }
-        app
     }
 }
 

@@ -7,7 +7,7 @@ pub mod unified_search;
 use super::remote::RemoteBrowseState;
 use super::sources_library::{LibraryPaging, LibraryTab};
 use crate::app::motion::MotionSlot;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 use timbre_client_kernel::{
     FederatedEntity, LinkStart, ProviderHealth, ProviderItem, ProviderSetup, ProviderSetupState,
@@ -17,6 +17,9 @@ pub use unified_search::UnifiedSearchState;
 
 /// Minimum cooldown between duplicate `ProviderAuthRequired` relink toasts.
 pub const RELINK_TOAST_COOLDOWN: Duration = Duration::from_secs(5);
+
+/// Maximum number of mirrored federated entities retained in UI memory.
+pub const MAX_ENTITIES: usize = 4_096;
 
 /// Active Search scope selector (`All` unified deduplicated search, `Library`
 /// local instant search, or one specific external provider).
@@ -58,6 +61,8 @@ pub struct SourcesUiState {
     pub providers_refresh_seq: u64,
     /// Mirrored remote track entities indexed by wire id (`<provider>~<native>`).
     pub entities_by_id: HashMap<String, FederatedEntity>,
+    /// FIFO insertion order bounding [`Self::entities_by_id`] to [`MAX_ENTITIES`].
+    pub entities_order: VecDeque<String>,
     /// Active inline account-linking flow, if any.
     pub active_link: Option<ActiveLinkFlow>,
     /// Provider id currently selected for collection browsing inside `Route::Sources`.
@@ -201,15 +206,30 @@ impl SourcesUiState {
 
     /// Replace mirrored remote entities from local storage.
     pub fn set_entities(&mut self, entities: Vec<FederatedEntity>) {
-        self.entities_by_id = entities
-            .into_iter()
-            .map(|entity| (entity.id.clone(), entity))
-            .collect();
+        self.entities_by_id.clear();
+        self.entities_order.clear();
+        for entity in entities {
+            self.upsert_entity(entity);
+        }
     }
 
-    /// Insert or update one federated entity snapshot optimistically.
+    /// Insert or update one federated entity snapshot optimistically, evicting
+    /// oldest entries once [`MAX_ENTITIES`] is reached.
     pub fn upsert_entity(&mut self, entity: FederatedEntity) {
-        self.entities_by_id.insert(entity.id.clone(), entity);
+        if let Some(existing) = self.entities_by_id.get_mut(&entity.id) {
+            *existing = entity;
+            return;
+        }
+        while self.entities_by_id.len() >= MAX_ENTITIES {
+            if let Some(oldest) = self.entities_order.pop_front() {
+                self.entities_by_id.remove(&oldest);
+            } else {
+                break;
+            }
+        }
+        let id = entity.id.clone();
+        self.entities_order.push_back(id.clone());
+        self.entities_by_id.insert(id, entity);
     }
 
     /// Return `true` if a `ProviderAuthRequired` toast should be shown now,

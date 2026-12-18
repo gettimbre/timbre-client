@@ -253,6 +253,7 @@ pub(crate) struct SmoothScrollStates {
     pub(crate) search: crate::smooth_scroll::SmoothScrollState,
     pub(crate) sources: crate::smooth_scroll::SmoothScrollState,
     pub(crate) remote: crate::smooth_scroll::SmoothScrollState,
+    pub(crate) remote_collection: crate::smooth_scroll::SmoothScrollState,
     pub(crate) queue: crate::smooth_scroll::SmoothScrollState,
     pub(crate) settings_devices: crate::smooth_scroll::SmoothScrollState,
 }
@@ -272,6 +273,7 @@ impl SmoothScrollStates {
             &self.search,
             &self.sources,
             &self.remote,
+            &self.remote_collection,
             &self.queue,
             &self.settings_devices,
         ] {

@@ -249,6 +249,7 @@ fn open_and_migrate(path: &Path) -> Fallible<Connection> {
     let mut conn = Connection::open(path).map_err(|err| db_err("opening catalog.db", &err))?;
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
+         PRAGMA journal_size_limit = 67108864;
          PRAGMA synchronous = NORMAL;
          PRAGMA foreign_keys = ON;
          PRAGMA busy_timeout = 5000;",

@@ -235,3 +235,22 @@ fn gapless_prefetch_silently_skips_degraded_and_auth_expired_sources_only() {
     sources.upsert_entity(linked);
     assert!(!sources.should_skip_prefetch(&ytm_track, false));
 }
+
+#[test]
+fn entities_by_id_is_capped_with_fifo_eviction() {
+    use timbre_ui_gpui::app::state::sources::MAX_ENTITIES;
+    let mut sources = SourcesUiState::default();
+    for i in 0..(MAX_ENTITIES + 5) {
+        sources.upsert_entity(make_entity(&format!("ytm~{i}")));
+    }
+    assert_eq!(sources.entities_by_id.len(), MAX_ENTITIES);
+    assert!(!sources.entities_by_id.contains_key("ytm~0"));
+    assert!(!sources.entities_by_id.contains_key("ytm~4"));
+    assert!(sources.entities_by_id.contains_key("ytm~5"));
+    let latest = format!("ytm~{}", MAX_ENTITIES + 4);
+    assert!(sources.entities_by_id.contains_key(&latest));
+    // Updating an existing entry must not evict another entry.
+    sources.upsert_entity(make_entity("ytm~5"));
+    assert_eq!(sources.entities_by_id.len(), MAX_ENTITIES);
+    assert!(sources.entities_by_id.contains_key("ytm~6"));
+}

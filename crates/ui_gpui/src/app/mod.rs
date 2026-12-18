@@ -190,6 +190,7 @@ pub struct TimbreApp {
     pub(crate) artists_scroll: UniformListScrollHandle,
     pub(crate) tracks_scroll: UniformListScrollHandle,
     pub(crate) playlist_scroll: UniformListScrollHandle,
+    pub(crate) remote_collection_scroll: UniformListScrollHandle,
     pub(crate) folders_scroll: UniformListScrollHandle,
     pub(crate) queue_scroll: UniformListScrollHandle,
     pub(crate) album_detail_scroll: ScrollHandle,
@@ -203,6 +204,7 @@ pub struct TimbreApp {
     pub(crate) smooth_scrolls: SmoothScrollStates,
     pub(crate) updates: actions_updates::UpdatesUi,
     pub(crate) lyrics_offset_saves: actions_stream::LyricsOffsetSaver,
+    pub(crate) art_retry_deadline: Option<std::time::Instant>,
 }
 
 impl TimbreApp {

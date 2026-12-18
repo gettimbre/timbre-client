@@ -85,6 +85,7 @@ impl<K: Eq + Hash + Clone, V> BoundedLru<K, V> {
 
 const INITIAL_RETRY_SECS: u64 = 15;
 const MAX_RETRY_SECS: u64 = 120;
+const MAX_RETRY_ATTEMPTS: u8 = 4;
 const PRUNE_THRESHOLD: usize = 256;
 
 pub(crate) fn clear_bit<K: Eq + Hash>(map: &mut HashMap<K, u8>, key: &K, bit: u8) -> bool {
@@ -147,6 +148,7 @@ impl<K: Eq + Hash + Clone> TransientBackoff<K> {
         self.slots
             .get(key)
             .and_then(|arr| arr.get(slot).copied().flatten())
+            .filter(|(_, count)| *count < MAX_RETRY_ATTEMPTS)
             .map(|(until, _)| until.saturating_duration_since(now))
             .filter(|left| !left.is_zero())
     }
@@ -180,5 +182,27 @@ impl<K: Eq + Hash + Clone> TransientBackoff<K> {
 
     pub(crate) fn clear(&mut self) {
         self.slots.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transient_backoff_stops_reporting_retry_after_max_attempts() {
+        let mut backoff = TransientBackoff::default();
+        let now = std::time::Instant::now();
+        let key = "art-1".to_owned();
+        for attempt in 1..MAX_RETRY_ATTEMPTS {
+            backoff.record_failure(&key, 0, now);
+            assert!(
+                backoff.remaining(&key, 0, now).is_some(),
+                "attempt {attempt}"
+            );
+        }
+        backoff.record_failure(&key, 0, now);
+        assert_eq!(backoff.remaining(&key, 0, now), None);
+        assert!(backoff.is_cooling_down(&key, 0, now));
     }
 }

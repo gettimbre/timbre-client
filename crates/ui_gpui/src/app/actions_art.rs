@@ -90,19 +90,42 @@ impl TimbreApp {
             let next = cache_entity.update(cx, |cache, cx| {
                 cache.finish_fetch(epoch, id, size, outcome, cx)
             });
+            let still_online = !offline
+                && this
+                    .read_with(cx, |app, _| !app.state.connection.offline_mode)
+                    .unwrap_or(false);
             if transient
+                && still_online
                 && let Some(wait) =
                     cache_entity.read_with(cx, |cache, _| cache.retry_in(&retry_id, size))
             {
-                // Nothing repaints an idle screen once the backoff expires, so
-                // ask for one; the next render issues the retry.
-                let timer = cx.background_executor().timer(wait + RETRY_SLACK);
-                let weak = this.clone();
-                cx.spawn(async move |cx| {
-                    timer.await;
-                    let _ = weak.update(cx, |_, cx| cx.notify());
-                })
-                .detach();
+                // Coalesce pending transient retries onto one timer so dozens
+                // of broken covers do not spawn separate full-window repaints.
+                let delay = wait + RETRY_SLACK;
+                let deadline = std::time::Instant::now() + delay;
+                let should_spawn = this
+                    .update(cx, |app, _| {
+                        if app.art_retry_deadline.is_some_and(|d| d <= deadline) {
+                            return false;
+                        }
+                        app.art_retry_deadline = Some(deadline);
+                        true
+                    })
+                    .unwrap_or(false);
+                if should_spawn {
+                    let timer = cx.background_executor().timer(delay);
+                    let weak = this.clone();
+                    cx.spawn(async move |cx| {
+                        timer.await;
+                        let _ = weak.update(cx, |app, cx| {
+                            app.art_retry_deadline = None;
+                            if !app.state.connection.offline_mode {
+                                cx.notify();
+                            }
+                        });
+                    })
+                    .detach();
+                }
             }
             if let Some((next_epoch, next_id, next_size)) = next {
                 let _ = this.update(cx, |app, cx| {

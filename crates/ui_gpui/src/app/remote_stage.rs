@@ -97,6 +97,20 @@ impl TimbreApp {
                 LoadPhase::Empty => empty_stage("This page could not be loaded", tokens),
             };
         };
+        self.wrap_remote_body(page, body)
+    }
+
+    fn wrap_remote_body(&self, page: &RemotePage, body: AnyElement) -> AnyElement {
+        if self.is_self_scrolling_collection(page) {
+            return div()
+                .size_full()
+                .min_w(px(0.0))
+                .min_h(px(0.0))
+                .px(px(24.0))
+                .pt(px(20.0))
+                .child(body)
+                .into_any_element();
+        }
         smooth_scroll_div(
             &self.remote_scroll,
             &self.smooth_scrolls.remote,
@@ -112,5 +126,16 @@ impl TimbreApp {
                 .pb(px(28.0))
                 .child(body),
         )
+    }
+
+    fn is_self_scrolling_collection(&self, page: &RemotePage) -> bool {
+        matches!(page, RemotePage::Collection { .. })
+            && self
+                .state
+                .sources
+                .remote
+                .collection
+                .value()
+                .is_some_and(|items| !items.is_empty())
     }
 }
