@@ -11,8 +11,9 @@ use crate::app::sources_link::{muted_hint, render_collection_row};
 use crate::app::state::sources_library::LibraryTab;
 use crate::app::widgets::{primary_icon_button, secondary_button, secondary_icon_button};
 use crate::icons::Icon;
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, Div, FontWeight, div, prelude::*, px};
+use gpui::{AnyElement, Context, Div, FontWeight, div, prelude::*};
 use timbre_client_kernel::{ArtId, ProviderItem};
 
 const ALBUM_CARD_PX: f32 = 148.0;

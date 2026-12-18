@@ -9,9 +9,10 @@ use crate::app::surface::{SCROLL_END_PAD_PX, card_page_header};
 use crate::app::tracks_row::{RemoteBadges, TrackRowCtx, render_track_list_row};
 use crate::app::widgets::{empty_stage, flex_grow_weight, text_tab};
 use crate::icons::{Icon, icon};
+use crate::scale::px;
 use crate::smooth_scroll::smooth_scroll_list;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, FontWeight, Window, div, prelude::*, px, uniform_list};
+use gpui::{AnyElement, Context, FontWeight, Window, div, prelude::*, uniform_list};
 
 impl TimbreApp {
     pub(crate) fn render_tracks_view(

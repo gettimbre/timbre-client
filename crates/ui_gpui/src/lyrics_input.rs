@@ -2,8 +2,9 @@
 //! `SpringLyricsElement`: click-to-seek and temporary manual wheel override.
 
 use crate::lyrics_paint::resolve_clicked_timestamp;
+use crate::scale::px;
 use crate::scrubber_element::SeekCallback;
-use gpui::{DispatchPhase, EntityId, Hitbox, MouseButton, MouseDownEvent, ScrollEvent, Window, px};
+use gpui::{DispatchPhase, EntityId, Hitbox, MouseButton, MouseDownEvent, ScrollEvent, Window};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -109,7 +110,7 @@ pub(crate) fn register_lyrics_listeners(
         if phase != DispatchPhase::Bubble || !wheel_hitbox.is_hovered(window) {
             return;
         }
-        let delta_y = f32::from(event.delta.pixel_delta(px(line_height_px)).y);
+        let delta_y = crate::scale::design(event.delta.pixel_delta(px(line_height_px)).y);
         if !delta_y.is_finite() || delta_y.abs() < 0.01 {
             return;
         }
@@ -134,7 +135,8 @@ pub(crate) fn register_lyrics_listeners(
         {
             return;
         }
-        if let Some(start_ms) = resolve_clicked_timestamp(&hit_targets, f32::from(event.position.y))
+        if let Some(start_ms) =
+            resolve_clicked_timestamp(&hit_targets, crate::scale::design(event.position.y))
         {
             manual_scroll.active.store(false, Ordering::Release);
             if let Some(cb) = &seek_cb {

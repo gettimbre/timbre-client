@@ -14,9 +14,10 @@ use crate::app::transport_controls::{
 };
 use crate::app::widgets::{borderless_icon_button, favorite_icon_button, render_meta_chip};
 use crate::icons::{Icon, icon};
+use crate::scale::px;
 use crate::theme::ThemeTokens;
 use crate::views::{cached_fixed, cached_flex_h};
-use gpui::{AnyElement, AnyView, Context, FontWeight, div, prelude::*, px};
+use gpui::{AnyElement, AnyView, Context, FontWeight, div, prelude::*};
 use timbre_client_core::{RepeatMode, RightTab};
 use timbre_client_kernel::{PlaybackState, ThemeMode, Track};
 

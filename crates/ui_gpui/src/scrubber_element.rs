@@ -2,11 +2,12 @@
 //! `Arc<PlaybackClock>`.
 
 use crate::frame_clock::{RepaintSlot, schedule_repaint, scrubber_repaint_interval};
+use crate::scale::px;
 use crate::theme::tokens_for_with_palette;
 use gpui::{
     App, Bounds, Corners, DispatchPhase, Element, ElementId, EntityId, GlobalElementId, Hitbox,
     HitboxBehavior, InspectorElementId, LayoutId, Length, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Style, Window, fill, point, px, size,
+    MouseMoveEvent, MouseUpEvent, Pixels, Style, Window, fill, point, size,
 };
 use std::panic::Location;
 use std::sync::Arc;
@@ -156,15 +157,16 @@ impl Element for ScrubberElement {
         };
         let progress = compute_progress(override_ms, snap.duration_ms, snap.progress());
         let tokens = tokens_for_with_palette(self.theme, self.song_palette);
-        let origin_x = f32::from(bounds.origin.x);
-        let width_px = f32::from(bounds.size.width);
+        let origin_x = crate::scale::design(bounds.origin.x);
+        let width_px = crate::scale::design(bounds.size.width);
         let safe_w = if width_px.is_finite() {
             width_px.max(0.0)
         } else {
             0.0
         };
         let track_h = 4.0_f32;
-        let track_y = f32::from(bounds.origin.y) + (f32::from(bounds.size.height) - track_h) * 0.5;
+        let track_y = crate::scale::design(bounds.origin.y)
+            + (crate::scale::design(bounds.size.height) - track_h) * 0.5;
         let track_bounds = Bounds {
             origin: point(bounds.origin.x, px(track_y)),
             size: size(bounds.size.width, px(track_h)),
@@ -263,8 +265,12 @@ fn register_scrub_listeners(
         if duration_ms == 0 {
             return;
         }
-        let target_ms =
-            seek_ms_from_click(origin_x, width_px, f32::from(event.position.x), duration_ms);
+        let target_ms = seek_ms_from_click(
+            origin_x,
+            width_px,
+            crate::scale::design(event.position.x),
+            duration_ms,
+        );
         down_drag.preview_ms.store(target_ms, Ordering::Release);
         down_drag.dragging.store(true, Ordering::Release);
         cx.notify(view_id);
@@ -293,8 +299,12 @@ fn register_scrub_listeners(
             cx.notify(view_id);
             return;
         }
-        let target_ms =
-            seek_ms_from_click(origin_x, width_px, f32::from(event.position.x), duration_ms);
+        let target_ms = seek_ms_from_click(
+            origin_x,
+            width_px,
+            crate::scale::design(event.position.x),
+            duration_ms,
+        );
         move_drag.preview_ms.store(target_ms, Ordering::Release);
         cx.notify(view_id);
     });
@@ -313,7 +323,7 @@ fn register_scrub_listeners(
                 let target_ms = seek_ms_from_click(
                     origin_x,
                     width_px,
-                    f32::from(event.position.x),
+                    crate::scale::design(event.position.x),
                     duration_ms,
                 );
                 commit_seek(target_ms, &up_clock, on_seek.as_ref(), cx);

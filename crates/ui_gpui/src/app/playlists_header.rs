@@ -6,8 +6,9 @@ use crate::app::ellipsis::EllipsisExt;
 use crate::app::state::{format_album_runtime, format_count, format_track_count};
 use crate::app::widgets::{primary_icon_button, square_icon_button, with_tnum};
 use crate::icons::Icon;
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, div, prelude::*};
 use timbre_client_kernel::{Playlist, PlaylistId, PlaylistSummary};
 
 pub(crate) fn render_playlist_list_row(

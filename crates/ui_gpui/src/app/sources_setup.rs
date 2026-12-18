@@ -8,8 +8,9 @@ use crate::app::widgets::{
 };
 use crate::app::widgets_links::{linked_text, opens_link, url_link};
 use crate::icons::{Icon, icon};
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, FontWeight, Hsla, div, hsla, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, Hsla, div, hsla, prelude::*};
 use timbre_client_core::auth_flows::{SetupBadge, group_fields};
 use timbre_client_kernel::{ConfigField, ConfigRequirement, ProviderStatus};
 

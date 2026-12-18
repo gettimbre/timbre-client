@@ -324,7 +324,7 @@ fn wire_input_callbacks(inputs: &InputEntities, cx: &mut Context<TimbreApp>) {
                 this.state.search_query = query;
                 this.state.catalog.cached_search = None;
                 this.search_scroll
-                    .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
+                    .set_offset(gpui::point(crate::scale::px(0.0), crate::scale::px(0.0)));
                 match this.state.sources.search_scope {
                     SearchScope::All => {
                         this.schedule_unified_search(cx);

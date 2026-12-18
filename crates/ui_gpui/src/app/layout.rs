@@ -107,7 +107,7 @@ pub(crate) fn content_card_width(
         return w;
     }
     cold_card_width(
-        f32::from(window.viewport_size().width),
+        crate::scale::design(window.viewport_size().width),
         sidebar_open,
         right_drawer_open,
     )

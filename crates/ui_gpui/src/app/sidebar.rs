@@ -9,8 +9,9 @@ use crate::app::tooltip::TipExt;
 use crate::app::widgets::borderless_icon_button;
 use crate::brand_mark::brand_mark;
 use crate::icons::{Icon, icon};
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, FontWeight, WindowControlArea, canvas, div, hsla, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, WindowControlArea, canvas, div, hsla, prelude::*};
 use std::rc::Rc;
 use timbre_client_kernel::ThemeMode;
 
@@ -29,8 +30,8 @@ impl TimbreApp {
         let origin_probe = canvas(
             move |bounds, _, _| {
                 let mut probe = probe_slot.get();
-                probe.pane_origin_x = f32::from(bounds.origin.x);
-                probe.pane_origin_y = f32::from(bounds.origin.y);
+                probe.pane_origin_x = crate::scale::design(bounds.origin.x);
+                probe.pane_origin_y = crate::scale::design(bounds.origin.y);
                 probe_slot.set(probe);
             },
             |_, (), _, _| {},

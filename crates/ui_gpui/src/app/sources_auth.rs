@@ -10,8 +10,9 @@ use crate::app::widgets::{
 };
 use crate::app::widgets_links::{linked_text, opens_link, url_link};
 use crate::icons::Icon;
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, div, prelude::*};
 use std::time::{Duration, Instant};
 
 fn clock(d: Duration) -> String {

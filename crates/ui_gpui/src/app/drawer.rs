@@ -11,10 +11,11 @@ use crate::app::motion::TEXT_TAB_UNDERLINE_WIDTH_PX;
 use crate::app::tooltip::TipExt;
 use crate::app::widgets::{borderless_icon_button, render_equalizer_bars};
 use crate::icons::Icon;
+use crate::scale::px;
 use crate::theme::ThemeTokens;
 use crate::views::{DrawerTabProbe, cached_fill};
 use gpui::{
-    AnyElement, AnyView, Context, ElementId, FontWeight, SharedString, canvas, div, prelude::*, px,
+    AnyElement, AnyView, Context, ElementId, FontWeight, SharedString, canvas, div, prelude::*,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -38,8 +39,8 @@ impl TimbreApp {
         let origin_probe = canvas(
             move |bounds, _, _| {
                 let mut probe = probe_slot.get();
-                probe.pane_origin_x = f32::from(bounds.origin.x);
-                probe.pane_origin_y = f32::from(bounds.origin.y);
+                probe.pane_origin_x = crate::scale::design(bounds.origin.x);
+                probe.pane_origin_y = crate::scale::design(bounds.origin.y);
                 probe_slot.set(probe);
             },
             |_, (), _, _| {},
@@ -315,9 +316,10 @@ fn drawer_text_tab(
     let underline_probe = canvas(
         move |bounds, _, _| {
             let mut probe = probe_cell.get();
-            let center_local_x = f32::from(bounds.origin.x) + f32::from(bounds.size.width) * 0.5
+            let center_local_x = crate::scale::design(bounds.origin.x)
+                + crate::scale::design(bounds.size.width) * 0.5
                 - probe.pane_origin_x;
-            probe.underline_local_y = f32::from(bounds.origin.y) - probe.pane_origin_y;
+            probe.underline_local_y = crate::scale::design(bounds.origin.y) - probe.pane_origin_y;
             if is_lyrics {
                 probe.lyrics_local_x = center_local_x;
                 probe.valid = true;

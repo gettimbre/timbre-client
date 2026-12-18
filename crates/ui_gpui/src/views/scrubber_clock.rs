@@ -3,9 +3,10 @@
 use crate::app::state::format_duration_ms;
 use crate::app::volume_slider::{VolumeCallback, VolumeSliderElement};
 use crate::app::widgets::with_tnum;
+use crate::scale::px;
 use crate::scrubber_element::{ScrubberElement, SeekCallback};
 use crate::theme::tokens_for_with_palette;
-use gpui::{Context, Render, SharedString, Window, div, prelude::*, px};
+use gpui::{Context, Render, SharedString, Window, div, prelude::*};
 use std::sync::Arc;
 #[cfg(all(test, feature = "spike"))]
 use std::sync::atomic::{AtomicU64, Ordering};

@@ -1,10 +1,11 @@
 //! Panic-free single-line ellipsis element replacing GPUI 0.2.2's
 //! `TextLayout::truncate_line` + repeated-layout-pass `runs` mutation bug.
 
+use crate::scale::px;
 use gpui::{
     App, AvailableSpace, Bounds, ContentMask, Div, Element, ElementId, GlobalElementId,
     InspectorElementId, LayoutId, Pixels, ShapedLine, SharedString, Stateful, Style, TextAlign,
-    TextStyle, TruncateFrom, Window, point, prelude::*, px, size,
+    TextStyle, TruncateFrom, Window, point, prelude::*, size,
 };
 use std::borrow::Cow;
 use std::panic::Location;

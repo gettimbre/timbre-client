@@ -10,10 +10,11 @@ use crate::app::expand::expand_backdrop;
 use crate::app::motion::{
     EXPAND_ENTER_OMEGA, EXPAND_EXIT_OMEGA, Spring, UNIT_EPS_POS, UNIT_EPS_VEL,
 };
+use crate::scale::px;
 use crate::views::{AmbientView, cached_fill};
 use gpui::{
     AnyView, BoxShadow, Context, Entity, Hsla, Render, Rgba, WeakEntity, Window, canvas, div, hsla,
-    point, prelude::*, px,
+    point, prelude::*,
 };
 #[cfg(all(test, feature = "spike"))]
 use std::sync::Arc;
@@ -218,7 +219,7 @@ impl Render for ExpandSheetView {
         let (p, settled) = self.advance_progress(Instant::now());
         self.sync_polarity_and_unmount(p, settled, cx);
 
-        let vp_h = f32::from(window.viewport_size().height);
+        let vp_h = crate::scale::design(window.viewport_size().height);
         let travel_h = (vp_h + SHEET_SHADOW_CLEARANCE_PX).max(240.0);
         let dy = (1.0 - p) * travel_h;
         let moving = !settled;

@@ -8,8 +8,9 @@ use crate::app::ellipsis::EllipsisExt;
 use crate::app::motion::motion_wrap_flow;
 use crate::app::state::remote::{DiscographyTab, split_discography};
 use crate::app::widgets::{section_heading, text_tab};
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Background, Context, FontWeight, div, prelude::*, px};
+use gpui::{AnyElement, Background, Context, FontWeight, div, prelude::*};
 use timbre_client_kernel::{ArtId, ProviderArtistPage, ProviderItem};
 
 const BIO_PREVIEW_CHARS: usize = 280;

@@ -5,8 +5,9 @@ use crate::app::TimbreApp;
 use crate::app::settings_updates::{command_row, hint_block};
 use crate::app::widgets::popover_shadow;
 use crate::app::widgets_buttons::{ghost_button, primary_button};
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{Context, FontWeight, MouseButton, div, prelude::*, px};
+use gpui::{Context, FontWeight, MouseButton, div, prelude::*};
 
 impl TimbreApp {
     pub(crate) fn render_update_banner(

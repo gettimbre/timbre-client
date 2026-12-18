@@ -12,7 +12,8 @@ pub(crate) use rail::{DrawerTabProbe, RailView, SidebarNavProbe};
 pub(crate) use scrubber_clock::VolumeSliderView;
 pub use scrubber_clock::{ClockLabelView, ScrubberView};
 
-use gpui::{StyleRefinement, div, prelude::*, px};
+use crate::scale::px;
+use gpui::{StyleRefinement, div, prelude::*};
 
 pub(crate) fn cached_fill() -> StyleRefinement {
     div().size_full().style().clone()

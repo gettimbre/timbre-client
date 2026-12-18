@@ -9,11 +9,12 @@ pub use buffer::TextInputState;
 pub use keys::{ClipboardChord, EditMods, TextInputAction, clipboard_chord};
 
 use crate::app::physical_key::is_us_key;
+use crate::scale::px;
 use crate::theme::{ThemeTokens, tokens_for_with_palette};
 use caret_scroll::shape_input_text;
 use gpui::{
     ClipboardItem, Context, FocusHandle, KeyDownEvent, MouseDownEvent, Render, SharedString,
-    Subscription, Window, canvas, div, prelude::*, px,
+    Subscription, Window, canvas, div, prelude::*,
 };
 use keys::is_handled_input_key;
 use std::cell::Cell;
@@ -249,8 +250,9 @@ impl TextInput {
         let (before, after) = self.state.display_segments();
         let full = format!("{before}{after}");
         if !full.is_empty() {
-            let rel_x =
-                (f32::from(event.position.x) - self.text_origin_x.get() + self.scroll_x).max(0.0);
+            let rel_x = (crate::scale::design(event.position.x) - self.text_origin_x.get()
+                + self.scroll_x)
+                .max(0.0);
             let shaped = shape_input_text(&full, window);
             let byte_idx = shaped.closest_index_for_x(px(rel_x));
             let char_idx = full
@@ -278,8 +280,8 @@ impl Render for TextInput {
         let width_slot = Rc::clone(&self.viewport_width);
         let bounds_probe = canvas(
             move |bounds, _, _| {
-                origin_slot.set(f32::from(bounds.origin.x));
-                width_slot.set(f32::from(bounds.size.width));
+                origin_slot.set(crate::scale::design(bounds.origin.x));
+                width_slot.set(crate::scale::design(bounds.size.width));
             },
             |_, (), _, _| {},
         )

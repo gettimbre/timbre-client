@@ -8,8 +8,9 @@ use crate::app::state::remote::RemoteRef;
 use crate::app::tooltip::TipExt;
 use crate::app::widgets::{primary_icon_button, secondary_button, square_icon_button};
 use crate::icons::Icon;
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, div, prelude::*};
 use timbre_client_kernel::model_federation::capability;
 use timbre_client_kernel::{EntityKind, ProviderItem};
 

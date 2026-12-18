@@ -3,7 +3,8 @@
 
 use crate::app::TimbreApp;
 use crate::app::motion::LOADING_HINT_DELAY;
-use gpui::{Context, ScrollStrategy, point, px};
+use crate::scale::px;
+use gpui::{Context, ScrollStrategy, point};
 use timbre_client_core::{RecoveryAction, ToastRecovery};
 use timbre_client_kernel::{
     AlbumId, ArtistId, FolderEntry, FolderId, PlaylistId, RecoveryKind, SphereMode,

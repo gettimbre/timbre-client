@@ -6,9 +6,10 @@
 use crate::app::TimbreApp;
 use crate::app::hero_flight::StageOriginProbe;
 use crate::app::motion::motion_wrap_fill;
+use crate::scale::px;
 use gpui::{
     Background, Context, Render, WeakEntity, Window, canvas, div, linear_color_stop,
-    linear_gradient, prelude::*, px,
+    linear_gradient, prelude::*,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -107,10 +108,10 @@ impl Render for StagePaneView {
             move |bounds, _, cx| {
                 origin_slot.set(StageOriginProbe {
                     valid: true,
-                    x: f32::from(bounds.origin.x),
-                    y: f32::from(bounds.origin.y),
+                    x: crate::scale::design(bounds.origin.x),
+                    y: crate::scale::design(bounds.origin.y),
                 });
-                let w = f32::from(bounds.size.width);
+                let w = crate::scale::design(bounds.size.width);
                 let prev = width_slot.get();
                 if w > 0.0 && prev.is_none_or(|p| (p - w).abs() >= 1.0) {
                     width_slot.set(Some(w));

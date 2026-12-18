@@ -3,11 +3,12 @@
 //! with instant directional reversal, touchpad pass-through, external-reset
 //! detection, and zero idle frame requests.
 
+use crate::scale::px;
 use crate::scroll_thumb::{ScrollThumbState, paint_scroll_thumb};
 use gpui::{
     AnyElement, App, Bounds, DispatchPhase, Element, ElementId, EntityId, GlobalElementId, Hitbox,
     HitboxBehavior, InspectorElementId, IntoElement, LayoutId, Pixels, ScrollDelta, ScrollEvent,
-    ScrollHandle, UniformListScrollHandle, Window, point, px,
+    ScrollHandle, UniformListScrollHandle, Window, point,
 };
 use std::cell::RefCell;
 use std::panic::Location;
@@ -192,8 +193,8 @@ pub(crate) enum ScrollTarget {
 impl ScrollTarget {
     pub(crate) fn offset_y(&self) -> f32 {
         match self {
-            Self::Div(h) => f32::from(h.offset().y),
-            Self::Uniform(h) => f32::from(h.0.borrow().base_handle.offset().y),
+            Self::Div(h) => crate::scale::design(h.offset().y),
+            Self::Uniform(h) => crate::scale::design(h.0.borrow().base_handle.offset().y),
         }
     }
 
@@ -207,14 +208,14 @@ impl ScrollTarget {
 
     pub(crate) fn max_scroll_y(&self) -> f32 {
         match self {
-            Self::Div(h) => f32::from(h.max_offset().y).max(0.0),
+            Self::Div(h) => crate::scale::design(h.max_offset().y).max(0.0),
             Self::Uniform(h) => {
                 let borrow = h.0.borrow();
-                let from_base = f32::from(borrow.base_handle.max_offset().y).max(0.0);
+                let from_base = crate::scale::design(borrow.base_handle.max_offset().y).max(0.0);
                 if from_base > 0.5 {
                     from_base
                 } else if let Some(sz) = borrow.last_item_size {
-                    f32::from(sz.contents.height - sz.item.height).max(0.0)
+                    crate::scale::design(sz.contents.height - sz.item.height).max(0.0)
                 } else {
                     0.0
                 }

@@ -10,11 +10,12 @@ use crate::app::layout::{content_card_inner_width, fluid_album_grid};
 use crate::app::state::format_track_count;
 use crate::app::surface::SCROLL_END_PAD_PX;
 use crate::icons::{Icon, icon};
+use crate::scale::px;
 use crate::smooth_scroll::smooth_scroll_list;
 use crate::theme::ThemeTokens;
 use gpui::{
     AnyElement, Bounds, Context, FontWeight, Pixels, RenderImage, Rgba, WeakEntity, Window, canvas,
-    div, hsla, prelude::*, px, uniform_list,
+    div, hsla, prelude::*, uniform_list,
 };
 use std::cell::Cell;
 use std::rc::Rc;

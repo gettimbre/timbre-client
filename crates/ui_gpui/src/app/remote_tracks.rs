@@ -10,8 +10,9 @@ use crate::app::state::remote::EntityLink;
 use crate::app::tooltip::TipExt;
 use crate::app::widgets::{borderless_icon_button, favorite_icon_button, render_meta_chip};
 use crate::icons::Icon;
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*};
 use timbre_client_kernel::model_federation::capability;
 use timbre_client_kernel::{
     ArtistId, Delivery, EntityKind, PlaybackState, ProviderArtist, ProviderItem,

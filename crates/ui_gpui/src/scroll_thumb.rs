@@ -2,10 +2,11 @@
 //! and zero idle frames painted directly inside `SmoothScrollElement`.
 
 use crate::frame_clock::{RepaintSlot, schedule_repaint};
+use crate::scale::px;
 use crate::smooth_scroll::{ScrollTarget, SmoothScrollState};
 use gpui::{
     App, Bounds, Corners, DispatchPhase, EntityId, Hitbox, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Window, fill, hsla, point, px, size,
+    MouseMoveEvent, MouseUpEvent, Pixels, Window, fill, hsla, point, size,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -84,10 +85,10 @@ pub(crate) fn paint_scroll_thumb(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let viewport_h = f32::from(bounds.size.height);
-    let viewport_w = f32::from(bounds.size.width);
-    let origin_x = f32::from(bounds.origin.x);
-    let origin_y = f32::from(bounds.origin.y);
+    let viewport_h = crate::scale::design(bounds.size.height);
+    let viewport_w = crate::scale::design(bounds.size.width);
+    let origin_x = crate::scale::design(bounds.origin.x);
+    let origin_y = crate::scale::design(bounds.origin.y);
     let max_y = target.max_scroll_y();
     let offset_y = target.offset_y();
 
@@ -97,8 +98,8 @@ pub(crate) fn paint_scroll_thumb(
 
     let now = Instant::now();
     let mouse = window.mouse_position();
-    let mx = f32::from(mouse.x);
-    let my = f32::from(mouse.y);
+    let mx = crate::scale::design(mouse.x);
+    let my = crate::scale::design(mouse.y);
     let right_x = origin_x + viewport_w;
     let rail_hovered = hitbox.should_handle_scroll(window)
         && mx >= right_x - RAIL_HIT_W_PX
@@ -199,10 +200,10 @@ fn register_thumb_drag_listeners(
     thumb_rel_y: f32,
     thumb_h: f32,
 ) {
-    let origin_x = f32::from(bounds.origin.x);
-    let origin_y = f32::from(bounds.origin.y);
-    let viewport_w = f32::from(bounds.size.width);
-    let viewport_h = f32::from(bounds.size.height);
+    let origin_x = crate::scale::design(bounds.origin.x);
+    let origin_y = crate::scale::design(bounds.origin.y);
+    let viewport_w = crate::scale::design(bounds.size.width);
+    let viewport_h = crate::scale::design(bounds.size.height);
     let right_x = origin_x + viewport_w;
 
     let down_thumb = thumb.clone();
@@ -216,8 +217,8 @@ fn register_thumb_drag_listeners(
         {
             return;
         }
-        let mx = f32::from(event.position.x);
-        let my = f32::from(event.position.y);
+        let mx = crate::scale::design(event.position.x);
+        let my = crate::scale::design(event.position.y);
         if mx < right_x - RAIL_HIT_W_PX
             || mx > right_x
             || my < origin_y
@@ -270,7 +271,7 @@ fn register_thumb_drag_listeners(
         let max_y = move_target.max_scroll_y();
         if max_y > 1.0 {
             let next_y = offset_from_rail_y(
-                f32::from(event.position.y),
+                crate::scale::design(event.position.y),
                 origin_y,
                 viewport_h,
                 max_y,

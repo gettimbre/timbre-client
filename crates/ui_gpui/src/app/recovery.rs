@@ -9,9 +9,10 @@ use crate::app::widgets::{
 };
 use crate::brand_mark::brand_mark;
 use crate::icons::Icon;
+use crate::scale::px;
 use crate::theme::ThemeTokens;
 use crate::views::cached_fixed;
-use gpui::{AnyView, Context, ElementId, FontWeight, canvas, div, prelude::*, px};
+use gpui::{AnyView, Context, ElementId, FontWeight, canvas, div, prelude::*};
 use std::time::Instant;
 use timbre_client_core::{BannerRecovery, FullPageRecovery, RecoveryAction, ToastRecovery};
 

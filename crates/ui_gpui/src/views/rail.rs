@@ -6,10 +6,10 @@
 use crate::app::motion::{
     SIDEBAR_INDICATOR_HEIGHT_PX, Spring, TEXT_TAB_UNDERLINE_WIDTH_PX, sidebar_indicator_center_px,
 };
+use crate::scale::px;
 use gpui::{
     App, Bounds, Context, Corners, Element, ElementId, GlobalElementId, Hsla, InspectorElementId,
-    IntoElement, LayoutId, Length, Pixels, Render, SharedString, Style, Window, fill, point, px,
-    size,
+    IntoElement, LayoutId, Length, Pixels, Render, SharedString, Style, Window, fill, point, size,
 };
 use std::cell::Cell;
 use std::panic::Location;
@@ -313,8 +313,8 @@ impl Element for RailElement {
         let Some(anchor) = &self.anchor else {
             return;
         };
-        let slot_x = f32::from(bounds.origin.x);
-        let slot_y = f32::from(bounds.origin.y);
+        let slot_x = crate::scale::design(bounds.origin.x);
+        let slot_y = crate::scale::design(bounds.origin.y);
         match anchor {
             RailAnchor::Sidebar(cell) => {
                 let probe = cell.get();

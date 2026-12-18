@@ -5,7 +5,8 @@
 //! alpha-mask rasterizer tints each glyph cleanly via `.text_color(...)` at 2x
 //! HiDPI resolution without external crates or system font lookup.
 
-use gpui::{AssetSource, Hsla, SharedString, Styled, Svg, px, svg};
+use crate::scale::px;
+use gpui::{AssetSource, Hsla, SharedString, Styled, Svg, svg};
 use std::borrow::Cow;
 
 const SVG_OPEN: &str =

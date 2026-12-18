@@ -9,8 +9,9 @@ use crate::app::ellipsis::EllipsisExt;
 use crate::app::state::{format_album_count, format_track_count, join_meta_parts};
 use crate::app::widgets::{primary_icon_button, secondary_icon_button, with_tnum};
 use crate::icons::{Icon, icon};
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, FontWeight, RenderImage, div, img, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, RenderImage, div, img, prelude::*};
 use std::sync::Arc;
 use timbre_client_kernel::{ArtistDetail, Track};
 

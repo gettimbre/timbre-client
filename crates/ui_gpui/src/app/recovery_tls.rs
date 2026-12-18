@@ -5,8 +5,9 @@ use crate::app::state::{PendingTlsPrompt, format_fingerprint_hex};
 use crate::app::widgets::{popover_shadow, primary_icon_button, secondary_button};
 use crate::brand_mark::brand_mark;
 use crate::icons::Icon;
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{Context, div, prelude::*, px};
+use gpui::{Context, div, prelude::*};
 use timbre_client_core::RecoveryAction;
 
 impl TimbreApp {

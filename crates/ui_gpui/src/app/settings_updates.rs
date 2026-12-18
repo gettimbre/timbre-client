@@ -7,8 +7,9 @@ use crate::app::settings::{section_label, segment_item, segmented_track};
 use crate::app::widgets_buttons::{ghost_button, primary_button};
 use crate::app::widgets_links::link;
 use crate::icons::Icon;
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, ElementId, FontWeight, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Context, ElementId, FontWeight, SharedString, div, prelude::*};
 use std::time::{SystemTime, UNIX_EPOCH};
 use timbre_edge_update::policy::releases_page;
 

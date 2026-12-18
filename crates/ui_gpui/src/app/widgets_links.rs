@@ -2,8 +2,9 @@
 //! standalone link rows. Plugin text is untrusted, so every open goes through
 //! `is_safe_link`.
 
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, App, Div, ElementId, Hsla, MouseButton, Stateful, div, prelude::*, px};
+use gpui::{AnyElement, App, Div, ElementId, Hsla, MouseButton, Stateful, div, prelude::*};
 use timbre_client_core::auth_flows::{TextSpan, is_safe_link, link_label, split_links};
 
 const INLINE_LABEL_CHARS: usize = 64;

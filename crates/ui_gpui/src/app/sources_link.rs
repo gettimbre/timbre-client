@@ -13,8 +13,9 @@ use crate::app::widgets::{
 };
 use crate::app::widgets_links::{linked_text, opens_link, url_link};
 use crate::icons::{Icon, icon};
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, FontWeight, div, hsla, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, div, hsla, prelude::*};
 use std::time::Instant;
 use timbre_client_kernel::{ArtId, LinkStart, ProviderHealth, ProviderItem, ProviderStatus};
 

@@ -3,8 +3,9 @@
 //! ambient Acrylic shell.
 
 use crate::app::widgets::with_tnum;
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, FontWeight, Hsla, div, linear_color_stop, linear_gradient, prelude::*, px};
+use gpui::{AnyElement, FontWeight, Hsla, div, linear_color_stop, linear_gradient, prelude::*};
 
 /// `14px`-rounded translucent glass card with a single `surface_line` hairline
 /// and a faint top highlight, or an optional constant-alpha vertical Aura wash.

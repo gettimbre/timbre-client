@@ -9,11 +9,12 @@ use crate::app::TimbreApp;
 use crate::host::{AppHost, SavedServer};
 use crate::lyrics_fixtures::{LINE_MS, LINES, lyrics, shelf_lyrics, track};
 use crate::lyrics_input::LyricsProbe;
+use crate::scale::px;
 use crate::test_host::StubHost;
 use crate::views::LyricsView;
 use gpui::{
     Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta,
-    ScrollEvent, ScrollSource, TestAppContext, TouchPhase, VisualTestContext, point, px,
+    ScrollEvent, ScrollSource, TestAppContext, TouchPhase, VisualTestContext, point,
 };
 use std::rc::Rc;
 use std::sync::Arc;

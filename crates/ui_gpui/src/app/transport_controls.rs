@@ -5,8 +5,9 @@ use crate::app::TimbreApp;
 use crate::app::tooltip::TipExt;
 use crate::app::widgets::borderless_icon_button;
 use crate::icons::{Icon, icon};
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, div, prelude::*, px};
+use gpui::{AnyElement, Context, div, prelude::*};
 use timbre_client_kernel::ThemeMode;
 
 pub(crate) fn render_mode_dot_button(

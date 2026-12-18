@@ -7,8 +7,9 @@ use crate::app::remote_item_row::REMOTE_ROW_GROUP;
 use crate::app::state::remote::EntityLink;
 use crate::app::widgets::render_meta_chip;
 use crate::icons::{Icon, icon};
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, div, prelude::*, px};
+use gpui::{AnyElement, Context, div, prelude::*};
 use timbre_client_kernel::{AlbumId, ArtistId, EntityKind, ProviderItem};
 
 impl TimbreApp {

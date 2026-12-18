@@ -2,8 +2,9 @@
 
 use crate::app::TimbreApp;
 use crate::app::settings::{section_label, segment_item, segmented_track};
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, div, prelude::*, px};
+use gpui::{AnyElement, Context, div, prelude::*};
 
 impl TimbreApp {
     pub(crate) fn render_autoplay_section(

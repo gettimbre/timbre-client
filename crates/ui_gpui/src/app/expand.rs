@@ -11,11 +11,12 @@ use crate::app::state::format_album_footer_audio;
 use crate::app::tooltip::TipExt;
 use crate::app::window_chrome::render_frameless_topbar_with_controls;
 use crate::icons::{Icon, icon};
+use crate::scale::px;
 use crate::theme::{ThemeTokens, palette_wash_top};
 use crate::views::cached_fill;
 use gpui::{
     AnyElement, AnyView, Background, Context, FontWeight, Hsla, Rgba, Window, div,
-    linear_color_stop, linear_gradient, prelude::*, px,
+    linear_color_stop, linear_gradient, prelude::*,
 };
 use timbre_client_kernel::{SmokedPalette, ThemeMode, Track};
 
@@ -58,8 +59,8 @@ impl TimbreApp {
         let (expand_theme, _) = self.expand_theme_and_palette(cx);
         let tokens = self.expand_tokens(cx);
         let vp = window.viewport_size();
-        let vp_w = f32::from(vp.width);
-        let vp_h = f32::from(vp.height);
+        let vp_w = crate::scale::design(vp.width);
+        let vp_h = crate::scale::design(vp.height);
         let pad_x = if vp_w < 860.0 { 28.0 } else { 56.0 };
         let max_by_w = if self.state.playback.has_lyrics {
             ((vp_w - pad_x * 2.0 - 48.0) * 0.5).max(180.0)

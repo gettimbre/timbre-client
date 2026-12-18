@@ -22,6 +22,7 @@ mod lyrics_input;
 pub mod lyrics_paint;
 #[cfg(all(test, feature = "spike"))]
 mod rail_isolation_test;
+pub mod scale;
 pub mod scroll_thumb;
 pub mod scrubber_element;
 mod shell_backdrop;
@@ -103,7 +104,10 @@ pub fn run_app(host: Arc<dyn AppHost>) {
             let opened = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_min_size: Some(size(px(860.0), px(560.0))),
+                    window_min_size: Some(size(
+                        px(scale::MIN_LAYOUT_WIDTH),
+                        px(scale::MIN_LAYOUT_HEIGHT),
+                    )),
                     window_background: WindowBackgroundAppearance::Blurred,
                     titlebar: Some(TitlebarOptions {
                         title: Some(SharedString::new_static("Timbre")),

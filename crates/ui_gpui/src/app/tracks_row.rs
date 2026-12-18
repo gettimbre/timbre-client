@@ -12,8 +12,9 @@ use crate::app::widgets::{
     render_meta_chip, with_tnum,
 };
 use crate::icons::{Icon, icon};
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, FontWeight, RenderImage, WeakEntity, div, hsla, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, RenderImage, WeakEntity, div, hsla, prelude::*};
 use std::sync::Arc;
 use timbre_client_kernel::{PlaybackState, ThemeMode, Track, Unavailability};
 

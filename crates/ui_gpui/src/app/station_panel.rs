@@ -7,8 +7,9 @@ use crate::app::ellipsis::EllipsisExt;
 use crate::app::motion::motion_wrap_flow;
 use crate::app::tooltip::TipExt;
 use crate::icons::{Icon, icon};
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Background, Context, FontWeight, canvas, div, prelude::*, px};
+use gpui::{AnyElement, Background, Context, FontWeight, canvas, div, prelude::*};
 use std::time::Instant;
 use timbre_client_kernel::StationEvent;
 

@@ -13,10 +13,11 @@ pub use crate::ambient_cadence::{
 
 use crate::ambient_cadence::{AMBIENT_LAYOUT_SECS, AMBIENT_TRANSITION_INTERVAL, drift_bounds};
 use crate::frame_clock::{RepaintSlot, schedule_repaint};
+use crate::scale::px;
 use crate::shell_backdrop::{remote_session, shell_alpha};
 use gpui::{
     App, AppContext, Bounds, Corners, Element, ElementId, Entity, GlobalElementId,
-    InspectorElementId, LayoutId, Length, Pixels, RenderImage, Style, Window, point, px, size,
+    InspectorElementId, LayoutId, Length, Pixels, RenderImage, Style, Window, point, size,
 };
 use image::{Frame, RgbaImage};
 use std::collections::VecDeque;
@@ -385,7 +386,7 @@ mod tests {
         let padded = overscan_bounds(raw);
         assert!((f32::from(padded.origin.x) + 10.0).abs() < 0.01);
         assert!((f32::from(padded.origin.y) + 10.0).abs() < 0.01);
-        assert!((f32::from(padded.size.width) - 1600.0).abs() < 0.01);
-        assert!((f32::from(padded.size.height) - 1000.0).abs() < 0.01);
+        assert!((crate::scale::design(padded.size.width) - 1600.0).abs() < 0.01);
+        assert!((crate::scale::design(padded.size.height) - 1000.0).abs() < 0.01);
     }
 }

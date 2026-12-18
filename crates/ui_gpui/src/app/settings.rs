@@ -5,11 +5,12 @@ use crate::app::TimbreApp;
 use crate::app::ellipsis::EllipsisExt;
 use crate::app::widgets::{borderless_icon_button, popover_shadow};
 use crate::icons::{Icon, icon};
+use crate::scale::px;
 use crate::smooth_scroll::smooth_scroll_div;
 use crate::theme::ThemeTokens;
 use gpui::{
     AnyElement, BoxShadow, Context, ElementId, FontWeight, MouseButton, SharedString, div, hsla,
-    point, prelude::*, px,
+    point, prelude::*,
 };
 use timbre_client_kernel::{ReplayGainMode, ThemeMode};
 

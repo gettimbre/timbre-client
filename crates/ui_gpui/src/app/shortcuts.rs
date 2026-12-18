@@ -6,8 +6,9 @@ use crate::app::TimbreApp;
 use crate::app::state::{Route, ShortcutAction, resolve_shortcut};
 use crate::app::tooltip::TipExt;
 use crate::icons::{Icon, icon};
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, KeyDownEvent, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, KeyDownEvent, Window, div, prelude::*};
 
 impl TimbreApp {
     pub(crate) fn handle_key_down(

@@ -15,8 +15,9 @@ use crate::app::widgets::{
     with_tnum,
 };
 use crate::icons::{Icon, icon};
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, FontWeight, div, hsla, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, div, hsla, prelude::*};
 use timbre_client_kernel::model_federation::capability;
 use timbre_client_kernel::{
     ArtId, Delivery, EntityKind, PlaybackState, ProviderItem, ThemeMode, TrackId,

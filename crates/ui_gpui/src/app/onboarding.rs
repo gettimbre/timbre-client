@@ -7,8 +7,9 @@ use crate::app::ellipsis::EllipsisExt;
 use crate::app::window_chrome::render_frameless_topbar;
 use crate::brand_mark::brand_mark;
 use crate::host::SavedServer;
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, FontWeight, MouseButton, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, MouseButton, Window, div, prelude::*};
 use timbre_client_kernel::AuthMode;
 
 impl TimbreApp {

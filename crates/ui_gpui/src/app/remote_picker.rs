@@ -5,8 +5,9 @@ use crate::app::TimbreApp;
 use crate::app::motion::motion_wrap_flow;
 use crate::app::widgets::{borderless_icon_button, popover_shadow, secondary_button};
 use crate::icons::Icon;
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Background, Context, Div, FontWeight, div, prelude::*, px};
+use gpui::{AnyElement, Background, Context, Div, FontWeight, div, prelude::*};
 use std::time::Instant;
 use timbre_client_kernel::ProviderItem;
 

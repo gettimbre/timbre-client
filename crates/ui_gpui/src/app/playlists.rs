@@ -11,9 +11,10 @@ use crate::app::state::{LoadPhase, format_album_runtime, format_count, format_tr
 use crate::app::surface::card_page_header;
 use crate::app::widgets::empty_stage;
 use crate::icons::Icon;
+use crate::scale::px;
 use crate::smooth_scroll::{smooth_scroll_div, smooth_scroll_list};
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, FontWeight, Window, div, prelude::*, px, uniform_list};
+use gpui::{AnyElement, Context, FontWeight, Window, div, prelude::*, uniform_list};
 use std::time::Instant;
 use timbre_client_kernel::Playlist;
 

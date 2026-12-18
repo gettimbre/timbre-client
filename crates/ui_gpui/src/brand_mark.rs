@@ -2,8 +2,9 @@
 //! SVG layers so they follow the theme ink and accent.
 
 use crate::icons::{Icon, icon};
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{Div, div, prelude::*, px};
+use gpui::{Div, div, prelude::*};
 
 const ECHO_OPACITY: f32 = 0.45;
 

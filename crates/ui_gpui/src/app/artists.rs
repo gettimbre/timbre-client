@@ -14,11 +14,10 @@ use crate::app::layout::{
 use crate::app::state::{LoadPhase, format_album_count, format_count};
 use crate::app::surface::card_page_header;
 use crate::app::widgets::{empty_stage, titled_section, with_tnum};
+use crate::scale::px;
 use crate::smooth_scroll::{smooth_scroll_div, smooth_scroll_list};
 use crate::theme::ThemeTokens;
-use gpui::{
-    AnyElement, Context, FontWeight, WeakEntity, Window, div, prelude::*, px, uniform_list,
-};
+use gpui::{AnyElement, Context, FontWeight, WeakEntity, Window, div, prelude::*, uniform_list};
 use std::sync::Arc;
 use std::time::Instant;
 use timbre_client_kernel::{Album, Artist, ArtistDetail, ArtistId, PlaybackState, Track};

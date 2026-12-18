@@ -7,7 +7,8 @@ use crate::app::art_cache::ArtSize;
 use crate::app::cover_art::{CoverShadow, render_cover_box_with_shadow_scale};
 use crate::app::motion::{STAGE_ALBUM_OPEN_OMEGA, Spring, UNIT_EPS_POS, UNIT_EPS_VEL};
 use crate::app::state::AppViewState;
-use gpui::{Bounds, Context, Pixels, Render, WeakEntity, Window, canvas, div, prelude::*, px};
+use crate::scale::px;
+use gpui::{Bounds, Context, Pixels, Render, WeakEntity, Window, canvas, div, prelude::*};
 use std::cell::Cell;
 use std::rc::Rc;
 #[cfg(all(test, feature = "spike"))]
@@ -76,15 +77,15 @@ impl HeroFlightState {
         src_radius: f32,
     ) -> Self {
         let now = Instant::now();
-        let src_w = f32::from(src_bounds.size.width).max(32.0);
-        let src_h = f32::from(src_bounds.size.height).max(32.0);
+        let src_w = crate::scale::design(src_bounds.size.width).max(32.0);
+        let src_h = crate::scale::design(src_bounds.size.height).max(32.0);
         Self {
             album_id,
             album_name,
             art_id,
             route_gen,
-            src_x: f32::from(src_bounds.origin.x),
-            src_y: f32::from(src_bounds.origin.y),
+            src_x: crate::scale::design(src_bounds.origin.x),
+            src_y: crate::scale::design(src_bounds.origin.y),
             src_size: src_w.min(src_h),
             src_radius,
             spring: Spring::new_with_params(

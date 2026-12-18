@@ -7,8 +7,9 @@ use crate::app::state::format_meta::remote_track_detail_lines;
 use crate::app::state::remote::{RemotePage, RemoteRef};
 use crate::app::widgets::render_meta_chip;
 use crate::icons::{Icon, icon};
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*};
 use timbre_client_kernel::EntityKind;
 use timbre_client_kernel::model_federation::capability;
 

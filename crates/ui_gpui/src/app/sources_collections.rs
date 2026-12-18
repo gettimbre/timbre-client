@@ -6,8 +6,9 @@ use crate::app::ellipsis::EllipsisExt;
 use crate::app::sources_link::{muted_hint, render_collection_row};
 use crate::app::widgets::{borderless_icon_button, section_heading};
 use crate::icons::Icon;
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, div, prelude::*};
 use timbre_client_kernel::EntityKind;
 use timbre_client_kernel::model_federation::capability;
 

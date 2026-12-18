@@ -6,7 +6,8 @@ use crate::app::TimbreApp;
 use crate::app::motion::{LOADING_HINT_DELAY, SEARCH_BODY_OMEGA};
 use crate::app::state::Route;
 use crate::app::state::remote::{DiscographyTab, EntityLink, RemotePage, RemoteRef};
-use gpui::{Context, Window, point, px};
+use crate::scale::px;
+use gpui::{Context, Window, point};
 use std::sync::Arc;
 use timbre_client_kernel::{AlbumId, ArtistId, PageQuery, ProviderItem, Track};
 

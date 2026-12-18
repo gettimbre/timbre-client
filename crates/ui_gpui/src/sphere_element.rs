@@ -5,10 +5,11 @@
 //! upscaling and zero `Entity::notify()` rebuilds.
 
 use crate::frame_clock::{RepaintSlot, schedule_repaint};
+use crate::scale::px;
 use crate::theme::tokens_for_with_palette;
 use gpui::{
     App, Bounds, Corners, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId,
-    Length, Pixels, Style, Window, fill, point, px, size,
+    Length, Pixels, Style, Window, fill, point, size,
 };
 use std::panic::Location;
 use std::time::{Duration, Instant};
@@ -141,7 +142,7 @@ impl Element for MatrixSphereElement {
                 } else {
                     tokens.sphere_ink
                 };
-                let radius = (f32::from(quad_bounds.size.width) * 0.28).min(2.5);
+                let radius = (crate::scale::design(quad_bounds.size.width) * 0.28).min(2.5);
                 window.paint_quad(
                     fill(quad_bounds, base_color.opacity(tile.alpha))
                         .corner_radii(Corners::all(px(radius))),
@@ -159,8 +160,8 @@ impl Element for MatrixSphereElement {
 
 /// Map a normalized [`SphereQuad`] into pixel bounds centered inside `container`.
 pub fn project_quad_bounds(container: Bounds<Pixels>, quad: SphereQuad) -> Bounds<Pixels> {
-    let cw = f32::from(container.size.width);
-    let ch = f32::from(container.size.height);
+    let cw = crate::scale::design(container.size.width);
+    let ch = crate::scale::design(container.size.height);
     let side = cw.min(ch).max(1.0);
     let offset_x = f32::from(container.origin.x) + (cw - side) * 0.5;
     let offset_y = f32::from(container.origin.y) + (ch - side) * 0.5;
@@ -198,7 +199,7 @@ mod tests {
         // Center is (30 + 30, 20 + 30) = (60, 50); size is 6x6 => (57, 47).
         assert!((f32::from(rect.origin.x) - 57.0).abs() < 1e-3);
         assert!((f32::from(rect.origin.y) - 47.0).abs() < 1e-3);
-        assert!((f32::from(rect.size.width) - 6.0).abs() < 1e-3);
-        assert!((f32::from(rect.size.height) - 6.0).abs() < 1e-3);
+        assert!((crate::scale::design(rect.size.width) - 6.0).abs() < 1e-3);
+        assert!((crate::scale::design(rect.size.height) - 6.0).abs() < 1e-3);
     }
 }

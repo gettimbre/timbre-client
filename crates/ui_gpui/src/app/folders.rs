@@ -7,9 +7,10 @@ use crate::app::state::LoadPhase;
 use crate::app::surface::card_page_header;
 use crate::app::widgets::text_tab;
 use crate::icons::{Icon, icon};
+use crate::scale::px;
 use crate::smooth_scroll::smooth_scroll_list;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px, uniform_list};
+use gpui::{AnyElement, Context, FontWeight, div, prelude::*, uniform_list};
 use std::time::Instant;
 use timbre_client_kernel::{FolderEntry, FolderId, TrackId};
 

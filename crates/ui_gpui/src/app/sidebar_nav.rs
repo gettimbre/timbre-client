@@ -5,8 +5,9 @@ use crate::app::TimbreApp;
 use crate::app::motion::{SIDEBAR_ROW_GAP_PX, SIDEBAR_ROW_HEIGHT_PX};
 use crate::app::state::{NavSection, Route};
 use crate::icons::{Icon, icon};
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, FontWeight, canvas, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, canvas, div, prelude::*};
 use std::rc::Rc;
 
 fn section_icon(section: NavSection) -> Icon {
@@ -34,8 +35,8 @@ impl TimbreApp {
         let nav_probe = canvas(
             move |bounds, _, _| {
                 let mut probe = probe_slot.get();
-                probe.local_x = f32::from(bounds.origin.x) - probe.pane_origin_x;
-                probe.local_y = f32::from(bounds.origin.y) - probe.pane_origin_y;
+                probe.local_x = crate::scale::design(bounds.origin.x) - probe.pane_origin_x;
+                probe.local_y = crate::scale::design(bounds.origin.y) - probe.pane_origin_y;
                 probe.valid = true;
                 probe_slot.set(probe);
             },

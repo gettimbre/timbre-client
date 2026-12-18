@@ -9,10 +9,11 @@ pub(crate) use crate::app::widgets_buttons::{
 
 use crate::app::motion::TEXT_TAB_UNDERLINE_WIDTH_PX;
 use crate::icons::{Icon, icon};
+use crate::scale::px;
 use crate::theme::ThemeTokens;
 use gpui::{
     AnyElement, BoxShadow, Div, ElementId, FontFeatures, FontWeight, SharedString, div, hsla,
-    point, prelude::*, px,
+    point, prelude::*,
 };
 use std::sync::Arc;
 use timbre_client_kernel::ThemeMode;

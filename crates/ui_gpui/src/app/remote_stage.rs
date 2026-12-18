@@ -6,9 +6,10 @@ use crate::app::layout::content_card_width;
 use crate::app::state::LoadPhase;
 use crate::app::state::remote::RemotePage;
 use crate::app::widgets::empty_stage;
+use crate::scale::px;
 use crate::smooth_scroll::smooth_scroll_div;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, Window, div, prelude::*};
 use std::time::Instant;
 
 impl TimbreApp {

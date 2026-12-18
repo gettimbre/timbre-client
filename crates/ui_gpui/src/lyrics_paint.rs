@@ -1,9 +1,8 @@
 //! Pre-shaping and zero-reshape glyph painting helpers for `SpringLyricsElement`.
 
+use crate::scale::px;
 use crate::theme::lyric_word_color;
-use gpui::{
-    Bounds, FontWeight, Hsla, Pixels, ShapedLine, SharedString, TextRun, Window, point, px,
-};
+use gpui::{Bounds, FontWeight, Hsla, Pixels, ShapedLine, SharedString, TextRun, Window, point};
 use timbre_client_core::{LyricsEngine, viewport_edge_alpha};
 use timbre_client_kernel::{LyricsLine, ThemeMode};
 
@@ -80,7 +79,7 @@ pub(crate) fn shape_lyrics_once(
         underline: None,
         strikethrough: None,
     };
-    let space_width = f32::from(
+    let space_width = crate::scale::design(
         window
             .text_system()
             .shape_line(
@@ -115,9 +114,9 @@ pub(crate) fn shape_lyrics_once(
             let shaped = window
                 .text_system()
                 .shape_line(text, font_size, &[run], None);
-            max_ascent = max_ascent.max(f32::from(shaped.ascent));
-            max_descent = max_descent.max(f32::from(shaped.descent));
-            let width = f32::from(shaped.width);
+            max_ascent = max_ascent.max(crate::scale::design(shaped.ascent));
+            max_descent = max_descent.max(crate::scale::design(shaped.descent));
+            let width = crate::scale::design(shaped.width);
             if cursor_x > 0.0 && cursor_x + width > wrap_limit {
                 cursor_x = 0.0;
                 cursor_y += sub_row_h;
@@ -184,9 +183,9 @@ pub(crate) fn paint_visible_lines(
     targets: &mut Vec<(u64, f32, f32)>,
     window: &mut Window,
 ) {
-    let vp_left = f32::from(bounds.origin.x);
-    let vp_top = f32::from(bounds.origin.y);
-    let vp_height = f32::from(bounds.size.height);
+    let vp_left = crate::scale::design(bounds.origin.x);
+    let vp_top = crate::scale::design(bounds.origin.y);
+    let vp_height = crate::scale::design(bounds.size.height);
     let vp_bottom = vp_top + vp_height;
 
     for (line_idx, shaped_line) in shaped_lines.iter().enumerate() {
@@ -250,8 +249,8 @@ fn paint_shaped_word(
     for run in &shaped.runs {
         for glyph in &run.glyphs {
             let glyph_origin = point(
-                px(origin_x + f32::from(glyph.position.x)),
-                px(baseline_y + f32::from(glyph.position.y)),
+                px(origin_x + crate::scale::design(glyph.position.x)),
+                px(baseline_y + crate::scale::design(glyph.position.y)),
             );
             if glyph.is_emoji {
                 let _ = window.paint_emoji(glyph_origin, run.font_id, glyph.id, shaped.font_size);

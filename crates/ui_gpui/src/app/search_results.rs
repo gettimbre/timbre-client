@@ -13,8 +13,9 @@ use crate::app::state::{
 };
 use crate::app::widgets::{primary_icon_button, with_tnum};
 use crate::icons::Icon;
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Bounds, Context, FontWeight, Pixels, canvas, div, prelude::*, px};
+use gpui::{AnyElement, Bounds, Context, FontWeight, Pixels, canvas, div, prelude::*};
 use std::cell::Cell;
 use std::rc::Rc;
 use timbre_client_core::fold_text;

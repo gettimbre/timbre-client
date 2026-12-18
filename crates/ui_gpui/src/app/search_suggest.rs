@@ -12,8 +12,9 @@ use crate::app::widgets::{
     with_tnum,
 };
 use crate::icons::{Icon, icon};
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, FontWeight, div, hsla, point, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, div, hsla, point, prelude::*};
 use timbre_client_kernel::{PlaybackState, ThemeMode, Track, TrackId};
 
 const SUGGEST_ROW_GROUP: &str = "srch-sug-grp";

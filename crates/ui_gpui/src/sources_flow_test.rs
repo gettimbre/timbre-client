@@ -5,8 +5,9 @@ use crate::app::TimbreApp;
 use crate::app::state::sources_setup::{AuthFlow, AuthFlowKind};
 use crate::app::state::{ActiveLinkFlow, Route};
 use crate::host::{AppHost, SavedServer};
+use crate::scale::px;
 use crate::sources_test_host::{SourcesTestHost, sample_providers};
-use gpui::{Entity, TestAppContext, VisualTestContext, point, px};
+use gpui::{Entity, TestAppContext, VisualTestContext, point};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use timbre_client_kernel::{
@@ -84,7 +85,7 @@ fn linking_a_source_preserves_scroll_setup_focus_and_avoids_duplicate_refresh(
     let _ = vcx.refresh();
     let scrolled_y = vcx.update(|_, cx| {
         let a = app.read(cx);
-        let max_y = f32::from(a.sources_scroll.max_offset().y);
+        let max_y = crate::scale::design(a.sources_scroll.max_offset().y);
         assert!(
             max_y > 600.0,
             "expected scrollable Configure section: {max_y}"
@@ -103,7 +104,7 @@ fn linking_a_source_preserves_scroll_setup_focus_and_avoids_duplicate_refresh(
             let a = app.read(cx);
             let p = a.state.sources.provider("prov-07").expect("prov-07");
             (
-                f32::from(a.sources_scroll.offset().y),
+                crate::scale::design(a.sources_scroll.offset().y),
                 a.state.route.clone(),
                 p.account_linked,
                 p.setup.setup_state,
@@ -137,7 +138,7 @@ fn linking_a_source_preserves_scroll_setup_focus_and_avoids_duplicate_refresh(
     let (y2, route2, linked8, lists2) = vcx.update(|_, cx| {
         let a = app.read(cx);
         (
-            f32::from(a.sources_scroll.offset().y),
+            crate::scale::design(a.sources_scroll.offset().y),
             a.state.route.clone(),
             a.state
                 .sources
@@ -254,7 +255,7 @@ fn legacy_link_save_toggle_and_empty_refresh_preserve_sources_context(cx: &mut T
     let (y_legacy, lists_legacy, linked6) = vcx.update(|_, cx| {
         let a = app.read(cx);
         (
-            f32::from(a.sources_scroll.offset().y),
+            crate::scale::design(a.sources_scroll.offset().y),
             host.list_calls.load(Ordering::SeqCst),
             a.state
                 .sources
@@ -284,7 +285,8 @@ fn legacy_link_save_toggle_and_empty_refresh_preserve_sources_context(cx: &mut T
     });
     vcx.run_until_parked();
     let _ = vcx.refresh();
-    let y_after_setup = vcx.update(|_, cx| f32::from(app.read(cx).sources_scroll.offset().y));
+    let y_after_setup =
+        vcx.update(|_, cx| crate::scale::design(app.read(cx).sources_scroll.offset().y));
     assert!((y_after_setup - scrolled_y).abs() < 2.0);
 
     // Unlink prov-06: only one extra list_providers refresh, badge clears.

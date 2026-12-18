@@ -115,6 +115,7 @@ use crate::app::hero_flight::{DetailCoverProbe, HeroFlightView};
 use crate::app::state::{AppViewState, Route, SmoothScrollStates};
 use crate::app::text_input::TextInput;
 use crate::host::AppHost;
+use crate::scale::px;
 use crate::theme::{ThemeTokens, tokens_for_with_palette};
 use crate::views::{
     AmbientView, ClockLabelView, DrawerTabProbe, LyricsView, RailView, ScrubberView,
@@ -123,7 +124,7 @@ use crate::views::{
 use gpui::{
     AnyElement, AnyView, Context, Entity, FocusHandle, MouseButton, MouseDownEvent,
     NavigationDirection, Render, ScrollHandle, Subscription, UniformListScrollHandle, Window, div,
-    prelude::*, px,
+    prelude::*,
 };
 use std::cell::Cell;
 use std::rc::Rc;

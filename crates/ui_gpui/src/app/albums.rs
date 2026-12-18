@@ -6,8 +6,9 @@ use crate::app::layout::content_card_width;
 use crate::app::state::{AlbumFilter, format_album_count, format_count};
 use crate::app::surface::card_page_header_tall;
 use crate::app::widgets::{empty_stage, text_tab};
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, ScrollStrategy, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, ScrollStrategy, Window, div, prelude::*};
 use timbre_client_kernel::AlbumSort;
 
 const ALBUM_SORTS: [(AlbumSort, &str); 4] = [

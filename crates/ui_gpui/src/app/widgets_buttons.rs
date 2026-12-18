@@ -2,8 +2,9 @@
 //! controls, and coral favorite hearts.
 
 use crate::icons::{Icon, icon};
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{Div, ElementId, FontWeight, SharedString, div, prelude::*, px};
+use gpui::{Div, ElementId, FontWeight, SharedString, div, prelude::*};
 
 /// Solid primary CTA button (`8px` radius, `tokens.accent`, `tokens.on_accent`).
 pub(crate) fn primary_button(

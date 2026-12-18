@@ -11,8 +11,9 @@ use crate::app::state::remote::split_discography;
 use crate::app::tooltip::TipExt;
 use crate::app::widgets::{primary_icon_button, square_icon_button, titled_section};
 use crate::icons::{Icon, icon};
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, FontWeight, div, img, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, div, img, prelude::*};
 use timbre_client_kernel::model_federation::capability;
 use timbre_client_kernel::{ArtId, EntityKind, ProviderArtistPage, ProviderItem};
 

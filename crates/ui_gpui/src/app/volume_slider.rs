@@ -1,11 +1,12 @@
 //! Sleek horizontal continuous volume slider painted with `paint_quad`,
 //! supporting zero-rebuild drag previews and NaN/narrow-width guards.
 
+use crate::scale::px;
 use crate::theme::tokens_for;
 use gpui::{
     App, Bounds, Corners, DispatchPhase, Element, ElementId, EntityId, GlobalElementId, Hitbox,
     HitboxBehavior, InspectorElementId, LayoutId, Length, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, ScrollDelta, ScrollEvent, Style, Window, fill, point, px,
+    MouseMoveEvent, MouseUpEvent, Pixels, ScrollDelta, ScrollEvent, Style, Window, fill, point,
     size,
 };
 use std::panic::Location;
@@ -126,10 +127,10 @@ impl Element for VolumeSliderElement {
         };
 
         let tokens = tokens_for(self.theme);
-        let ox = f32::from(bounds.origin.x);
-        let oy = f32::from(bounds.origin.y);
-        let width_px = f32::from(bounds.size.width);
-        let height_px = f32::from(bounds.size.height);
+        let ox = crate::scale::design(bounds.origin.x);
+        let oy = crate::scale::design(bounds.origin.y);
+        let width_px = crate::scale::design(bounds.size.width);
+        let height_px = crate::scale::design(bounds.size.height);
         let safe_w = if width_px.is_finite() {
             width_px.max(0.0)
         } else {
@@ -220,7 +221,7 @@ fn register_volume_listeners(
         {
             return;
         }
-        let next = volume_from_x(origin_x, width_px, f32::from(event.position.x));
+        let next = volume_from_x(origin_x, width_px, crate::scale::design(event.position.x));
         down_state
             .preview_bits
             .store(next.to_bits(), Ordering::Release);
@@ -243,13 +244,13 @@ fn register_volume_listeners(
                     move_state.preview_bits.load(Ordering::Acquire),
                 ))
             } else {
-                volume_from_x(origin_x, width_px, f32::from(event.position.x))
+                volume_from_x(origin_x, width_px, crate::scale::design(event.position.x))
             };
             move_commit(final_vol, cx);
             cx.notify(view_id);
             return;
         }
-        let next = volume_from_x(origin_x, width_px, f32::from(event.position.x));
+        let next = volume_from_x(origin_x, width_px, crate::scale::design(event.position.x));
         move_state
             .preview_bits
             .store(next.to_bits(), Ordering::Release);
@@ -280,7 +281,7 @@ fn register_volume_listeners(
             && drag_state.dragging.swap(false, Ordering::AcqRel)
         {
             drag_state.has_preview.store(false, Ordering::Release);
-            let next = volume_from_x(origin_x, width_px, f32::from(event.position.x));
+            let next = volume_from_x(origin_x, width_px, crate::scale::design(event.position.x));
             on_commit(next, cx);
             cx.notify(view_id);
         }
@@ -329,7 +330,7 @@ pub(crate) fn volume_wheel_step(delta: ScrollDelta) -> f32 {
             }
         }
         ScrollDelta::Pixels(pixels) => {
-            let dy = f32::from(pixels.y);
+            let dy = crate::scale::design(pixels.y);
             if dy.is_finite() {
                 (dy / 48.0) * 0.05
             } else {

@@ -14,11 +14,11 @@ use crate::app::surface::{SCROLL_END_PAD_PX, card_page_header};
 use crate::app::widgets::{borderless_icon_button, secondary_button, section_heading, text_tab};
 use crate::brand_mark::brand_mark;
 use crate::icons::{Icon, icon};
+use crate::scale::px;
 use crate::smooth_scroll::smooth_scroll_div;
 use crate::theme::ThemeTokens;
 use gpui::{
     AnyElement, Background, Context, FontWeight, MouseButton, Window, div, hsla, point, prelude::*,
-    px,
 };
 use std::time::Instant;
 use timbre_client_kernel::ThemeMode;

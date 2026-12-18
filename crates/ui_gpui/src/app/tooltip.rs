@@ -1,10 +1,11 @@
 //! Minimalist desktop tooltip pill view and `.tip(...)` helper for icon buttons.
 
 use crate::app::widgets::popover_shadow;
+use crate::scale::px;
 use crate::theme::tokens_for;
 use gpui::{
     Context, Div, FontWeight, IntoElement, Render, SharedString, Stateful, Window, div, hsla,
-    prelude::*, px,
+    prelude::*,
 };
 use timbre_client_kernel::ThemeMode;
 

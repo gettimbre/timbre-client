@@ -2,7 +2,8 @@
 //! shared by accent rails, stage transitions, album hero flight, and the
 //! Expand sheet, plus [`MotionSlot`] and zero-X-ray veil helpers.
 
-use gpui::{AnyElement, Background, canvas, div, prelude::*, px};
+use crate::scale::px;
+use gpui::{AnyElement, Background, canvas, div, prelude::*};
 use std::time::{Duration, Instant};
 
 /// Height of one primary sidebar navigation row in logical pixels.

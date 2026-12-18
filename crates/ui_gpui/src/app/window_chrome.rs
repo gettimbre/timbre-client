@@ -7,11 +7,12 @@ use crate::app::drawer::{DRAWER_HEADER_HEIGHT_PX, DRAWER_NOW_STRIP_HEIGHT_PX};
 use crate::app::layout::{CARD_RIGHT_MARGIN_PX, COLLAPSED_SIDEBAR_GUTTER_PX, SIDEBAR_WIDTH_PX};
 use crate::app::surface::{CARD_RADIUS_PX, content_surface, specular_edge};
 use crate::icons::{Icon, icon};
+use crate::scale::px;
 use crate::theme::{ThemeTokens, palette_detail_wash_top};
 use crate::views::{cached_fill, cached_fixed_h};
 use gpui::{
     AnyElement, AnyView, Context, Hsla, Rgba, WindowControlArea, div, linear_color_stop,
-    linear_gradient, prelude::*, px,
+    linear_gradient, prelude::*,
 };
 use timbre_client_core::RightTab;
 use timbre_client_kernel::ThemeMode;

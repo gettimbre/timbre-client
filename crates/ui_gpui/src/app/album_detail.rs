@@ -16,9 +16,10 @@ use crate::app::state::{
 use crate::app::tooltip::TipExt;
 use crate::app::widgets::{empty_stage, primary_icon_button, square_icon_button};
 use crate::icons::Icon;
+use crate::scale::px;
 use crate::smooth_scroll::smooth_scroll_div;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, FontWeight, Window, canvas, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, Window, canvas, div, prelude::*};
 use std::rc::Rc;
 use std::time::Instant;
 use timbre_client_kernel::{Album, PlaybackState, Track};
@@ -134,9 +135,9 @@ impl TimbreApp {
                 probe_slot.set(DetailCoverProbe {
                     route_gen,
                     valid: true,
-                    x: f32::from(bounds.origin.x),
-                    y: f32::from(bounds.origin.y),
-                    size: f32::from(bounds.size.width),
+                    x: crate::scale::design(bounds.origin.x),
+                    y: crate::scale::design(bounds.origin.y),
+                    size: crate::scale::design(bounds.size.width),
                 });
             },
             |_, (), _, _| {},

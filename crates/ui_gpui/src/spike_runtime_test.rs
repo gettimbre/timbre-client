@@ -3,10 +3,9 @@
 
 use crate::ambient_element::release_dropped_image_count;
 use crate::frame_clock::SoftwareRender;
+use crate::scale::px;
 use crate::spike::SpikeView;
-use gpui::{
-    App, AsyncApp, Bounds, WindowBounds, WindowHandle, WindowOptions, prelude::*, px, size,
-};
+use gpui::{App, AsyncApp, Bounds, WindowBounds, WindowHandle, WindowOptions, prelude::*, size};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;

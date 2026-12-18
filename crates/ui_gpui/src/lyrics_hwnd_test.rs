@@ -10,10 +10,11 @@ use crate::frame_clock::SoftwareRender;
 use crate::host::{AppHost, SavedServer};
 use crate::lyrics_fixtures::{shelf_lyrics, track};
 use crate::lyrics_input::LyricsProbe;
+use crate::scale::px;
 use crate::test_host::StubHost;
 use crate::views::LyricsView;
 use gpui::{
-    App, AsyncApp, Bounds, Entity, Task, WindowBounds, WindowHandle, WindowOptions, prelude::*, px,
+    App, AsyncApp, Bounds, Entity, Task, WindowBounds, WindowHandle, WindowOptions, prelude::*,
     size,
 };
 use std::path::{Path, PathBuf};
@@ -107,8 +108,8 @@ async fn wheel_once(
     }
     let cached_paints = probe.paints.get();
     let b = probe.bounds.get().ok_or("lyrics never painted")?;
-    let x = f32::from(b.origin.x + b.size.width * 0.5);
-    let y = f32::from(b.origin.y + b.size.height * 0.5);
+    let x = crate::scale::design(b.origin.x + b.size.width * 0.5);
+    let y = crate::scale::design(b.origin.y + b.size.height * 0.5);
     let before = probe.scroll_y.get();
     let _ = std::fs::remove_file(dir.join("posted"));
     std::fs::write(

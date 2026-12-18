@@ -2,10 +2,11 @@
 //! understated flat coverless placeholders with a centered disc glyph.
 
 use crate::icons::{Icon, icon};
+use crate::scale::px;
 use crate::theme::ThemeTokens;
 use gpui::{
     BoxShadow, Div, Hsla, RenderImage, div, hsla, img, linear_color_stop, linear_gradient, point,
-    prelude::*, px,
+    prelude::*,
 };
 use std::sync::Arc;
 use timbre_client_kernel::ThemeMode;

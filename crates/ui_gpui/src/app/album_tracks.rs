@@ -11,8 +11,9 @@ use crate::app::widgets::{
     with_tnum,
 };
 use crate::icons::Icon;
+use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, ElementId, FontWeight, div, prelude::*, px};
+use gpui::{AnyElement, Context, ElementId, FontWeight, div, prelude::*};
 use timbre_client_kernel::{Album, PlaybackState, Track, TrackId, Unavailability};
 
 pub(crate) const TRACK_ROW_GROUP: &str = "track-row-grp";

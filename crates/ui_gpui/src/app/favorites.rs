@@ -11,9 +11,10 @@ use crate::app::state::{format_album_count, format_track_count, join_meta_parts}
 use crate::app::surface::card_page_header;
 use crate::app::widgets::{primary_icon_button, titled_section};
 use crate::icons::{Icon, icon};
+use crate::scale::px;
 use crate::smooth_scroll::smooth_scroll_div;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, Window, div, prelude::*};
 use timbre_client_kernel::{Album, PlaybackState, Track};
 
 const FAVORITE_TRACK_IDS: SecondaryRowIds = SecondaryRowIds {
