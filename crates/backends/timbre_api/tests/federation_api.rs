@@ -16,13 +16,23 @@ use timbre_client_kernel::{
     PageQuery, ProviderAuthKind, ProviderHealth, RecoveryKind, Secret, StreamHead, SyncCursor,
     SyncRequest, TrackId,
 };
-use timbre_edge_http::{HttpClient, HttpClientConfig};
+use timbre_edge_http::{HttpClient, HttpClientConfig, StreamConsumer};
 use tokio::net::TcpListener;
 
 struct RecordedReq {
     method: String,
     path_and_query: String,
     caps_header: Option<String>,
+}
+
+struct Discard;
+
+impl StreamConsumer for Discard {
+    fn on_chunk(&mut self, _: &[u8]) -> bool {
+        true
+    }
+    fn on_eof(&mut self) {}
+    fn on_error(&mut self, _: String) {}
 }
 
 fn build_resp(status: StatusCode, headers: &[(&str, &str)], body: Bytes) -> Response<Full<Bytes>> {
@@ -157,6 +167,7 @@ fn route_response(method: &str, path: &str) -> Response<Full<Bytes>> {
             &[
                 ("content-type", "audio/webm"),
                 ("x-timbre-start-ms", "40000"),
+                ("x-timbre-duration-ms", "210000"),
             ],
             Bytes::from_static(b"webm-audio-bytes"),
         ),
@@ -301,6 +312,11 @@ fn federation_streams_artwork_and_error_classifications() {
     let timed_chunk = backend.stream_timed(&timed_id, 42_000).unwrap();
     assert_eq!(timed_chunk.actual_start_ms, 40_000);
     assert_eq!(timed_chunk.data, b"webm-audio-bytes");
+    let opened = backend
+        .open_stream_timed(&timed_id, 42_000, Arc::new(|| false), Box::new(Discard))
+        .unwrap();
+    assert_eq!(opened.actual_start_ms, 40_000);
+    assert_eq!(opened.duration_ms, Some(210_000));
 
     let head_drm_err = backend
         .stream_head(&TrackId::new("alpha~drm").unwrap())

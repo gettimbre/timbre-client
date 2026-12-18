@@ -2,7 +2,8 @@
 
 use crate::client::{
     MAX_MEDIA_TRANSFER_BYTES, MEDIA_TRANSFER_TIMEOUT, PLAYBACK_SOURCE, RANGE_CHUNK_TIMEOUT,
-    TimbreApiBackend, TransferOpts, encode_json_body, fallback_source,
+    STREAM_DURATION, TimbreApiBackend, TransferOpts, encode_json_body, non_empty_header,
+    stream_duration_ms,
 };
 use crate::events::invalid_response;
 use crate::wire::{StreamDecisionRequestWire, StreamDecisionWire};
@@ -21,6 +22,8 @@ use timbre_edge_http::{
 pub struct OpenedTimedStream {
     /// Actual start timestamp reported by the server (`X-Timbre-Start-Ms`).
     pub actual_start_ms: u64,
+    /// Length of the whole track reported by `X-Timbre-Duration-Ms`.
+    pub duration_ms: Option<u64>,
     /// Media MIME type reported by `Content-Type`.
     pub content_type: String,
     /// Optional explicit container hint reported by `X-Timbre-Container`.
@@ -104,7 +107,7 @@ impl TimbreApiBackend {
             .header("content-type")
             .unwrap_or("application/octet-stream")
             .to_owned();
-        let playback_source = fallback_source(resp.header(PLAYBACK_SOURCE));
+        let playback_source = non_empty_header(resp.header(PLAYBACK_SOURCE));
         if resp
             .header("accept-ranges")
             .is_some_and(|v| v.trim().eq_ignore_ascii_case("none"))
@@ -225,16 +228,13 @@ impl TimbreApiBackend {
                     .header("content-type")
                     .unwrap_or("application/octet-stream")
                     .to_owned();
-                let container = resp
-                    .header("x-timbre-container")
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned);
+                let container = non_empty_header(resp.header("x-timbre-container"));
                 Ok(OpenedTimedStream {
                     actual_start_ms,
+                    duration_ms: stream_duration_ms(resp.header(STREAM_DURATION)),
                     content_type,
                     container,
-                    playback_source: fallback_source(resp.header(PLAYBACK_SOURCE)),
+                    playback_source: non_empty_header(resp.header(PLAYBACK_SOURCE)),
                 })
             }
         }

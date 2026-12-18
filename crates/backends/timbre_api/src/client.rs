@@ -17,7 +17,14 @@ use url::Url;
 /// Response header naming the source a remote id actually plays from.
 pub(crate) const PLAYBACK_SOURCE: &str = "x-timbre-playback-source";
 
-pub(crate) fn fallback_source(raw: Option<&str>) -> Option<String> {
+/// Response header with the whole track's length on a `Timed` stream.
+pub(crate) const STREAM_DURATION: &str = "x-timbre-duration-ms";
+
+pub(crate) fn stream_duration_ms(raw: Option<&str>) -> Option<u64> {
+    raw?.trim().parse().ok().filter(|ms| *ms > 0)
+}
+
+pub(crate) fn non_empty_header(raw: Option<&str>) -> Option<String> {
     raw.map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)

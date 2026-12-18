@@ -4,6 +4,7 @@
 use symphonia::core::audio::Channels;
 use symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS;
 use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::well_known::FORMAT_ID_ISOMP4;
 use symphonia::core::formats::{FormatOptions, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream, MediaSourceStreamOptions};
 use symphonia::core::meta::MetadataOptions;
@@ -47,10 +48,15 @@ impl TrackDecoder {
                 MetadataOptions::default(),
             )
             .map_err(map_sym_probe_err)?;
-        let track = format
+        let mut track = format
             .default_track(TrackType::Audio)
             .ok_or_else(|| failures::unsupported("container has no audio track"))?
             .clone();
+        // A concatenated HLS stream has a `sidx` per segment, and without
+        // seeking only the first is read: its length is not the track's.
+        if !seekable && format.format_info().format == FORMAT_ID_ISOMP4 {
+            track.num_frames = None;
+        }
         let params = track
             .codec_params
             .as_ref()

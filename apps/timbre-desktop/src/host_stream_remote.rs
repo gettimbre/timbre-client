@@ -249,19 +249,25 @@ fn open_timed_with_source(
         .container
         .or_else(|| container_hint_from_mime(&opened.content_type))
         .or_else(|| track.container.clone());
+    // Catalog items can come without a length; the opened source knows it.
+    let duration_ms = if track.duration_ms > 0 {
+        track.duration_ms
+    } else {
+        opened.duration_ms.unwrap_or(0)
+    };
     Ok((
         LoadTrack {
             track_key,
             source: AudioSource::from_stream(stream_source, hint),
             replay_gain: track.replay_gain,
-            duration_ms: track.duration_ms,
+            duration_ms,
             start_offset_ms,
         },
         ActiveStreamMeta {
             server_id: server_id.clone(),
             track: track.clone(),
             track_key,
-            duration_ms: track.duration_ms,
+            duration_ms,
             origin_ms: opened.actual_start_ms,
             mode: StreamMode::Timed { cancel },
         },
