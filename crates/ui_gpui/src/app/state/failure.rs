@@ -18,6 +18,7 @@ impl AppViewState {
             return "now_playing";
         }
         match self.route {
+            Route::Home => "home",
             Route::Albums { detail: None } => "albums",
             Route::Albums { detail: Some(_) } => "album_detail",
             Route::Tracks => "tracks",

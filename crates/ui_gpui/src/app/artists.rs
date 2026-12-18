@@ -11,8 +11,10 @@ use crate::app::ellipsis::EllipsisExt;
 use crate::app::layout::{
     CARD_INNER_PAD_X_PX, artist_album_grid_side, content_card_width, split_list_width,
 };
+use crate::app::state::unified::CatalogRow;
 use crate::app::state::{LoadPhase, format_album_count, format_count};
 use crate::app::surface::card_page_header;
+use crate::app::unified_views::{remote_badge_for, render_remote_artist_list_row};
 use crate::app::widgets::{empty_stage, titled_section, with_tnum};
 use crate::scale::px;
 use crate::smooth_scroll::{smooth_scroll_div, smooth_scroll_list};
@@ -35,8 +37,9 @@ impl TimbreApp {
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let total = self.state.catalog.artists.len();
-        let count_str = (total > 0).then(|| {
+        let all_total = self.state.catalog.unified.artists.len();
+        let total = self.state.catalog.unified.filtered_artist_indices.len();
+        let count_str = (all_total > 0).then(|| {
             if total == 1 {
                 "1 artist".to_owned()
             } else {
@@ -44,6 +47,21 @@ impl TimbreApp {
             }
         });
         let page_header = card_page_header("Artists", count_str, None, tokens);
+        let chips = self.render_source_filter_bar("ar-src", tokens, cx);
+
+        if all_total == 0 {
+            return div()
+                .size_full()
+                .min_w(px(0.0))
+                .min_h(px(0.0))
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .child(page_header)
+                .children(chips)
+                .child(self.render_no_source_empty("No artists in library yet", tokens, cx))
+                .into_any_element();
+        }
 
         let card_w = content_card_width(
             window,
@@ -67,6 +85,7 @@ impl TimbreApp {
             .flex()
             .flex_col()
             .child(page_header)
+            .children(chips)
             .child(
                 div()
                     .flex_1()
@@ -77,6 +96,7 @@ impl TimbreApp {
                     .child(left_list)
                     .child(detail_stage),
             )
+            .into_any_element()
     }
 
     fn render_artist_pending_stage(&self, tokens: &ThemeTokens) -> AnyElement {
@@ -142,17 +162,34 @@ impl TimbreApp {
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let artists = Arc::clone(&self.state.catalog.artists);
+        let artists = Arc::clone(&self.state.catalog.unified.artists);
+        let indices = Arc::clone(&self.state.catalog.unified.filtered_artist_indices);
         let selected_id = self.state.selected_artist.id().cloned();
-        let total = artists.len();
+        let total = indices.len();
         let tok = *tokens;
         let view = cx.entity().downgrade();
 
-        let list = uniform_list("artists-uniform-list", total, move |range, _window, _cx| {
+        let list = uniform_list("artists-uniform-list", total, move |range, _window, cx| {
             range
-                .filter_map(|idx| {
-                    artists.get(idx).map(|artist| {
-                        render_artist_row(idx, artist, selected_id.as_ref(), &tok, &view)
+                .filter_map(|display_idx| {
+                    let raw_idx = indices
+                        .get(display_idx)
+                        .and_then(|&i| usize::try_from(i).ok())?;
+                    let entry = artists.get(raw_idx)?;
+                    Some(match entry {
+                        CatalogRow::Local(artist) => render_artist_row(
+                            display_idx,
+                            artist,
+                            selected_id.as_ref(),
+                            &tok,
+                            &view,
+                        ),
+                        CatalogRow::Remote(item) => {
+                            let badge = view
+                                .update(cx, |app, _| remote_badge_for(app, item))
+                                .unwrap_or_default();
+                            render_remote_artist_list_row(display_idx, item, &badge, &tok, &view)
+                        }
                     })
                 })
                 .collect()

@@ -18,11 +18,34 @@ impl TimbreApp {
         label: String,
         cx: &mut Context<Self>,
     ) {
+        let request = StationRequest::start(seed.clone());
+        let session = StationSession::starting(provider.clone(), seed, label);
+        self.start_station_with(provider, request, session, cx);
+    }
+
+    /// Start a native station identified by its wire id (`<provider>~st.<id>`).
+    pub(crate) fn action_start_native_station(
+        &mut self,
+        provider: String,
+        station_id: String,
+        label: String,
+        cx: &mut Context<Self>,
+    ) {
+        let request = StationRequest::start_station(station_id);
+        let session = StationSession::starting(provider.clone(), None, label);
+        self.start_station_with(provider, request, session, cx);
+    }
+
+    fn start_station_with(
+        &mut self,
+        provider: String,
+        request: StationRequest,
+        session: StationSession,
+        cx: &mut Context<Self>,
+    ) {
         if !self.state.sources.supports(&provider, capability::STATION) {
             return;
         }
-        let request = StationRequest::start(seed.clone());
-        let session = StationSession::starting(provider.clone(), seed, label);
         let remote = &mut self.state.sources.remote;
         remote.autoplay.reset_session();
         remote.station = Some(session.clone());

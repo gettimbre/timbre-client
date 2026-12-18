@@ -8,6 +8,8 @@ use timbre_client_kernel::AlbumId;
 /// Left sidebar navigation sections.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum NavSection {
+    /// Native provider stations and generated mixes ("Radio & Mixes").
+    Home,
     /// Dedicated instant local search (`Ctrl/Cmd+K`).
     Search,
     /// Albums cover gallery and album detail browser.
@@ -28,7 +30,7 @@ pub enum NavSection {
 }
 
 impl NavSection {
-    /// Primary library sidebar items in display order (excludes Search trigger).
+    /// Primary library sidebar items in display order (excludes Search trigger and conditional Home/Sources).
     pub const SIDEBAR: [Self; 6] = [
         Self::Albums,
         Self::Tracks,
@@ -41,6 +43,7 @@ impl NavSection {
     /// Display label rendered in the left sidebar.
     pub const fn label(self) -> &'static str {
         match self {
+            Self::Home => "Home",
             Self::Search => "Search",
             Self::Albums => "Albums",
             Self::Artists => "Artists",
@@ -52,17 +55,25 @@ impl NavSection {
         }
     }
 
-    /// 0-based row index inside the primary sidebar list, or `None` for [`Self::Search`].
+    /// 0-based row index inside the primary sidebar list when Home is shown.
     pub const fn sidebar_index(self) -> Option<usize> {
+        self.sidebar_index_with_home(true)
+    }
+
+    /// 0-based row index inside the primary sidebar list accounting for whether
+    /// the conditional `Home` row is mounted at index 0.
+    pub const fn sidebar_index_with_home(self, show_home: bool) -> Option<usize> {
+        let offset = if show_home { 1 } else { 0 };
         match self {
-            Self::Albums => Some(0),
-            Self::Tracks => Some(1),
-            Self::Artists => Some(2),
-            Self::Folders => Some(3),
-            Self::Favorites => Some(4),
-            Self::Playlists => Some(5),
-            Self::Sources => Some(6),
-            Self::Search => None,
+            Self::Home if show_home => Some(0),
+            Self::Home | Self::Search => None,
+            Self::Albums => Some(offset),
+            Self::Tracks => Some(offset + 1),
+            Self::Artists => Some(offset + 2),
+            Self::Folders => Some(offset + 3),
+            Self::Favorites => Some(offset + 4),
+            Self::Playlists => Some(offset + 5),
+            Self::Sources => Some(offset + 6),
         }
     }
 }
@@ -70,6 +81,8 @@ impl NavSection {
 /// Single authoritative navigation route for the main content stage.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Route {
+    /// Home ("Radio & Mixes") feed of provider stations and generated playlists.
+    Home,
     /// Albums cover gallery (`detail: None`) or drilled-in Album Detail (`detail: Some(id)`).
     Albums {
         /// Selected album id when viewing Album Detail.
@@ -103,6 +116,7 @@ impl Route {
     /// Construct the top-level route for `section`.
     pub const fn from_section(section: NavSection) -> Self {
         match section {
+            NavSection::Home => Self::Home,
             NavSection::Albums => Self::Albums { detail: None },
             NavSection::Tracks => Self::Tracks,
             NavSection::Artists => Self::Artists,
@@ -117,6 +131,7 @@ impl Route {
     /// Return the sidebar [`NavSection`] highlighted for this route.
     pub const fn section(&self) -> NavSection {
         match self {
+            Self::Home => NavSection::Home,
             Self::Albums { .. } => NavSection::Albums,
             Self::Tracks => NavSection::Tracks,
             Self::Artists => NavSection::Artists,

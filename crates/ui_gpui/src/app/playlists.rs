@@ -7,8 +7,10 @@ use crate::app::album_tracks::{SecondaryRowIds, render_secondary_track_row};
 use crate::app::ellipsis::EllipsisExt;
 use crate::app::layout::{content_card_width, split_list_width};
 use crate::app::playlists_header::{render_playlist_detail_header, render_playlist_list_row};
+use crate::app::state::unified::CatalogRow;
 use crate::app::state::{LoadPhase, format_album_runtime, format_count, format_track_count};
 use crate::app::surface::card_page_header;
+use crate::app::unified_views::{remote_badge_for, render_remote_playlist_list_row};
 use crate::app::widgets::empty_stage;
 use crate::icons::Icon;
 use crate::scale::px;
@@ -31,9 +33,11 @@ impl TimbreApp {
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let total = self.state.catalog.playlists.len();
-        let count_str = (total > 0).then(|| format_count(total));
+        let all_total = self.state.catalog.unified.playlists.len();
+        let total = self.state.catalog.unified.filtered_playlist_indices.len();
+        let count_str = (all_total > 0).then(|| format_count(total));
         let page_header = card_page_header("Playlists", count_str, None, tokens);
+        let chips = self.render_source_filter_bar("pl-src", tokens, cx);
 
         let card_w = content_card_width(
             window,
@@ -57,6 +61,7 @@ impl TimbreApp {
             .flex()
             .flex_col()
             .child(page_header)
+            .children(chips)
             .child(
                 div()
                     .flex_1()
@@ -76,9 +81,26 @@ impl TimbreApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let selected_id = self.state.selected_playlist.id();
+        let view = cx.entity().downgrade();
         let mut list = div().flex().flex_col().gap(px(2.0));
-        for (idx, pl) in self.state.catalog.playlists.iter().enumerate() {
-            list = list.child(render_playlist_list_row(idx, pl, selected_id, tokens, cx));
+        for &raw_idx in self.state.catalog.unified.filtered_playlist_indices.iter() {
+            let Some(i) = usize::try_from(raw_idx).ok() else {
+                continue;
+            };
+            let Some(entry) = self.state.catalog.unified.playlists.get(i) else {
+                continue;
+            };
+            match entry {
+                CatalogRow::Local(pl) => {
+                    list = list.child(render_playlist_list_row(i, pl, selected_id, tokens, cx));
+                }
+                CatalogRow::Remote(item) => {
+                    let badge = remote_badge_for(self, item);
+                    list = list.child(render_remote_playlist_list_row(
+                        i, item, &badge, tokens, &view,
+                    ));
+                }
+            }
         }
 
         div()

@@ -12,6 +12,7 @@ use std::rc::Rc;
 
 fn section_icon(section: NavSection) -> Icon {
     match section {
+        NavSection::Home => Icon::Wave,
         NavSection::Search => Icon::Search,
         NavSection::Albums => Icon::Albums,
         NavSection::Artists => Icon::Artists,
@@ -55,8 +56,11 @@ impl TimbreApp {
 
         let show_sources =
             !self.state.connection.offline_mode && self.state.sources.has_providers();
-        let sections = NavSection::SIDEBAR
+        let show_home = show_sources && !self.state.home.unsupported;
+        let sections = show_home
+            .then_some(NavSection::Home)
             .into_iter()
+            .chain(NavSection::SIDEBAR)
             .chain(show_sources.then_some(NavSection::Sources));
 
         for (idx, section) in sections.enumerate() {

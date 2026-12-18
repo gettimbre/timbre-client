@@ -53,6 +53,15 @@ pub enum RemotePage {
         /// Seed track title for the page heading.
         title: String,
     },
+    /// Provider playlist or generated mix with paged tracks.
+    Collection {
+        /// Provider playlist or mix reference.
+        reference: RemoteRef,
+        /// Display title for the page heading.
+        title: String,
+        /// Optional cover artwork id (`pa~...`).
+        art_id: Option<String>,
+    },
 }
 
 /// Where an album or artist credit leads.
@@ -159,6 +168,12 @@ pub struct RemoteBrowseState {
     pub related_cursor: Option<String>,
     /// Another related page is loading.
     pub related_loading_more: bool,
+    /// Tracks of an open provider playlist or generated mix.
+    pub collection: Selection<RemoteRef, Vec<ProviderItem>>,
+    /// Cursor for the next collection page.
+    pub collection_cursor: Option<String>,
+    /// Another collection page is loading.
+    pub collection_loading_more: bool,
     /// Visible discography half on the artist page.
     pub discography: DiscographyTab,
     /// Slide between discography halves.

@@ -55,6 +55,8 @@ mod favorites;
 mod focus_scale;
 mod folders;
 mod hero_flight;
+mod home;
+mod home_card;
 mod init;
 mod init_inputs;
 mod init_leaves;
@@ -69,6 +71,7 @@ mod recovery_tls;
 mod remote_album;
 mod remote_artist;
 mod remote_artist_parts;
+mod remote_collection;
 mod remote_facts;
 mod remote_item_row;
 mod remote_picker;
@@ -91,6 +94,7 @@ mod shortcuts;
 mod sidebar;
 mod sidebar_nav;
 mod sidebar_pinned;
+mod source_chips;
 mod sources;
 mod sources_auth;
 mod sources_auth_link;
@@ -108,6 +112,8 @@ mod tracks;
 mod tracks_row;
 mod transport;
 mod transport_controls;
+mod unified_rows;
+mod unified_views;
 mod update_banner;
 pub(crate) mod volume_slider;
 pub mod widgets;
@@ -271,6 +277,7 @@ impl TimbreApp {
             return Self::render_full_page_recovery(full, tokens, cx).into_any_element();
         }
         match &self.state.route {
+            Route::Home => self.render_home_view(tokens, cx),
             Route::Albums { detail: Some(_) } => self.render_album_detail_stage(window, tokens, cx),
             Route::Albums { detail: None } => self
                 .render_albums_view(window, tokens, cx)

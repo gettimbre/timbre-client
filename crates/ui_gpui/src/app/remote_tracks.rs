@@ -24,6 +24,7 @@ pub(crate) enum RemoteList {
     Album,
     ArtistTop,
     Related,
+    Collection,
 }
 
 impl TimbreApp {
@@ -37,6 +38,7 @@ impl TimbreApp {
                 .value()
                 .map_or_default(|p| p.top_tracks.clone()),
             RemoteList::Related => remote.related.value().cloned().unwrap_or_default(),
+            RemoteList::Collection => remote.collection.value().cloned().unwrap_or_default(),
         }
     }
 

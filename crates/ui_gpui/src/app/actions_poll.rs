@@ -113,6 +113,9 @@ impl TimbreApp {
         } else {
             self.state.playback.scan_poll_ticks = 0;
         }
+        if !self.state.connection.offline_mode && self.state.connection.connected_server.is_some() {
+            self.host.sync_provider_libraries_if_due();
+        }
 
         if dirty {
             self.sync_leaf_views(cx);

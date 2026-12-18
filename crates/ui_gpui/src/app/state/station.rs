@@ -46,7 +46,11 @@ impl StationSession {
         self.fetching = false;
         let mut fresh = Vec::new();
         for item in items {
-            if item.kind == EntityKind::Track && !self.owns(&item.id) {
+            let same_provider = item
+                .id
+                .split_once('~')
+                .is_some_and(|(p, native)| p == self.provider && !native.is_empty());
+            if item.kind == EntityKind::Track && same_provider && !self.owns(&item.id) {
                 self.track_ids.push(item.id.clone());
                 fresh.push(item);
             }

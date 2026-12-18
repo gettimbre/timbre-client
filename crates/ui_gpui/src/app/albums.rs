@@ -25,10 +25,10 @@ impl TimbreApp {
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let total = self.state.catalog.albums.len();
-        let filtered = self.state.catalog.filtered_album_indices.len();
+        let total = self.state.catalog.unified.albums.len();
+        let filtered = self.state.catalog.unified.filtered_album_indices.len();
         let count_str = (total > 0).then(|| {
-            if self.state.catalog.album_filter == AlbumFilter::All {
+            if filtered == total {
                 format_album_count(total)
             } else {
                 format!(
@@ -47,6 +47,7 @@ impl TimbreApp {
         let right_controls =
             (total > 0).then(|| self.render_albums_header_tabs(card_w < 640.0, tokens, cx));
         let header = card_page_header_tall("Albums", count_str, right_controls, 64.0, tokens);
+        let chips = self.render_source_filter_bar("al-src", tokens, cx);
 
         if total == 0 {
             return div()
@@ -54,11 +55,12 @@ impl TimbreApp {
                 .flex()
                 .flex_col()
                 .child(header)
-                .child(empty_stage("No albums in catalog yet", tokens))
+                .children(chips)
+                .child(self.render_no_source_empty("No albums in catalog yet", tokens, cx))
                 .into_any_element();
         }
 
-        let filtered_empty = self.state.catalog.filtered_album_indices.is_empty();
+        let filtered_empty = self.state.catalog.unified.filtered_album_indices.is_empty();
 
         div()
             .size_full()
@@ -68,6 +70,7 @@ impl TimbreApp {
             .flex()
             .flex_col()
             .child(header)
+            .children(chips)
             .child(if filtered_empty {
                 empty_stage("No albums match this filter", tokens)
             } else {
@@ -76,7 +79,7 @@ impl TimbreApp {
                     .min_h(px(0.0))
                     .w_full()
                     .overflow_hidden()
-                    .child(self.render_album_grid(window, tokens, cx))
+                    .child(self.render_unified_album_grid(window, tokens, cx))
                     .into_any_element()
             })
             .into_any_element()

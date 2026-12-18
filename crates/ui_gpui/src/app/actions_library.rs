@@ -24,12 +24,16 @@ impl TimbreApp {
         let req_seq = self.state.connection.refresh_seq;
         let req_album_sort = self.state.catalog.album_sort;
         let req_album_filter = self.state.catalog.album_filter;
+        let req_track_sort = self.state.catalog.track_sort;
+        let req_source_filter = self.state.catalog.unified.source_filter.clone();
         let expected_album = self.state.selected_album.id().cloned();
         let expected_artist = self.state.selected_artist.id().cloned();
         let expected_playlist = self.state.selected_playlist.id().cloned();
         let req = RefreshRequest {
             album_sort: req_album_sort,
             album_filter: req_album_filter,
+            track_sort: req_track_sort,
+            source_filter: req_source_filter,
             selected_album: expected_album.clone(),
             selected_artist: expected_artist.clone(),
             selected_playlist: expected_playlist.clone(),
@@ -93,6 +97,7 @@ impl TimbreApp {
 
     #[expect(
         clippy::too_many_arguments,
+        clippy::too_many_lines,
         reason = "applies per-section refresh snapshot while preserving stale-selection expectations"
     )]
     fn apply_refresh_snapshot(
@@ -149,6 +154,20 @@ impl TimbreApp {
         if let Some(entities) = snap.federated_entities {
             self.state.sources.set_entities(entities);
         }
+        let cur_source_filter = self.state.catalog.unified.source_filter.clone();
+        self.state.catalog.unified = snap.unified;
+        if self.state.catalog.unified.source_filter == cur_source_filter {
+            self.state.catalog.unified.recompute_filters(
+                self.state.catalog.album_filter,
+                self.state.catalog.track_sort,
+            );
+        } else {
+            self.state.catalog.unified.set_source_filter(
+                cur_source_filter,
+                self.state.catalog.album_filter,
+                self.state.catalog.track_sort,
+            );
+        }
 
         // Merge hydrated queue metadata so tracks added while refresh was in
         // flight keep their metadata instead of being dropped.
@@ -203,6 +222,17 @@ impl TimbreApp {
             self.state.selected_playlist.clear_if(exp);
         }
         self.restore_active_track_from_queue(cx);
+        if !self.state.connection.offline_mode
+            && !self.state.home.unsupported
+            && self.state.sources.has_providers()
+            && !self.state.catalog.unified.has_local_rows
+            && self.state.route == (crate::app::state::Route::Albums { detail: None })
+            && self.state.nav_back.is_empty()
+        {
+            let _ = self.state.apply_route(crate::app::state::Route::Home);
+            self.sync_sidebar_rail(std::time::Instant::now(), cx);
+            self.ensure_home_loaded(cx);
+        }
         cx.notify();
     }
 
@@ -211,6 +241,10 @@ impl TimbreApp {
             return;
         }
         self.state.catalog.track_sort = sort;
+        self.state
+            .catalog
+            .unified
+            .recompute_filters(self.state.catalog.album_filter, sort);
         self.tracks_scroll.scroll_to_item(0, ScrollStrategy::Top);
         cx.notify();
     }

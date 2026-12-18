@@ -46,6 +46,8 @@ mod spike_runtime_test;
 mod test_host;
 pub mod theme;
 mod theme_color;
+#[cfg(test)]
+mod unified_catalog_test;
 pub mod views;
 
 pub use ambient_cadence::{AMBIENT_DRIFT_INTERVAL, AMBIENT_TRANSITION_INTERVAL};

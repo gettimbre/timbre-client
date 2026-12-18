@@ -120,6 +120,8 @@ pub struct CatalogState {
     pub suggested_epoch: u64,
     /// Cached album-diverse track ids suggested when Search query is empty.
     pub suggested_track_ids: Vec<TrackId>,
+    /// Merged online-first catalog rows and source filter indices.
+    pub unified: crate::app::state::unified::UnifiedLibrary,
 }
 
 impl Default for CatalogState {
@@ -157,6 +159,7 @@ impl Default for CatalogState {
             suggested_seed: 1,
             suggested_epoch: u64::MAX,
             suggested_track_ids: Vec::new(),
+            unified: crate::app::state::unified::UnifiedLibrary::default(),
         }
     }
 }
@@ -181,6 +184,7 @@ impl CatalogState {
         }
         self.album_filter = filter;
         self.filtered_album_indices = compute_filtered_album_indices(&self.albums, filter);
+        self.unified.recompute_filters(filter, self.track_sort);
     }
 
     /// Populate favorite membership sets from raw `(FavoriteKind, String)` ids.

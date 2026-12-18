@@ -2,18 +2,14 @@
 //! `56px` page header, borderless `28px` table header, and `40x40` mini covers.
 
 use crate::app::TimbreApp;
-use crate::app::art_cache::ArtSize;
 use crate::app::layout::content_card_width;
 use crate::app::state::{TrackSort, format_track_count};
-use crate::app::surface::{SCROLL_END_PAD_PX, card_page_header};
-use crate::app::tracks_row::{RemoteBadges, TrackRowCtx, render_track_list_row};
+use crate::app::surface::card_page_header;
 use crate::app::widgets::{empty_stage, flex_grow_weight, text_tab};
 use crate::icons::{Icon, icon};
 use crate::scale::px;
-use crate::smooth_scroll::smooth_scroll_list;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, FontWeight, Window, div, prelude::*, uniform_list};
-use timbre_client_kernel::PlaybackState;
+use gpui::{AnyElement, Context, FontWeight, Window, div, prelude::*};
 
 impl TimbreApp {
     pub(crate) fn render_tracks_view(
@@ -22,10 +18,12 @@ impl TimbreApp {
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let total = self.state.catalog.active_track_order().len();
-        let count_str = (total > 0).then(|| format_track_count(total));
-        let sort_tabs = (total > 0).then(|| self.render_tracks_sort_tabs(tokens, cx));
+        let all_total = self.state.catalog.unified.tracks.len();
+        let total = self.state.catalog.unified.filtered_track_indices.len();
+        let count_str = (all_total > 0).then(|| format_track_count(total));
+        let sort_tabs = (all_total > 0).then(|| self.render_tracks_sort_tabs(tokens, cx));
         let header = card_page_header("Tracks", count_str, sort_tabs, tokens);
+        let chips = self.render_source_filter_bar("trk-src", tokens, cx);
 
         let card_w = content_card_width(
             window,
@@ -43,8 +41,11 @@ impl TimbreApp {
             .flex()
             .flex_col()
             .child(header)
-            .child(if total == 0 {
-                empty_stage("No mirrored songs yet", tokens)
+            .children(chips)
+            .child(if all_total == 0 {
+                self.render_no_source_empty("No tracks in library yet", tokens, cx)
+            } else if total == 0 {
+                empty_stage("No tracks match this filter", tokens)
             } else {
                 self.render_tracks_table(total, show_album, tokens, cx)
             })
@@ -57,57 +58,7 @@ impl TimbreApp {
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = self.state.theme;
-        let playback = self.state.playback.playback_state;
-        let active_id = self.playback.active_track().map(|t| t.id.clone());
-        let tok = *tokens;
-        let view_list = cx.entity().downgrade();
-
-        let list = uniform_list("all-tracks-list", total, move |range, _, cx| {
-            let Some(app_entity) = view_list.upgrade() else {
-                return Vec::new();
-            };
-            app_entity.update(cx, |app, cx| {
-                let mut rows = Vec::with_capacity(range.len());
-                for idx in range {
-                    let Some(track) = app.state.catalog.sorted_track_at(idx) else {
-                        continue;
-                    };
-                    let art = app.cover_image(track.cover_art_id.as_ref(), ArtSize::Mini, cx);
-                    let is_active = active_id.as_ref() == Some(&track.id);
-                    let active_loaded = is_active
-                        && (app.state.playback.engine_has_track
-                            || playback != PlaybackState::Stopped);
-                    let is_fav = app.state.catalog.is_track_favorite(&track.id);
-                    let badges = RemoteBadges {
-                        provider: app.state.sources.provider_badge_label(&track.id),
-                        unavailability: app
-                            .state
-                            .track_row_unavailability(&track.id, active_loaded),
-                        is_preview: app.state.sources.is_preview_only(&track.id),
-                    };
-                    rows.push(render_track_list_row(
-                        idx,
-                        track,
-                        art,
-                        &TrackRowCtx {
-                            is_active,
-                            playback,
-                            show_album,
-                            is_fav,
-                            theme,
-                            badges,
-                        },
-                        &tok,
-                        &view_list,
-                    ));
-                }
-                rows
-            })
-        })
-        .size_full()
-        .pb(px(SCROLL_END_PAD_PX))
-        .track_scroll(&self.tracks_scroll);
+        let list = self.render_unified_tracks_list(total, show_album, tokens, cx);
 
         div()
             .flex_1()
@@ -126,12 +77,7 @@ impl TimbreApp {
                     .min_h(px(0.0))
                     .w_full()
                     .overflow_hidden()
-                    .child(smooth_scroll_list(
-                        &self.tracks_scroll,
-                        &self.smooth_scrolls.tracks,
-                        self.state.reduce_motion,
-                        list,
-                    )),
+                    .child(list),
             )
             .into_any_element()
     }

@@ -18,12 +18,14 @@ impl TimbreApp {
     /// full-page recovery visibility.
     pub(crate) fn sync_sidebar_rail(&self, now: Instant, cx: &mut Context<Self>) {
         let section = self.state.nav_section();
-        let sources_hidden = section == crate::app::state::NavSection::Sources
-            && (self.state.connection.offline_mode || !self.state.sources.has_providers());
-        let row =
-            (self.state.sidebar_open && self.state.recovery.full_page.is_none() && !sources_hidden)
-                .then(|| section.sidebar_index())
-                .flatten();
+        let show_sources =
+            !self.state.connection.offline_mode && self.state.sources.has_providers();
+        let show_home = show_sources && !self.state.home.unsupported;
+        let hidden = (section == crate::app::state::NavSection::Sources && !show_sources)
+            || (section == crate::app::state::NavSection::Home && !show_home);
+        let row = (self.state.sidebar_open && self.state.recovery.full_page.is_none() && !hidden)
+            .then(|| section.sidebar_index_with_home(show_home))
+            .flatten();
         self.sidebar_rail
             .update(cx, |rail, cx| rail.set_sidebar_row(row, now, cx));
     }
@@ -70,8 +72,11 @@ impl TimbreApp {
         cx: &mut Context<Self>,
     ) {
         let prev_route = self.state.route.clone();
-        let prev_idx = prev_route.section().sidebar_index();
-        let next_idx = next.section().sidebar_index();
+        let show_home = !self.state.connection.offline_mode
+            && self.state.sources.has_providers()
+            && !self.state.home.unsupported;
+        let prev_idx = prev_route.section().sidebar_index_with_home(show_home);
+        let next_idx = next.section().sidebar_index_with_home(show_home);
         let is_search = next == Route::Search;
         let changed = self.state.apply_route(next);
         if changed && record_history {
@@ -112,6 +117,9 @@ impl TimbreApp {
                     .stage_motion
                     .trigger(dy, 0.36, STAGE_TAB_OMEGA, reduce);
             }
+        }
+        if self.state.route == Route::Home {
+            self.ensure_home_loaded(cx);
         }
         if let Some(page) = self.state.route.remote_page().cloned() {
             self.ensure_remote_page(&page, cx);

@@ -328,7 +328,10 @@ impl TimbreApp {
             self.state.folder_history.clear();
             self.state.sources.providers.clear();
             self.state.sources.reconcile_with_providers();
-            if self.state.route == crate::app::state::Route::Sources {
+            if matches!(
+                self.state.route,
+                crate::app::state::Route::Sources | crate::app::state::Route::Home
+            ) {
                 let _ = self
                     .state
                     .apply_route(crate::app::state::Route::Albums { detail: None });

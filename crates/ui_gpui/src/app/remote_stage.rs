@@ -65,6 +65,30 @@ impl TimbreApp {
                     None => (remote.related.phase(now), None),
                 }
             }
+            RemotePage::Collection {
+                reference,
+                title,
+                art_id,
+            } => {
+                match remote
+                    .collection
+                    .value()
+                    .filter(|_| remote.collection.is_current(reference))
+                {
+                    Some(items) => (
+                        LoadPhase::Ready,
+                        Some(self.render_remote_collection(
+                            reference,
+                            title,
+                            art_id.as_deref(),
+                            items,
+                            tokens,
+                            cx,
+                        )),
+                    ),
+                    None => (remote.collection.phase(now), None),
+                }
+            }
         };
         let Some(body) = body else {
             return match phase {

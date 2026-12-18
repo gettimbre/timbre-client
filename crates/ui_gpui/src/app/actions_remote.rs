@@ -65,6 +65,7 @@ impl TimbreApp {
             RemotePage::Album(r) => remote.album.is_current(r),
             RemotePage::Artist(r) => remote.artist.is_current(r),
             RemotePage::Related { seed, .. } => remote.related.is_current(seed),
+            RemotePage::Collection { reference, .. } => remote.collection.is_current(reference),
         };
         if current {
             return;
@@ -74,6 +75,7 @@ impl TimbreApp {
             RemotePage::Album(r) => self.load_remote_album(r, cx),
             RemotePage::Artist(r) => self.load_remote_artist(r, cx),
             RemotePage::Related { seed, .. } => self.load_related(seed, cx),
+            RemotePage::Collection { reference, .. } => self.load_remote_collection(reference, cx),
         }
     }
 

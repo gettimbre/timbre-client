@@ -6,6 +6,7 @@ mod failure;
 mod format;
 pub mod format_meta;
 mod helpers;
+pub mod home;
 pub mod remote;
 pub mod selection;
 pub mod sources;
@@ -14,6 +15,7 @@ pub mod sources_library;
 pub mod sources_setup;
 pub mod station;
 mod substates;
+pub mod unified;
 
 pub use catalog::{
     CachedQueueRows, CachedSearch, CatalogState, FoldedAlbums, QueueRowData, build_album_derived,
@@ -110,6 +112,8 @@ pub struct AppViewState {
     pub recovery: RecoveryUiState,
     /// External providers, remote search, and live track-availability state.
     pub sources: SourcesUiState,
+    /// Home ("Radio & Mixes") feed state.
+    pub home: home::HomeState,
     /// Signals `TimbreApp::render` to restore root `FocusHandle` for shortcuts.
     pub needs_root_focus: bool,
 }
@@ -149,6 +153,7 @@ impl Default for AppViewState {
             playback: PlaybackUiState::default(),
             recovery: RecoveryUiState::default(),
             sources: SourcesUiState::default(),
+            home: home::HomeState::default(),
             needs_root_focus: false,
         }
     }
