@@ -3,6 +3,7 @@
 pub mod client;
 mod endpoints;
 mod endpoints_activity;
+mod endpoints_diagnostics;
 mod endpoints_media;
 mod endpoints_provider_catalog;
 mod endpoints_provider_setup;

@@ -6,6 +6,7 @@ mod acquire;
 mod config;
 mod events;
 mod process;
+mod sidecar_log;
 
 pub use acquire::{PLUGINS_DIR_ENV, SERVER_BIN_ENV};
 pub use config::{
@@ -39,6 +40,7 @@ pub struct LocalServerSession {
 /// running `timbre serve --exit-on-stdin-eof` child process.
 pub struct LocalServerManager {
     root: PathBuf,
+    log_path: PathBuf,
     logger: Arc<dyn Logger>,
     http: OnceLock<Arc<HttpClient>>,
     running: Mutex<Option<RunningSidecar>>,
@@ -51,10 +53,12 @@ impl Drop for LocalServerManager {
 }
 
 impl LocalServerManager {
-    /// Create a manager scoped strictly to `root` (typically `<data_dir>/local-server`).
-    pub fn new(root: PathBuf, logger: Arc<dyn Logger>) -> Self {
+    /// Create a manager scoped strictly to `root` (typically `<data_dir>/local-server`),
+    /// writing the redacted output of the sidecar to `log_path`.
+    pub fn new(root: PathBuf, log_path: PathBuf, logger: Arc<dyn Logger>) -> Self {
         Self {
             root,
+            log_path,
             logger,
             http: OnceLock::new(),
             running: Mutex::new(None),
@@ -131,7 +135,7 @@ impl LocalServerManager {
             ),
         };
 
-        let sidecar = spawn_sidecar(&binary, &config_path)?;
+        let sidecar = spawn_sidecar(&binary, &config_path, &self.log_path)?;
         let base_url = sidecar.base_url.clone();
         *guard = Some(sidecar);
         self.logger.emit(

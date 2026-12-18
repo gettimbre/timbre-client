@@ -28,6 +28,9 @@ pub mod log_events {
     pub const DOWNLOAD_STARTED: LogEvent = LogEvent::new("local_server.download_started");
     /// Optional provider plugin download skipped or degraded (server still boots).
     pub const PLUGINS_WARNING: LogEvent = LogEvent::new("local_server.plugins_warning");
+    /// Refreshing the managed server after a client update failed; the installed
+    /// one keeps running.
+    pub const REFRESH_FAILED: LogEvent = LogEvent::new("local_server.refresh_failed");
     /// Sidecar server started and bound its ephemeral loopback port.
     pub const STARTED: LogEvent = LogEvent::new("local_server.started");
     /// Sidecar server stopped cleanly or was reaped.

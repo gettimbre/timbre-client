@@ -6328,6 +6328,7 @@ dependencies = [
  "timbre-client-kernel",
  "timbre-edge-audio-desktop",
  "timbre-edge-audio-dsp",
+ "timbre-edge-diagnostics",
  "timbre-edge-http",
  "timbre-edge-keychain",
  "timbre-edge-local-server",
@@ -6368,6 +6369,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "timbre-edge-diagnostics"
+version = "0.1.6"
+dependencies = [
+ "http",
+ "serde",
+ "serde_json",
+ "timbre-client-kernel",
+ "timbre-edge-http",
+ "url",
+]
+
+[[package]]
 name = "timbre-edge-http"
 version = "0.1.6"
 dependencies = [
@@ -6402,6 +6415,7 @@ version = "0.1.6"
 dependencies = [
  "serde_json",
  "timbre-client-kernel",
+ "timbre-edge-diagnostics",
  "timbre-edge-http",
  "timbre-edge-update",
 ]

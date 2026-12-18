@@ -126,7 +126,7 @@ impl DecoderWorker {
             }
             Err(err) => {
                 self.control.clear_active_cancel();
-                self.report_decode_error(track_key, new_gen, err.code);
+                self.report_decode_error(track_key, new_gen, &err);
                 self.push_abort_marker(track_key, new_gen);
                 return;
             }
@@ -239,7 +239,7 @@ impl DecoderWorker {
                     self.active = None;
                     self.clear_pending_out();
                     self.control.clear_active_cancel();
-                    self.report_decode_error(track_key, generation_id, err.code);
+                    self.report_decode_error(track_key, generation_id, &err);
                     self.push_abort_marker(track_key, generation_id);
                 }
                 send_seek_reply(reply, SeekResult::Applied(generation_id));

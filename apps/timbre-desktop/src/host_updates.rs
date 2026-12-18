@@ -40,7 +40,7 @@ impl DesktopUpdater {
         }
     }
 
-    fn http(&self) -> Fallible<Arc<HttpClient>> {
+    pub(crate) fn http(&self) -> Fallible<Arc<HttpClient>> {
         if let Some(client) = self.http.get() {
             return Ok(Arc::clone(client));
         }

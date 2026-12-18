@@ -68,7 +68,7 @@ impl DecoderWorker {
                 .reconfigure(src_rate, self.output_sample_rate, self.produced_ring_frames)
         {
             self.control.clear_active_cancel();
-            self.report_decode_error(track_key, generation_id, err.code);
+            self.report_decode_error(track_key, generation_id, &err);
             self.push_abort_marker(track_key, generation_id);
             return;
         }
@@ -141,7 +141,7 @@ impl DecoderWorker {
             Err(err) => {
                 if err.code != failures::SOURCE_ABORTED {
                     self.control.clear_active_cancel();
-                    self.report_decode_error(track_key, generation_id, err.code);
+                    self.report_decode_error(track_key, generation_id, &err);
                     self.push_abort_marker(track_key, generation_id);
                 }
                 return None;
@@ -174,7 +174,7 @@ impl DecoderWorker {
             Err(err) => {
                 if err.code != failures::SOURCE_ABORTED {
                     self.control.clear_active_cancel();
-                    self.report_decode_error(track_key, generation_id, err.code);
+                    self.report_decode_error(track_key, generation_id, &err);
                     self.push_abort_marker(track_key, generation_id);
                 }
                 None
@@ -262,7 +262,7 @@ impl DecoderWorker {
                 self.produced_ring_frames,
             ) {
                 self.control.clear_active_cancel();
-                self.report_decode_error(next.track_key, gen_id, err.code);
+                self.report_decode_error(next.track_key, gen_id, &err);
                 return;
             }
             emit(

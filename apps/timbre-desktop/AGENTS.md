@@ -10,8 +10,8 @@ application for Windows, macOS, and Linux.
 
 - Workspace: `timbre-client-kernel`, `timbre-client-core`,
   `timbre-backend-api`, `timbre-edge-audio-desktop`, `timbre-edge-audio-dsp`,
-  `timbre-edge-http`, `timbre-edge-keychain`, `timbre-edge-mpris`,
-  `timbre-edge-palette`, `timbre-edge-storage`, `timbre-edge-update`,
+  `timbre-edge-diagnostics`, `timbre-edge-http`, `timbre-edge-keychain`,
+  `timbre-edge-local-server`, `timbre-edge-mpris`, `timbre-edge-palette`, `timbre-edge-storage`, `timbre-edge-update`,
   `timbre-ui-gpui`.
 - Zero direct external dependencies.
 
@@ -29,6 +29,15 @@ application for Windows, macOS, and Linux.
   playback state, metadata, cached cover art, and control transport actions.
 - `DesktopLogger` logs at `info` unless `TIMBRE_LOG` names another level, and
   writes from one background thread; callers never wait on disk.
+- Logs live in `<data_dir>/logs/`: `timbre-desktop.log` and the sidecar's
+  `local-server.log`, each rotated at 5 MB with two older files kept. Every
+  line passes `Redactor` before it reaches the file, stderr, or the ring.
+- The panic hook writes `<data_dir>/crashes/pending-crash-*.json`; the file is
+  sent on a later run and removed once a receiver took it.
+- Nothing is sent before the user agrees (`auto_report` in the prefs) or
+  presses `Report`. Receivers are the connected server and, when
+  `TIMBRE_TELEMETRY_URL` is set, that `https` URL. `ReportGate` limits repeats
+  across restarts through `sent-reports.txt`.
 - Every `FailureCode` and `LogEvent` constant declared here carries the
   `desktop.` prefix.
 

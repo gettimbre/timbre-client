@@ -42,6 +42,7 @@ impl StubHost {
 
 impl crate::host::ProviderHost for StubHost {}
 impl crate::host::UpdateHost for StubHost {}
+impl crate::host::DiagnosticsHost for StubHost {}
 impl crate::host::MediaControlsHost for StubHost {}
 
 impl AppHost for StubHost {

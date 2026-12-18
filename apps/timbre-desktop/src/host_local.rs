@@ -154,7 +154,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create temp dir");
 
-        let host = DesktopHost::new(&dir, Arc::new(NoopLogger)).expect("init desktop host");
+        let host = DesktopHost::new(
+            &dir,
+            Arc::new(crate::logger::LogContext::new(&dir)),
+            Arc::new(NoopLogger),
+        )
+        .expect("init desktop host");
         let first = host
             .connect_local_impl()
             .expect("first local connect succeeds");

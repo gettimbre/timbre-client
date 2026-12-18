@@ -29,6 +29,8 @@ and optimistic-concurrency playlist edits.
   tracks) and never assumes DRM.
 - Paginates `GET /api/v1/playlists/{id}` completely so playlists larger than one
   page hydrate all ordered track ids.
+- `diagnostics_bundle` and `submit_diagnostics_report` treat a missing or
+  forbidden route as "not offered", since older servers do not have it.
 - Every `FailureCode` and `LogEvent` constant carries the `timbre_api.` prefix.
 
 ## Failures

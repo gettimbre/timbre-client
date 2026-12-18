@@ -215,15 +215,24 @@ impl HttpRangeMediaSource {
                         "range read cancelled",
                     );
                 }
+                let status = err.http_status.unwrap_or(0);
                 self.logger.emit(
-                    Level::Debug,
-                    log_events::STREAM_FINISHED,
+                    Level::Warn,
+                    log_events::STREAM_READ_FAILED,
                     &[
                         ("track_id", self.track_id.as_str().log_value()),
-                        ("bytes", chunk_start.log_value()),
-                        ("outcome", "error".log_value()),
+                        ("offset", chunk_start.log_value()),
+                        ("http_status", status.log_value()),
+                        ("code", err.code.as_str().log_value()),
+                        (
+                            "server_code",
+                            err.server_code.as_deref().unwrap_or("").log_value(),
+                        ),
+                        ("message", err.public_message.as_str().log_value()),
+                        ("detail", err.detail.as_deref().unwrap_or("").log_value()),
                     ],
                 );
+                crate::stream_fault::record(&self.track_id, &err);
                 io::Error::other(err.public_message)
             })?;
         abort.check()?;

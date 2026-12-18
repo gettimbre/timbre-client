@@ -115,8 +115,10 @@ pub(crate) mod log_events {
     pub(crate) const SERVER_LOGOUT: LogEvent = LogEvent::new("desktop.server_logout");
     /// Keychain operation returned a non-fatal warning.
     pub(crate) const KEYCHAIN_WARNING: LogEvent = LogEvent::new("desktop.keychain_warning");
-    /// Background range streaming task finished or stopped.
-    pub(crate) const STREAM_FINISHED: LogEvent = LogEvent::new("desktop.stream_finished");
+    /// A range request of the playing track failed.
+    pub(crate) const STREAM_READ_FAILED: LogEvent = LogEvent::new("desktop.stream_read_failed");
+    /// A problem report was sent, held back, or could not be delivered.
+    pub(crate) const PROBLEM_REPORT: LogEvent = LogEvent::new("desktop.problem_report");
     /// Outbox mutation moved to dead-letter queue after 404 or 409.
     pub(crate) const OUTBOX_DEAD_LETTER: LogEvent = LogEvent::new("desktop.outbox_dead_letter");
     /// Persisting local outbox state after delivery or merge failed.

@@ -6,14 +6,25 @@ use crate::events::{failures, log_events};
 use std::path::{Path, PathBuf};
 use timbre_client_kernel::{ClientFailure, Fallible, Level, LogValue, Logger, RecoveryKind};
 use timbre_edge_update::{
-    ArchiveKind, ReleaseRepo, UpdateTransport, download_verified_archive_for_repo, extract_binary,
-    extract_matching, latest_version_for_repo,
+    ArchiveKind, CURRENT_VERSION, ReleaseRepo, UpdateTransport, download_verified_archive_for_repo,
+    extract_binary, extract_matching, latest_version_for_repo,
 };
 
 /// Optional environment override pointing directly at a local `timbre` binary.
 pub const SERVER_BIN_ENV: &str = "TIMBRE_LOCAL_SERVER_BIN";
 /// Optional environment override pointing at a directory of `provider-*` binaries.
 pub const PLUGINS_DIR_ENV: &str = "TIMBRE_LOCAL_PLUGINS_DIR";
+
+/// Names the client version that installed the files next to it.
+const STAMP_FILE: &str = ".client-version";
+
+fn is_current(dir: &Path) -> bool {
+    std::fs::read_to_string(dir.join(STAMP_FILE)).is_ok_and(|stamp| stamp.trim() == CURRENT_VERSION)
+}
+
+fn mark_current(dir: &Path) {
+    let _ = std::fs::write(dir.join(STAMP_FILE), CURRENT_VERSION);
+}
 
 #[derive(Clone, Copy)]
 struct TargetSpec {
@@ -60,7 +71,7 @@ const fn server_binary_name() -> &'static str {
 /// Resolution order:
 /// 1. `TIMBRE_LOCAL_SERVER_BIN` environment variable
 /// 2. Sibling `timbre[.exe]` next to the running `timbre-desktop` executable
-/// 3. Managed `<root>/bin/timbre[.exe]`
+/// 3. Managed `<root>/bin/timbre[.exe]`, refreshed once after a client update
 /// 4. `timbre[.exe]` on `PATH`
 /// 5. Verified download from `gettimbre/timbre` GitHub Releases
 ///
@@ -101,6 +112,17 @@ pub(crate) fn resolve_or_download_server(
 
     let managed = root.join("bin").join(bin_name);
     if managed.is_file() {
+        let bin_dir = root.join("bin");
+        if !is_current(&bin_dir)
+            && let Some(target) = current_target()
+        {
+            // The installed server still works, so a failed download only waits
+            // for the next start.
+            match download_server(&managed, target, transport, logger) {
+                Ok(()) => mark_current(&bin_dir),
+                Err(err) => refresh_failed(ReleaseRepo::Server, &err, logger),
+            }
+        }
         return Ok(managed);
     }
 
@@ -115,7 +137,29 @@ pub(crate) fn resolve_or_download_server(
             "No prebuilt local Timbre server exists for this platform.",
         )));
     };
+    download_server(&managed, target, transport, logger)?;
+    mark_current(&root.join("bin"));
+    Ok(managed)
+}
 
+fn refresh_failed(repo: ReleaseRepo, err: &ClientFailure, logger: &dyn Logger) {
+    logger.emit(
+        Level::Warn,
+        log_events::REFRESH_FAILED,
+        &[
+            ("repo", repo.slug().log_value()),
+            ("code", err.code.as_str().log_value()),
+            ("detail", err.public_message.as_str().log_value()),
+        ],
+    );
+}
+
+fn download_server(
+    managed: &Path,
+    target: TargetSpec,
+    transport: &dyn UpdateTransport,
+    logger: &dyn Logger,
+) -> Fallible {
     logger.emit(
         Level::Info,
         log_events::DOWNLOAD_STARTED,
@@ -131,12 +175,13 @@ pub(crate) fn resolve_or_download_server(
     let archive =
         download_verified_archive_for_repo(transport, ReleaseRepo::Server, &version, &asset)?;
     let binary = extract_binary(&archive, target.archive, target.server_binary)?;
-    write_atomic(&managed, &binary, true)?;
-    Ok(managed)
+    write_atomic(managed, &binary, true)?;
+    Ok(())
 }
 
 /// Ensure a plugins directory exists and populate it from verified
-/// `gettimbre/timbre-providers` GitHub Releases if empty.
+/// `gettimbre/timbre-providers` GitHub Releases if empty or installed by
+/// another client version.
 ///
 /// Download errors are logged and do not block starting the local server so
 /// offline restarts and local-library usage continue working.
@@ -155,10 +200,14 @@ pub(crate) fn ensure_plugins_dir(
         return plugins_dir;
     }
     let already_installed = discover_plugins(&plugins_dir).is_ok_and(|list| !list.is_empty());
-    if already_installed {
+    if already_installed && is_current(&plugins_dir) {
         return plugins_dir;
     }
-    if let Err(err) = download_providers(&plugins_dir, transport, logger) {
+    let downloaded = download_providers(&plugins_dir, transport, logger);
+    if downloaded.is_ok() {
+        mark_current(&plugins_dir);
+    }
+    if let Err(err) = downloaded {
         logger.emit(
             Level::Warn,
             log_events::PLUGINS_WARNING,

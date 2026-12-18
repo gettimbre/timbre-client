@@ -3,7 +3,7 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use timbre_client_kernel::{FailureCode, Level, LogValue};
+use timbre_client_kernel::{ClientFailure, Level, LogValue};
 
 use crate::events::{emit, log_events};
 use crate::gain::apply_soft_clip;
@@ -188,7 +188,7 @@ impl DecoderWorker {
         &mut self,
         track_key: u64,
         generation_id: u64,
-        code: FailureCode,
+        failure: &ClientFailure,
     ) {
         emit(
             self.logger.as_ref(),
@@ -197,13 +197,18 @@ impl DecoderWorker {
             &[
                 ("track_key", track_key.log_value()),
                 ("generation", generation_id.log_value()),
-                ("code", code.as_str().log_value()),
+                ("code", failure.code.as_str().log_value()),
+                ("message", failure.public_message.as_str().log_value()),
+                (
+                    "detail",
+                    failure.detail.as_deref().unwrap_or("").log_value(),
+                ),
             ],
         );
         let _ = self.event_tx.push(AudioEvent::DecoderError {
             track_key,
             generation_id,
-            code,
+            code: failure.code,
         });
     }
 }

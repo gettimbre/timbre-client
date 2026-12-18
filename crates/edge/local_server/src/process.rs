@@ -5,6 +5,7 @@ use crate::config::{
     parse_listening_url,
 };
 use crate::events::{failures, log_events};
+use crate::sidecar_log::SidecarLog;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -109,13 +110,17 @@ pub(crate) fn provision_local_key(
     )))
 }
 
-pub(crate) fn spawn_sidecar(binary: &Path, config_path: &Path) -> Fallible<RunningSidecar> {
+pub(crate) fn spawn_sidecar(
+    binary: &Path,
+    config_path: &Path,
+    log_path: &Path,
+) -> Fallible<RunningSidecar> {
     let mut cmd = base_command(binary, config_path);
     cmd.env("TIMBRE_LOG", "info")
         .args(["serve", "--exit-on-stdin-eof"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|err| {
         Box::new(
             ClientFailure::new(
@@ -133,6 +138,14 @@ pub(crate) fn spawn_sidecar(binary: &Path, config_path: &Path) -> Fallible<Runni
         return Err(startup_err("piped stdout missing on sidecar"));
     };
 
+    let log = SidecarLog::open(log_path);
+    if let Some(stderr) = child.stderr.take() {
+        let log = log.clone();
+        let _ = std::thread::Builder::new()
+            .name("timbre-sidecar-stderr".to_owned())
+            .spawn(move || log.drain(stderr));
+    }
+
     let (tx, rx) = mpsc::sync_channel::<Result<String, String>>(1);
     let _ = std::thread::Builder::new()
         .name("timbre-sidecar-stdout".to_owned())
@@ -146,6 +159,7 @@ pub(crate) fn spawn_sidecar(binary: &Path, config_path: &Path) -> Fallible<Runni
                 match reader.read_line(&mut line) {
                     Ok(0) | Err(_) => break,
                     Ok(_) => {
+                        log.write(&line);
                         if !reported {
                             if let Some(url) = parse_listening_url(&line) {
                                 let _ = tx.send(Ok(url));

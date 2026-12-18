@@ -95,6 +95,7 @@ pub(crate) fn sample_providers(count: usize) -> Vec<ProviderStatus> {
 }
 
 impl UpdateHost for SourcesTestHost {}
+impl crate::host::DiagnosticsHost for SourcesTestHost {}
 
 impl ProviderHost for SourcesTestHost {
     fn list_providers(&self) -> Fallible<Vec<ProviderStatus>> {

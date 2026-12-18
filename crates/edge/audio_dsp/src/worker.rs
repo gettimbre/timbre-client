@@ -346,7 +346,7 @@ impl DecoderWorker {
                     .resampler
                     .process(&self.stereo_pcm, &mut self.pending_out)
                 {
-                    self.report_decode_error(track_key, gen_id, err.code);
+                    self.report_decode_error(track_key, gen_id, &err);
                     self.active = None;
                     self.clear_pending_out();
                     self.control.clear_active_cancel();
@@ -386,7 +386,7 @@ impl DecoderWorker {
                 if err.code == failures::SOURCE_ABORTED {
                     return;
                 }
-                self.report_decode_error(track_key, gen_id, err.code);
+                self.report_decode_error(track_key, gen_id, &err);
                 self.active = None;
                 self.clear_pending_out();
                 self.control.clear_active_cancel();

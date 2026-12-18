@@ -16,6 +16,7 @@ timbre-client-core.workspace = true
 timbre-client-kernel.workspace = true
 timbre-edge-audio-desktop.workspace = true
 timbre-edge-audio-dsp.workspace = true
+timbre-edge-diagnostics.workspace = true
 timbre-edge-http.workspace = true
 timbre-edge-keychain.workspace = true
 timbre-edge-local-server.workspace = true

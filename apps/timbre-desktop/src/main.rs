@@ -2,10 +2,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod coalescing;
+mod crash;
 mod events;
 mod host;
 mod host_browse;
 mod host_connect;
+mod host_diagnostics;
 mod host_local;
 mod host_mpris;
 mod host_offline;
@@ -16,14 +18,15 @@ mod host_stream;
 mod host_stream_remote;
 mod host_trait;
 mod host_updates;
+mod host_writers;
 mod logger;
 mod playback_gate;
 mod prefs;
 mod range_source;
+mod stream_fault;
 
 use host::DesktopHost;
-use logger::DesktopLogger;
-use std::backtrace::Backtrace;
+use logger::{DesktopLogger, LogContext};
 use std::path::PathBuf;
 use std::sync::Arc;
 use timbre_client_kernel::{Level, LogValue, Logger};
@@ -57,32 +60,6 @@ fn default_data_dir() -> PathBuf {
     std::env::temp_dir().join("timbre-client")
 }
 
-fn install_panic_hook(logger: Arc<dyn Logger>) {
-    let default_hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        let location = info
-            .location()
-            .map_or_else(|| "unknown".to_owned(), ToString::to_string);
-        let payload = info
-            .payload()
-            .downcast_ref::<&str>()
-            .map(|s| (*s).to_owned())
-            .or_else(|| info.payload().downcast_ref::<String>().cloned())
-            .unwrap_or_else(|| "non-string panic payload".to_owned());
-        let bt = Backtrace::force_capture().to_string();
-        logger.emit(
-            Level::Error,
-            events::log_events::PANIC_RECORDED,
-            &[
-                ("location", location.as_str().log_value()),
-                ("message", payload.as_str().log_value()),
-                ("backtrace", bt.as_str().log_value()),
-            ],
-        );
-        default_hook(info);
-    }));
-}
-
 /// A previous self-update left the replaced binary as `<exe>.old`; it is
 /// unlocked once that process has exited.
 fn remove_stale_executables(logger: &dyn Logger) {
@@ -107,11 +84,19 @@ fn main() {
     }
 
     let data_dir = default_data_dir();
-    let desktop_logger = Arc::new(DesktopLogger::new(&data_dir));
+    let context = Arc::new(LogContext::new(&data_dir));
+    let desktop_logger = Arc::new(DesktopLogger::new(Arc::clone(&context)));
     let logger: Arc<dyn Logger> = Arc::clone(&desktop_logger) as Arc<dyn Logger>;
-    install_panic_hook(Arc::clone(&logger));
+    crash::install_panic_hook(
+        Arc::clone(&context),
+        host_diagnostics::crash_dir(&data_dir),
+        Arc::clone(&logger),
+    );
+    let _ = std::thread::Builder::new()
+        .name("timbre-os-version".to_owned())
+        .spawn(crash::detect_os);
     remove_stale_executables(logger.as_ref());
-    match DesktopHost::new(&data_dir, Arc::clone(&logger)) {
+    match DesktopHost::new(&data_dir, context, Arc::clone(&logger)) {
         Ok(desktop_host) => {
             let desktop_host = Arc::new(desktop_host);
             let app_host: Arc<dyn AppHost> = Arc::clone(&desktop_host) as Arc<dyn AppHost>;

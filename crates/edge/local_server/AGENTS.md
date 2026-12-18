@@ -12,6 +12,7 @@ discovery, and clean stdin-EOF shutdown on disconnect or app exit.
 ## Dependencies
 
 - `timbre-client-kernel` (Tier 0 failure, secret, and logging types)
+- `timbre-edge-diagnostics` (`RotatingFile` for the sidecar log)
 - `timbre-edge-http` (`HttpClient` with `TlsProfile::PublicWeb` and `sha256_hex`)
 - `timbre-edge-update` (HTTPS GitHub allowlist, `SHA256SUMS.txt` verification,
   entry-checked archive extraction)
@@ -24,6 +25,9 @@ discovery, and clean stdin-EOF shutdown on disconnect or app exit.
 - Downloaded server and provider archives come exclusively from official
   `gettimbre/timbre` and `gettimbre/timbre-providers` GitHub Releases and are
   verified against `SHA256SUMS.txt` before unpacking.
+- After a client update the managed server and plugins are refreshed once; the
+  old ones stay in use when the download fails.
+- Sidecar output goes redacted to `<data_dir>/logs/local-server.log`.
 - Every managed provider binary is SHA-256 pinned in the generated `timbre.toml`.
 - Listening addresses reported by the sidecar are accepted only when they parse
   as loopback (`127.0.0.1:<port>` or `[::1]:<port>`) with a non-zero port.

@@ -3,9 +3,11 @@
 
 use crate::coalescing::CoalescingSlot;
 use crate::events::{failures, log_events};
-use crate::host_outbox::flush_outbox_for_session;
+use crate::host_diagnostics::DesktopDiagnostics;
 use crate::host_stream_remote::PlaybackSources;
 use crate::host_trait::reopen_default_output_blocking;
+use crate::host_writers::spawn_background_writers;
+use crate::logger::LogContext;
 use crate::playback_gate::{AudioEngineState, PlaybackGate};
 use crate::prefs;
 pub(crate) use crate::prefs::now_ms;
@@ -15,8 +17,8 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use timbre_backend_api::{TimbreApiBackend, TimbreApiConfig};
 use timbre_client_core::OutboxQueue;
 use timbre_client_kernel::{
-    AuthCredential, Backend, CacheStore, Fallible, Level, LogValue, Logger, PlaybackClock,
-    SavePlayQueue, ServerId,
+    AuthCredential, CacheStore, Fallible, Level, LogValue, Logger, PlaybackClock, SavePlayQueue,
+    ServerId,
 };
 use timbre_edge_audio_desktop::{AudioDeviceInfo, DesktopAudioOutput};
 use timbre_edge_audio_dsp::AudioEngine;
@@ -58,6 +60,7 @@ pub(crate) struct DesktopHost {
     pub(crate) mpris: timbre_edge_mpris::MprisService,
     pub(crate) updater: crate::host_updates::DesktopUpdater,
     pub(crate) local_server: Arc<LocalServerManager>,
+    pub(crate) diagnostics: DesktopDiagnostics,
     pub(crate) logger: Arc<dyn Logger>,
 }
 
@@ -95,7 +98,11 @@ impl DesktopHost {
     }
     /// Initialize storage, OS keychain, coalescing background writers, and the
     /// dedicated-thread desktop audio pipeline (parking cleanly if no DAC exists).
-    pub(crate) fn new(data_dir: &Path, logger: Arc<dyn Logger>) -> Fallible<Self> {
+    pub(crate) fn new(
+        data_dir: &Path,
+        context: Arc<LogContext>,
+        logger: Arc<dyn Logger>,
+    ) -> Fallible<Self> {
         let storage = Arc::new(SqliteStorage::new(data_dir, Arc::clone(&logger))?);
         let keychain = Arc::new(OsKeychainStore::new(Arc::clone(&logger)));
         let clock = Arc::new(PlaybackClock::new());
@@ -186,8 +193,10 @@ impl DesktopHost {
             updater: crate::host_updates::DesktopUpdater::new(data_dir, Arc::clone(&logger)),
             local_server: Arc::new(LocalServerManager::new(
                 data_dir.join("local-server"),
+                context.logs_dir.join("local-server.log"),
                 Arc::clone(&logger),
             )),
+            diagnostics: DesktopDiagnostics::new(data_dir, context),
             logger,
         })
     }
@@ -342,57 +351,4 @@ impl DesktopHost {
         let snap = self.storage.load_outbox(server_id)?;
         Ok(OutboxQueue::from_snapshot("desktop", nonce, snap))
     }
-}
-
-type BackgroundWriters = (
-    Arc<CoalescingSlot<ClientPrefsRecord>>,
-    Arc<CoalescingSlot<RemotePlayQueueJob>>,
-    Arc<CoalescingSlot<ServerId>>,
-);
-
-fn spawn_background_writers(
-    storage: &Arc<SqliteStorage>,
-    session: &Arc<RwLock<Option<ActiveServer>>>,
-    logger: &Arc<dyn Logger>,
-) -> Fallible<BackgroundWriters> {
-    let prefs_storage = Arc::clone(storage);
-    let prefs_logger = Arc::clone(logger);
-    let prefs_writer = CoalescingSlot::spawn("timbre-prefs-writer", move |rec| {
-        if let Err(err) = prefs_storage.save_client_prefs(&rec) {
-            prefs_logger.emit(
-                Level::Warn,
-                log_events::PREFS_WRITE_FAILED,
-                &[("code", err.code.as_str().log_value())],
-            );
-        }
-    })?;
-    let pq_logger = Arc::clone(logger);
-    let play_queue_writer = CoalescingSlot::spawn(
-        "timbre-queue-sync",
-        move |(backend, queue): RemotePlayQueueJob| {
-            if let Err(err) = backend.save_play_queue(&queue) {
-                pq_logger.emit(
-                    Level::Warn,
-                    log_events::REMOTE_OP_FAILED,
-                    &[
-                        ("op", "save_play_queue".log_value()),
-                        ("code", err.code.as_str().log_value()),
-                    ],
-                );
-            }
-        },
-    )?;
-    let outbox_session = Arc::clone(session);
-    let outbox_storage = Arc::clone(storage);
-    let outbox_logger = Arc::clone(logger);
-    let outbox_flusher =
-        CoalescingSlot::spawn("timbre-outbox-flush", move |server_id: ServerId| {
-            flush_outbox_for_session(
-                &outbox_session,
-                &outbox_storage,
-                outbox_logger.as_ref(),
-                &server_id,
-            );
-        })?;
-    Ok((prefs_writer, play_queue_writer, outbox_flusher))
 }

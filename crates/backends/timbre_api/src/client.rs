@@ -295,6 +295,7 @@ impl TimbreApiBackend {
                     ("path", path.log_value()),
                     ("status", status.log_value()),
                     ("server_code", server_code.log_value()),
+                    ("message", failure.public_message.as_str().log_value()),
                 ],
             );
         }
