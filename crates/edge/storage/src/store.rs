@@ -13,7 +13,7 @@ use timbre_client_kernel::{
 
 const SCHEMA_SQL: &str = include_str!("schema.sql");
 /// Current SQLite mirror schema version stored in `PRAGMA user_version`.
-pub const CURRENT_SCHEMA_VERSION: i32 = 3;
+pub const CURRENT_SCHEMA_VERSION: i32 = 4;
 /// Maximum allowed byte length for a filesystem-safe server profile id.
 pub const MAX_SERVER_ID_LEN: usize = 64;
 
@@ -322,6 +322,44 @@ fn open_and_migrate(path: &Path) -> Fallible<Connection> {
         tx.commit()
             .map_err(|err| db_err("committing schema v3 migration", &err))?;
         version = 3;
+    }
+    if version < 4 {
+        let tx = conn
+            .transaction()
+            .map_err(|err| db_err("starting schema v4 migration", &err))?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS provider_library (
+                 provider TEXT NOT NULL,
+                 kind TEXT NOT NULL,
+                 id TEXT NOT NULL,
+                 position INTEGER NOT NULL,
+                 generation INTEGER NOT NULL,
+                 payload_json TEXT NOT NULL,
+                 PRIMARY KEY (provider, kind, id)
+             );
+             CREATE INDEX IF NOT EXISTS idx_provider_library_kind
+                 ON provider_library(kind, provider, position);
+             CREATE TABLE IF NOT EXISTS provider_library_state (
+                 provider TEXT NOT NULL,
+                 kind TEXT NOT NULL,
+                 generation INTEGER NOT NULL,
+                 fetched_at_ms INTEGER NOT NULL,
+                 PRIMARY KEY (provider, kind)
+             );
+             CREATE TABLE IF NOT EXISTS mix_sections (
+                 provider TEXT PRIMARY KEY,
+                 provider_name TEXT NOT NULL,
+                 position INTEGER NOT NULL,
+                 fetched_at_ms INTEGER NOT NULL,
+                 payload_json TEXT NOT NULL
+             );",
+        )
+        .map_err(|err| db_err("applying SQLite schema v4 migration", &err))?;
+        tx.pragma_update(None, "user_version", 4_i32)
+            .map_err(|err| db_err("updating SQLite user_version to 4", &err))?;
+        tx.commit()
+            .map_err(|err| db_err("committing schema v4 migration", &err))?;
+        version = 4;
     }
     debug_assert_eq!(version, CURRENT_SCHEMA_VERSION);
     Ok(conn)

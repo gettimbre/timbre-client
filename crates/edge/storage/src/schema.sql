@@ -171,3 +171,31 @@ CREATE TABLE IF NOT EXISTS lyrics_offsets (
     offset_ms INTEGER NOT NULL,
     updated_at_ms INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS provider_library (
+    provider TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    generation INTEGER NOT NULL,
+    payload_json TEXT NOT NULL,
+    PRIMARY KEY (provider, kind, id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_provider_library_kind ON provider_library(kind, provider, position);
+
+CREATE TABLE IF NOT EXISTS provider_library_state (
+    provider TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    fetched_at_ms INTEGER NOT NULL,
+    PRIMARY KEY (provider, kind)
+);
+
+CREATE TABLE IF NOT EXISTS mix_sections (
+    provider TEXT PRIMARY KEY,
+    provider_name TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    fetched_at_ms INTEGER NOT NULL,
+    payload_json TEXT NOT NULL
+);

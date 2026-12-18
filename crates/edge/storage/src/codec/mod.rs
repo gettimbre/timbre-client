@@ -3,6 +3,7 @@
 pub(crate) mod catalog;
 pub(crate) mod federation;
 pub(crate) mod outbox;
+pub(crate) mod provider_item;
 pub(crate) mod track;
 
 use crate::events::corrupt_err;

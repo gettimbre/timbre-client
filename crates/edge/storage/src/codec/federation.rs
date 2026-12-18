@@ -10,10 +10,10 @@ use timbre_client_kernel::{
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
-struct ProviderArtistDoc {
-    id: String,
-    name: String,
-    role: Option<String>,
+pub(crate) struct ProviderArtistDoc {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) role: Option<String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -44,7 +44,7 @@ struct PreviewDoc {
 // Payloads written before metadata v2 have no `meta` key and decode to defaults.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
-struct EntityMetaDoc {
+pub(crate) struct EntityMetaDoc {
     release_date: Option<String>,
     genres: Vec<String>,
     tags: Vec<String>,
@@ -68,7 +68,7 @@ struct EntityMetaDoc {
 }
 
 impl EntityMetaDoc {
-    fn from_domain(m: &EntityMetadata) -> Self {
+    pub(crate) fn from_domain(m: &EntityMetadata) -> Self {
         Self {
             release_date: m.release_date.clone(),
             genres: m.genres.clone(),
@@ -110,7 +110,7 @@ impl EntityMetaDoc {
         }
     }
 
-    fn into_domain(self) -> EntityMetadata {
+    pub(crate) fn into_domain(self) -> EntityMetadata {
         EntityMetadata {
             release_date: self.release_date,
             genres: self.genres,
