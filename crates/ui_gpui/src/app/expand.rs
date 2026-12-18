@@ -50,6 +50,19 @@ pub(crate) fn expand_backdrop(theme: ThemeMode, pal: Option<SmokedPalette>) -> B
     }
 }
 
+/// Viewport height the base sizes were drawn for; taller windows enlarge the
+/// cover, the text, and the lyrics together.
+const BASE_VIEWPORT_H: f32 = 1_130.0;
+const MAX_STAGE_ZOOM: f32 = 1.9;
+const COVER_H_FRACTION: f32 = 0.46;
+
+fn stage_zoom(vp_w: f32, vp_h: f32) -> f32 {
+    // The width bound keeps narrow portrait windows at the base size.
+    (vp_h / BASE_VIEWPORT_H)
+        .min(vp_w / 1_360.0)
+        .clamp(1.0, MAX_STAGE_ZOOM)
+}
+
 impl TimbreApp {
     pub(crate) fn render_expand_overlay(
         &mut self,
@@ -67,12 +80,23 @@ impl TimbreApp {
         } else {
             (vp_w - pad_x * 2.0).max(200.0)
         };
-        let cover_side = (vp_h * 0.46).min(max_by_w).clamp(180.0, 520.0);
+        let zoom = stage_zoom(vp_w, vp_h);
+        self.expand_lyrics.update(cx, |v, cx| v.set_zoom(zoom, cx));
+        let cover_side = (vp_h * COVER_H_FRACTION)
+            .min(max_by_w)
+            .clamp(180.0, 520.0 * zoom);
 
         let top_left = render_expand_close_btn(expand_theme, &tokens, cx);
-        let extras = self.render_expand_remote_extras(&tokens, cx);
-        let stage =
-            self.render_expand_stage(cover_side, vp_w < 860.0, expand_theme, extras, &tokens, cx);
+        let extras = self.render_expand_remote_extras(zoom, &tokens, cx);
+        let stage = self.render_expand_stage(
+            cover_side,
+            zoom,
+            vp_w < 860.0,
+            expand_theme,
+            extras,
+            &tokens,
+            cx,
+        );
 
         div()
             .id("expand-overlay")
@@ -99,9 +123,14 @@ impl TimbreApp {
             )
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "stage geometry, theme, and the prebuilt extras block"
+    )]
     fn render_expand_stage(
         &self,
         cover_side: f32,
+        zoom: f32,
         compact: bool,
         expand_theme: ThemeMode,
         extras: Option<AnyElement>,
@@ -138,6 +167,7 @@ impl TimbreApp {
                     album_link,
                     audio_tag.as_deref(),
                     cover_side.max(360.0),
+                    zoom,
                     tokens,
                     cx,
                 ))
@@ -156,13 +186,13 @@ impl TimbreApp {
             .gap(px(18.0))
             .child(focal_cover)
             .child(render_centered_meta(
-                &title, &artist, artist_id, album_link, None, cover_side, tokens, cx,
+                &title, &artist, artist_id, album_link, None, cover_side, zoom, tokens, cx,
             ))
             .when_some(extras, gpui::ParentElement::child);
 
         div()
             .w_full()
-            .max_w(px(1360.0))
+            .max_w(px(1360.0 * zoom))
             .h_full()
             .flex()
             .items_center()
@@ -240,6 +270,7 @@ fn render_centered_meta(
     album_link: Option<(timbre_client_kernel::AlbumId, String)>,
     audio_tag: Option<&str>,
     max_width: f32,
+    zoom: f32,
     tokens: &ThemeTokens,
     cx: &mut Context<TimbreApp>,
 ) -> AnyElement {
@@ -247,7 +278,7 @@ fn render_centered_meta(
         .id("expand-artist-link")
         .max_w_full()
         .text_center()
-        .text_size(px(15.0))
+        .text_size(px(15.0 * zoom))
         .text_color(tokens.ink_secondary);
     if let Some(ar_id) = artist_id {
         artist_el = artist_el
@@ -264,13 +295,13 @@ fn render_centered_meta(
         .flex()
         .flex_col()
         .items_center()
-        .gap(px(4.0))
+        .gap(px(4.0 * zoom))
         .child(
             div()
                 .w_full()
                 .text_center()
-                .text_size(px(24.0))
-                .line_height(px(28.0))
+                .text_size(px(24.0 * zoom))
+                .line_height(px(28.0 * zoom))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(tokens.ink_primary)
                 .child_ellipsis(title.to_owned()),
@@ -284,7 +315,7 @@ fn render_centered_meta(
                     .id("expand-album-link")
                     .max_w_full()
                     .text_center()
-                    .text_size(px(13.0))
+                    .text_size(px(13.0 * zoom))
                     .text_color(tokens.ink_faint)
                     .cursor_pointer()
                     .hover(|s| s.text_color(tokens.ink_secondary).underline())
@@ -299,10 +330,25 @@ fn render_centered_meta(
                 div()
                     .pt(px(2.0))
                     .text_center()
-                    .text_size(px(11.0))
+                    .text_size(px(11.0 * zoom))
                     .text_color(tokens.ink_faint)
                     .child(tag.to_owned()),
             )
         })
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stage_zoom;
+
+    #[test]
+    fn the_stage_grows_on_large_screens_only() {
+        assert!((stage_zoom(1_360.0, 840.0) - 1.0).abs() < 1e-4);
+        assert!((stage_zoom(1_920.0, 1_080.0) - 1.0).abs() < 1e-4);
+        let qhd = stage_zoom(2_560.0, 1_440.0);
+        assert!(qhd > 1.2 && qhd < 1.35, "{qhd}");
+        assert!((stage_zoom(3_840.0, 2_160.0) - 1.9).abs() < 1e-4);
+        assert!((stage_zoom(1_080.0, 1_920.0) - 1.0).abs() < 1e-4);
+    }
 }

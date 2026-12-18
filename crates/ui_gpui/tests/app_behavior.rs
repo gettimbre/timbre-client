@@ -220,6 +220,11 @@ fn global_shortcuts_suppress_single_keys_when_input_focused_but_keep_ctrl_k_and_
         ("k", true, false, Some(ShortcutAction::OpenSearch)),
         ("k", true, true, Some(ShortcutAction::OpenSearch)),
         ("escape", false, true, Some(ShortcutAction::Escape)),
+        ("=", true, true, Some(ShortcutAction::ScaleUp)),
+        ("+", true, false, Some(ShortcutAction::ScaleUp)),
+        ("-", true, false, Some(ShortcutAction::ScaleDown)),
+        ("0", true, true, Some(ShortcutAction::ScaleReset)),
+        ("0", false, false, None),
     ];
     for (key, ctrl, focused, expected) in cases {
         assert_eq!(resolve_shortcut(key, ctrl, focused), expected);

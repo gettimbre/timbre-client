@@ -250,6 +250,12 @@ pub enum ShortcutAction {
     SeekBackward,
     /// Seek forward 5 seconds (`Right`).
     SeekForward,
+    /// Enlarge the interface (`Ctrl++`).
+    ScaleUp,
+    /// Shrink the interface (`Ctrl+-`).
+    ScaleDown,
+    /// Return to 100% interface scale (`Ctrl+0`).
+    ScaleReset,
     /// Close active overlay, modal, popover, or go back (`Escape`).
     Escape,
 }
@@ -273,6 +279,12 @@ pub fn resolve_shortcut(
         }
         if is_us_key(key, ',') {
             return Some(ShortcutAction::ToggleSettings);
+        }
+        match key {
+            "+" | "=" | "add" => return Some(ShortcutAction::ScaleUp),
+            "-" | "_" | "subtract" => return Some(ShortcutAction::ScaleDown),
+            "0" | ")" => return Some(ShortcutAction::ScaleReset),
+            _ => {}
         }
         if !input_focused {
             return match key {

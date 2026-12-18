@@ -227,7 +227,8 @@ impl SpringLyricsElement {
     ) -> Vec<(u64, f32, f32)> {
         let viewport_height = crate::scale::design(bounds.size.height);
         let viewport_width = crate::scale::design(bounds.size.width);
-        let font_bits = self.font_size_px.to_bits();
+        // Window pixels: shaped runs of another interface scale do not fit.
+        let font_bits = f32::from(crate::scale::px(self.font_size_px)).to_bits();
         let engine_changed = !state
             .engine
             .as_ref()

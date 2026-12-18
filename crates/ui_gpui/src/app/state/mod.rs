@@ -32,7 +32,7 @@ pub use substates::{ConnectionState, PendingTlsPrompt, PlaybackUiState, Recovery
 
 use crate::app::hero_flight::HeroFlightState;
 use crate::app::motion::{MotionSlot, STAGE_ALBUM_BACK_OMEGA};
-use timbre_client_core::{RightTab, ToastRecovery};
+use timbre_client_core::{RightTab, ToastRecovery, UiScale};
 use timbre_client_kernel::{
     AlbumDetail, AlbumId, ArtistDetail, ArtistId, Folder, FolderId, PlaybackState, Playlist,
     PlaylistId, SphereMode, ThemeMode, Track,
@@ -51,6 +51,8 @@ pub struct AppViewState {
     pub theme: ThemeMode,
     /// Whether reduced-motion mode is enabled (snaps rails, freezes ambient/sphere drift).
     pub reduce_motion: bool,
+    /// Interface scale.
+    pub ui_scale: UiScale,
     /// Consent to automatic problem reports; `None` until the user answered.
     pub auto_report: Option<bool>,
     /// Single authoritative active route for the main content stage.
@@ -117,6 +119,7 @@ impl Default for AppViewState {
             session_epoch: 0,
             theme: ThemeMode::Mono,
             reduce_motion: false,
+            ui_scale: UiScale::default(),
             auto_report: None,
             route: Route::default(),
             nav_back: Vec::new(),
@@ -300,6 +303,7 @@ impl AppViewState {
             session_epoch: next_epoch,
             theme,
             reduce_motion,
+            ui_scale: self.ui_scale,
             auto_report: self.auto_report,
             catalog: CatalogState {
                 suggested_seed,

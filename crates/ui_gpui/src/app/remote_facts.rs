@@ -19,13 +19,14 @@ fn text_action(
     id: &'static str,
     which: Icon,
     label: &'static str,
+    zoom: f32,
     tokens: &ThemeTokens,
 ) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
-        .h(px(28.0))
-        .px(px(10.0))
-        .rounded(px(14.0))
+        .h(px(28.0 * zoom))
+        .px(px(10.0 * zoom))
+        .rounded(px(14.0 * zoom))
         .bg(tokens.control_fill)
         .flex()
         .items_center()
@@ -33,10 +34,10 @@ fn text_action(
         .cursor_pointer()
         .hover(|s| s.bg(tokens.hover_fill))
         .active(|s| s.bg(tokens.active_fill))
-        .text_size(px(12.0))
+        .text_size(px(12.0 * zoom))
         .font_weight(FontWeight::MEDIUM)
         .text_color(tokens.ink_secondary)
-        .child(icon(which, 13.0, tokens.ink_secondary))
+        .child(icon(which, 13.0 * zoom, tokens.ink_secondary))
         .child(label)
 }
 
@@ -60,6 +61,7 @@ impl TimbreApp {
     /// Remote details block under the Expand title; `None` for local tracks.
     pub(crate) fn render_expand_remote_extras(
         &mut self,
+        zoom: f32,
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -98,7 +100,7 @@ impl TimbreApp {
                     seed,
                     title: title.clone(),
                 };
-                text_action("exp-related", Icon::Tracks, "More like this", tokens).on_click(
+                text_action("exp-related", Icon::Tracks, "More like this", zoom, tokens).on_click(
                     cx.listener(move |this, _, window, cx| {
                         this.open_remote_page(page.clone(), Some(window), cx);
                     }),
@@ -114,16 +116,16 @@ impl TimbreApp {
             .filter(|_| !wave_running)
             .map(|provider| {
                 let (tid, name) = (track_id.clone(), title.clone());
-                text_action("exp-wave", Icon::Wave, "Start wave", tokens).on_click(cx.listener(
-                    move |this, _, _, cx| {
+                text_action("exp-wave", Icon::Wave, "Start wave", zoom, tokens).on_click(
+                    cx.listener(move |this, _, _, cx| {
                         this.action_start_station(
                             provider.clone(),
                             Some((tid.clone(), EntityKind::Track)),
                             format!("Wave from {name}"),
                             cx,
                         );
-                    },
-                ))
+                    }),
+                )
             });
 
         let mut col = div().flex().flex_col().items_center().gap(px(6.0));
@@ -131,7 +133,7 @@ impl TimbreApp {
             col = col.child(
                 div()
                     .text_center()
-                    .text_size(px(11.5))
+                    .text_size(px(11.5 * zoom))
                     .text_color(tokens.ink_faint)
                     .child(line),
             );

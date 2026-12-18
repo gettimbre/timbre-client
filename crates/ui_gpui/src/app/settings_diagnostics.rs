@@ -1,4 +1,4 @@
-//! `Diagnostics` section of the Settings popover.
+//! `Interface scale` and `Diagnostics` sections of the Settings popover.
 
 use crate::app::TimbreApp;
 use crate::app::actions_diagnostics::REPORT_CONTENTS;
@@ -7,8 +7,38 @@ use crate::app::widgets_buttons::ghost_button;
 use crate::scale::px;
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, div, prelude::*};
+use timbre_client_core::UiScale;
 
 impl TimbreApp {
+    pub(crate) fn render_scale_section(
+        &self,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut track = segmented_track(tokens);
+        for (idx, step) in UiScale::STEPS.into_iter().enumerate() {
+            track = track.child(
+                segment_item(
+                    ("set-scale", idx),
+                    format!("{}%", step.percent()),
+                    self.state.ui_scale == step,
+                    self.state.theme,
+                    tokens,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.action_set_ui_scale(step, cx);
+                })),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .child(section_label("Interface scale", tokens))
+            .child(track)
+            .into_any_element()
+    }
+
     pub(crate) fn render_diagnostics_section(
         &self,
         tokens: &ThemeTokens,

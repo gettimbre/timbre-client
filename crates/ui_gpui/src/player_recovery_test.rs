@@ -1,4 +1,5 @@
-//! Headless tests of stream recovery and the consent to problem reports.
+//! Headless tests of stream recovery, interface scale, and the Settings
+//! sections they are controlled from.
 
 use crate::app::TimbreApp;
 use crate::host::{AppHost, SavedServer};
@@ -6,7 +7,7 @@ use crate::sources_test_host::SourcesTestHost;
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use std::sync::Arc;
 use std::time::Duration;
-use timbre_client_core::RecoveryAction;
+use timbre_client_core::{RecoveryAction, UiScale};
 use timbre_client_kernel::{
     AlbumId, AuthMode, ClockSnapshot, FailureCode, PlaybackState, ReplayGain, ServerId, Track,
     TrackId,
@@ -185,6 +186,32 @@ fn pausing_while_waiting_cancels_the_automatic_retry(cx: &mut TestAppContext) {
     });
     vcx.run_until_parked();
     assert_eq!(opened(&host).last(), Some(&("a".to_owned(), 90_000)));
+}
+
+#[gpui::test]
+fn settings_and_now_playing_lay_out_at_every_scale(cx: &mut TestAppContext) {
+    let (app, _host, vcx) = mount(cx, &["a"]);
+    vcx.simulate_resize(gpui::size(gpui::px(2_560.0), gpui::px(1_440.0)));
+    for step in UiScale::STEPS {
+        vcx.update(|window, cx| {
+            app.update(cx, |a, cx| {
+                a.state.settings_open = true;
+                a.action_set_ui_scale(step, cx);
+                a.toggle_expand(Some(true), window, cx);
+            });
+        });
+        let _ = vcx.refresh();
+        vcx.run_until_parked();
+        vcx.update(|window, _| {
+            let want = 16.0 * step.factor();
+            assert!((f32::from(window.rem_size()) - want).abs() < 0.01);
+        });
+    }
+    vcx.update(|_, cx| {
+        let saved = app.read(cx).collect_ui_prefs().session;
+        assert_eq!(saved.ui_scale.percent(), 140);
+        assert_eq!(saved.auto_report, None);
+    });
 }
 
 #[gpui::test]

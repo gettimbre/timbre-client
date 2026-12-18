@@ -9,6 +9,7 @@ use crate::icons::{Icon, icon};
 use crate::scale::px;
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, KeyDownEvent, Window, div, prelude::*};
+use timbre_client_core::UiScale;
 
 impl TimbreApp {
     pub(crate) fn handle_key_down(
@@ -70,6 +71,13 @@ impl TimbreApp {
             }
             ShortcutAction::SeekBackward => self.step_seek_relative(-5_000, cx),
             ShortcutAction::SeekForward => self.step_seek_relative(5_000, cx),
+            ShortcutAction::ScaleUp => {
+                self.action_set_ui_scale(self.state.ui_scale.larger(), cx);
+            }
+            ShortcutAction::ScaleDown => {
+                self.action_set_ui_scale(self.state.ui_scale.smaller(), cx);
+            }
+            ShortcutAction::ScaleReset => self.action_set_ui_scale(UiScale::default(), cx),
             ShortcutAction::Escape => self.handle_escape(window, cx),
             _ => {}
         }

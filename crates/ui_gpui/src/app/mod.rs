@@ -300,6 +300,7 @@ impl TimbreApp {
 
 impl Render for TimbreApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.apply_ui_scale(window, cx);
         let focus_link = std::mem::take(&mut self.state.sources.needs_link_focus)
             && self.state.sources.active_link_needs_input()
             && self.state.route == Route::Sources;

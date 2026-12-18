@@ -40,6 +40,7 @@ pub struct LyricsView {
     theme: ThemeMode,
     font_size_px: f32,
     line_height_px: f32,
+    zoom: f32,
     intro_started: Option<Instant>,
     reduce_motion: bool,
     hidden: bool,
@@ -94,6 +95,7 @@ impl LyricsView {
             theme,
             font_size_px,
             line_height_px,
+            zoom: 1.0,
             intro_started: None,
             reduce_motion: false,
             hidden: false,
@@ -113,6 +115,14 @@ impl LyricsView {
     #[cfg(all(test, feature = "spike"))]
     pub(crate) fn render_counter(&self) -> Arc<AtomicU64> {
         Arc::clone(&self.renders)
+    }
+
+    /// Enlarge the typography for a large stage.
+    pub fn set_zoom(&mut self, zoom: f32, cx: &mut Context<Self>) {
+        if (self.zoom - zoom).abs() > 0.01 {
+            self.zoom = zoom;
+            cx.notify();
+        }
     }
 
     /// Replace the active lyrics engine on track change and notify only this leaf view.
@@ -190,7 +200,10 @@ impl Render for LyricsView {
             Arc::clone(&self.clock),
             self.theme,
         )
-        .typography(self.font_size_px, self.line_height_px)
+        .typography(
+            self.font_size_px * self.zoom,
+            self.line_height_px * self.zoom,
+        )
         .intro_started(self.intro_started)
         .reduce_motion(self.reduce_motion)
         .hidden(self.hidden);

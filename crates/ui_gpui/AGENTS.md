@@ -32,10 +32,18 @@ the backend-decoupled `AppHost` port, and the desktop application shell
   paints dynamic luminance and vertical lift via cached glyphs.
 - Global single-key shortcuts (`Space`, `F`, `Left`, `Right`) are suppressed
   whenever any `TextInput` holds focus.
+- Layout code uses `crate::scale::px` and design units; measured `Pixels` come
+  back through `crate::scale::design`. `gpui::px` would ignore the interface
+  scale.
+- A broken stream goes through `PlaybackResilience` (reconnect, start retry,
+  auto-skip) before any toast; only `Internal` and `ServerUnreachable` failures
+  are retried.
+- Problem reports need `auto_report == Some(true)` or a click on `Report`.
 - Every `FailureCode` and `LogEvent` constant declared here carries the `ui.`
   prefix.
 
 ## Failures
 
 - `ui.window_open_failed`: GPUI host refused to create the application window.
+- `ui.reports_unsupported`: this host cannot send problem reports.
 - `ui.stream_fallback`: active lossless playback stalled and spliced to Opus 160.

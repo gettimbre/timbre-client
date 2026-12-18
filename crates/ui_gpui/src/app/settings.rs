@@ -112,6 +112,7 @@ impl TimbreApp {
         let autoplay = self.render_autoplay_section(tokens, cx);
         let dev_list = self.render_output_device_list(tokens, cx);
         let updates = self.render_updates_section(tokens, cx);
+        let scale = self.render_scale_section(tokens, cx);
         let diagnostics = self.render_diagnostics_section(tokens, cx);
         div()
             .flex()
@@ -119,6 +120,7 @@ impl TimbreApp {
             .gap(px(14.0))
             .pb(px(18.0))
             .child(labeled("Appearance", appearance_row, tokens))
+            .child(scale)
             .child(labeled("ReplayGain", rg_row, tokens))
             .child(labeled("Motion", motion_row, tokens))
             .child(autoplay)
