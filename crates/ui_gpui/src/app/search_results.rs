@@ -7,6 +7,7 @@ use crate::app::art_cache::ArtSize;
 use crate::app::cover_art::render_cover_box;
 use crate::app::ellipsis::EllipsisExt;
 use crate::app::layout::fluid_album_grid;
+use crate::app::search_heart::SEARCH_ROW_GROUP;
 use crate::app::state::{
     AppViewState, CachedSearch, SearchFilter, format_album_runtime, format_duration_ms,
     format_track_count, join_meta_parts,
@@ -216,10 +217,12 @@ impl TimbreApp {
             let dur_ms = tr_meta.map_or(0, |tr| tr.duration_ms);
             let art = self.cover_image(art_id, ArtSize::Mini, cx);
             let sub = join_meta_parts(&[&hit.artist, &hit.album]);
+            let heart = self.render_search_heart(("srch-tr-fav", idx), &hit.id, true, tokens, cx);
 
             track_rows = track_rows.child(
                 div()
                     .id(("srch-tr", idx))
+                    .group(SEARCH_ROW_GROUP)
                     .w_full()
                     .h(px(48.0))
                     .px(px(10.0))
@@ -255,6 +258,7 @@ impl TimbreApp {
                                     .child_ellipsis(sub),
                             ),
                     )
+                    .child(heart)
                     .when(dur_ms > 0, |r| {
                         r.child(
                             with_tnum(div().flex_shrink_0().text_xs().text_color(tokens.ink_faint))
@@ -321,6 +325,7 @@ impl TimbreApp {
             String::new()
         };
         let sub = join_meta_parts(&[&top.artist, &top.album, &dur_str]);
+        let heart = self.render_search_heart("srch-top-fav", &top.id, false, tokens, cx);
 
         div()
             .p(px(18.0))
@@ -351,13 +356,21 @@ impl TimbreApp {
                             .child_ellipsis(sub),
                     ),
             )
-            .child(div().pt(px(2.0)).child(
-                primary_icon_button("srch-top-play", Icon::Play, "Play", tokens).on_click(
-                    cx.listener(move |this, _, _, cx| {
-                        this.action_play_track_id(tid.clone(), cx);
-                    }),
-                ),
-            ))
+            .child(
+                div()
+                    .pt(px(2.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        primary_icon_button("srch-top-play", Icon::Play, "Play", tokens).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.action_play_track_id(tid.clone(), cx);
+                            }),
+                        ),
+                    )
+                    .child(heart),
+            )
             .into_any_element()
     }
 }

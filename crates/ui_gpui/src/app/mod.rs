@@ -78,6 +78,7 @@ mod remote_stage;
 mod remote_tracks;
 mod render_probe;
 mod search;
+mod search_heart;
 mod search_remote;
 pub mod search_results;
 mod search_suggest;
