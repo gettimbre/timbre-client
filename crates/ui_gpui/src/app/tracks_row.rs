@@ -14,7 +14,7 @@ use crate::app::widgets::{
 use crate::icons::{Icon, icon};
 use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Context, FontWeight, RenderImage, WeakEntity, div, hsla, prelude::*};
+use gpui::{AnyElement, FontWeight, RenderImage, WeakEntity, div, hsla, prelude::*};
 use std::sync::Arc;
 use timbre_client_kernel::{PlaybackState, ThemeMode, Track, Unavailability};
 
@@ -92,7 +92,7 @@ pub(crate) fn render_track_list_row(
         .gap(px(12.0))
         .cursor_pointer()
         .on_click(move |_, _, cx| {
-            let _ = v_play.update(cx, |app, cx| play_tracks_window(app, idx, cx));
+            let _ = v_play.update(cx, |app, cx| app.play_tracks_window(idx, cx));
         })
         .child(cover)
         .child(title_stack)
@@ -318,13 +318,4 @@ pub fn tracks_window_range(idx: usize, len: usize) -> (usize, usize, usize) {
     let start = clamped_idx.saturating_sub(50);
     let end = start.saturating_add(500).min(len);
     (start, end, clamped_idx.saturating_sub(start))
-}
-
-pub(crate) fn play_tracks_window(app: &mut TimbreApp, idx: usize, cx: &mut Context<TimbreApp>) {
-    let len = app.state.catalog.active_track_order().len();
-    let (start, end, rel_idx) = tracks_window_range(idx, len);
-    let window: Vec<Track> = (start..end)
-        .filter_map(|pos| app.state.catalog.sorted_track_at(pos).cloned())
-        .collect();
-    app.action_play_tracks(window, rel_idx, false, cx);
 }

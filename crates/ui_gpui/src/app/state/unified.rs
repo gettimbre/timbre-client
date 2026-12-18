@@ -1,10 +1,12 @@
 //! Unified online-first catalog row model merging local mirror records and
 //! cached provider library items using index arrays for virtualized lists.
 
+use crate::app::state::unified_order::build_unified_track_orders;
 use crate::app::state::{AlbumFilter, TrackSort};
+use crate::app::tracks_window_range;
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
-use timbre_client_kernel::{Album, Artist, PlaylistSummary, ProviderItem, Track, catalog_sort_key};
+use timbre_client_kernel::{Album, Artist, PlaylistSummary, ProviderItem, Track};
 
 /// Active source filter chip shared across Tracks, Albums, Artists, and Playlists.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -160,8 +162,11 @@ impl Default for UnifiedLibrary {
 }
 
 /// Inputs required to assemble a [`UnifiedLibrary`] snapshot off the UI thread.
+#[derive(Default)]
 pub struct UnifiedInputs<'a> {
     pub local_tracks: &'a [Track],
+    /// "Recently added" order of `local_tracks`.
+    pub local_recent: &'a [u32],
     pub remote_tracks: &'a [ProviderItem],
     pub local_albums: &'a [Album],
     pub remote_albums: &'a [ProviderItem],
@@ -210,7 +215,7 @@ impl UnifiedLibrary {
             &mut provider_ids,
         );
 
-        let track_orders = build_unified_track_orders(&tracks);
+        let track_orders = build_unified_track_orders(&tracks, inputs.local_recent);
         let mut lib = Self {
             source_filter: inputs.source_filter,
             tracks: Arc::from(tracks),
@@ -243,8 +248,37 @@ impl UnifiedLibrary {
         self.recompute_filters(album_filter, track_sort);
     }
 
+    /// The chips are hidden with one source left, so a filter for a source
+    /// that went away could not be switched off.
+    fn drop_missing_source(&mut self) {
+        let present = match &self.source_filter {
+            SourceFilter::All => true,
+            SourceFilter::Local => self.has_local_rows,
+            SourceFilter::Provider(id) => self.provider_ids.contains(id),
+        };
+        if !present {
+            self.source_filter = SourceFilter::All;
+        }
+    }
+
+    /// Up to 500 rows around `display_idx` as the Tracks list shows them, and
+    /// the position of that row among them.
+    #[must_use]
+    pub fn tracks_around(&self, display_idx: usize) -> (Vec<CatalogRow<Track>>, usize) {
+        let shown = &self.filtered_track_indices;
+        let (start, end, start_at) = tracks_window_range(display_idx, shown.len());
+        let rows = shown
+            .get(start..end)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|&i| self.tracks.get(usize::try_from(i).ok()?).cloned())
+            .collect();
+        (rows, start_at)
+    }
+
     /// Recompute all four filtered index arrays from the current rows and filters.
     pub fn recompute_filters(&mut self, album_filter: AlbumFilter, track_sort: TrackSort) {
+        self.drop_missing_source();
         let order = self.order_for(track_sort);
         self.filtered_track_indices = Arc::from(
             order
@@ -343,37 +377,4 @@ fn filter_rows<T>(rows: &[CatalogRow<T>], filter: &SourceFilter) -> Arc<[u32]> {
             .filter_map(|(i, _)| u32::try_from(i).ok())
             .collect::<Vec<_>>(),
     )
-}
-
-fn build_unified_track_orders(rows: &[CatalogRow<Track>]) -> [Arc<[u32]>; 3] {
-    let base: Vec<u32> = (0..rows.len())
-        .filter_map(|i| u32::try_from(i).ok())
-        .collect();
-    let mut by_title = base.clone();
-    by_title.sort_by_cached_key(|&idx| {
-        usize::try_from(idx)
-            .ok()
-            .and_then(|i| rows.get(i))
-            .map(|r| {
-                (
-                    catalog_sort_key(r.title()),
-                    catalog_sort_key(r.artist_name()),
-                )
-            })
-    });
-    let mut by_artist = base.clone();
-    by_artist.sort_by_cached_key(|&idx| {
-        usize::try_from(idx)
-            .ok()
-            .and_then(|i| rows.get(i))
-            .map(|r| {
-                let artist = r.artist_name();
-                (
-                    artist.trim().is_empty(),
-                    catalog_sort_key(artist),
-                    catalog_sort_key(r.title()),
-                )
-            })
-    });
-    [Arc::from(base), Arc::from(by_title), Arc::from(by_artist)]
 }

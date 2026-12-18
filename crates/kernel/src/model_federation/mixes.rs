@@ -92,3 +92,11 @@ pub struct MixSection {
     /// Mixes in provider order.
     pub mixes: Vec<Mix>,
 }
+
+impl MixSection {
+    /// Whether the section is missing because no account is linked.
+    #[must_use]
+    pub fn is_unlinked(&self) -> bool {
+        self.error.as_deref() == Some("account_not_linked")
+    }
+}

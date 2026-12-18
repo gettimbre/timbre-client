@@ -55,11 +55,6 @@ impl NavSection {
         }
     }
 
-    /// 0-based row index inside the primary sidebar list when Home is shown.
-    pub const fn sidebar_index(self) -> Option<usize> {
-        self.sidebar_index_with_home(true)
-    }
-
     /// 0-based row index inside the primary sidebar list accounting for whether
     /// the conditional `Home` row is mounted at index 0.
     pub const fn sidebar_index_with_home(self, show_home: bool) -> Option<usize> {

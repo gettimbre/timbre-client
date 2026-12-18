@@ -5,7 +5,7 @@ use crate::app::TimbreApp;
 use crate::app::home_card::section_error_text;
 use crate::app::source_chips::render_source_badge;
 use crate::app::state::Route;
-use crate::app::state::home::HomeState;
+use crate::app::state::home::{HomeLoad, HomeState};
 use crate::app::surface::card_page_header;
 use crate::app::widgets::{empty_stage, secondary_icon_button};
 use crate::icons::Icon;
@@ -48,17 +48,18 @@ impl TimbreApp {
             );
             return;
         }
-        if self.state.home.is_stale(now_epoch_ms()) && !self.state.home.refreshing {
+        if self.state.home.is_stale(now_epoch_ms()) && self.state.home.load != HomeLoad::Refreshing
+        {
             self.action_refresh_home(cx);
         }
     }
 
     /// Fetch fresh sections from `GET /api/v1/mixes`, hiding Home on `404`.
     pub(crate) fn action_refresh_home(&mut self, cx: &mut Context<Self>) {
-        if self.state.home.refreshing || self.state.connection.offline_mode {
+        if self.state.home.load == HomeLoad::Refreshing || self.state.connection.offline_mode {
             return;
         }
-        self.state.home.refreshing = true;
+        self.state.home.load = HomeLoad::Refreshing;
         cx.notify();
         self.spawn_scoped(
             |host| host.refresh_mixes(),
@@ -68,7 +69,7 @@ impl TimbreApp {
                         app.state.home.apply_fresh(sections, now_epoch_ms());
                     }
                     Err(err) => {
-                        app.state.home.refreshing = false;
+                        app.state.home.load = HomeLoad::Failed;
                         if err.http_status == Some(404) || err.recovery == RecoveryKind::NotFound {
                             app.state.home.unsupported = true;
                             if app.state.route == Route::Home {
@@ -92,7 +93,7 @@ impl TimbreApp {
             secondary_icon_button(
                 "home-refresh",
                 Icon::Refresh,
-                if self.state.home.refreshing {
+                if self.state.home.load == HomeLoad::Refreshing {
                     "Refreshing..."
                 } else {
                     "Refresh"
@@ -113,8 +114,10 @@ impl TimbreApp {
             .collect();
 
         if visible.is_empty() {
-            let msg = if self.state.home.refreshing {
+            let msg = if self.state.home.load == HomeLoad::Refreshing {
                 "Loading stations and mixes..."
+            } else if self.state.home.load == HomeLoad::Failed {
+                "Could not load stations and mixes"
             } else {
                 "No stations or mixes available yet"
             };
@@ -170,7 +173,7 @@ impl TimbreApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let error_text = section_error_text(section);
-        let needs_link = section.error.as_deref() == Some("account_not_linked");
+        let needs_link = section.is_unlinked();
 
         let section_header = div()
             .w_full()

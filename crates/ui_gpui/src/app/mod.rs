@@ -32,6 +32,7 @@ mod actions_sources_library;
 mod actions_sources_setup;
 mod actions_station;
 mod actions_stream;
+mod actions_unified;
 mod actions_updates;
 mod album_detail;
 mod album_tracks;

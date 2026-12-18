@@ -152,7 +152,15 @@ impl TimbreApp {
         match phase {
             LoadPhase::Grace => div().flex_1().min_w(px(0.0)).h_full().into_any_element(),
             LoadPhase::Slow => empty_stage("Loading artist...", tokens),
-            LoadPhase::Empty | LoadPhase::Ready => empty_stage("Select an artist", tokens),
+            LoadPhase::Empty | LoadPhase::Ready => {
+                let shown = &self.state.catalog.unified.filtered_artist_indices;
+                let msg = if shown.is_empty() {
+                    "No artists match this filter"
+                } else {
+                    "Select an artist"
+                };
+                empty_stage(msg, tokens)
+            }
         }
     }
 

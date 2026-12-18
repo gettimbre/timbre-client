@@ -34,6 +34,7 @@ impl TimbreApp {
                         .apply_providers_refresh(req_seq, providers)
                 {
                     app.sync_sidebar_rail(Instant::now(), cx);
+                    app.open_home_when_online_only(cx);
                     cx.notify();
                 }
             },
@@ -161,6 +162,7 @@ impl TimbreApp {
                     app.state.sources.needs_link_focus = false;
                     app.provider_link_input
                         .update(cx, |input, cx| input.set_value("", cx));
+                    app.state.home.account_changed(&updated.id);
                     app.state.sources.apply_linked_status(updated);
                     app.action_refresh_providers(cx);
                     app.action_sync_after_provider_change(cx);
@@ -239,6 +241,7 @@ impl TimbreApp {
                         app.state.sources.collections_motion.clear();
                     }
                     app.state.sources.apply_unlinked(&provider_id);
+                    app.state.home.account_changed(&provider_id);
                     app.action_refresh_providers(cx);
                     app.action_sync_after_provider_change(cx);
                     cx.notify();

@@ -12,7 +12,7 @@ use timbre_client_kernel::{
     ProviderAlbumPage, ProviderItem,
 };
 
-fn pitem(id: &str, kind: EntityKind, title: &str) -> ProviderItem {
+pub(crate) fn pitem(id: &str, kind: EntityKind, title: &str) -> ProviderItem {
     ProviderItem {
         id: id.to_owned(),
         kind,
@@ -62,6 +62,7 @@ fn online_only_two_providers_populate_all_four_lists_and_home() {
 
     let mut lib = UnifiedLibrary::build(UnifiedInputs {
         local_tracks: &[],
+        local_recent: &[],
         remote_tracks: &remote_tracks,
         local_albums: &[],
         remote_albums: &remote_albums,
@@ -149,6 +150,19 @@ fn online_only_two_providers_populate_all_four_lists_and_home() {
     assert_eq!(home.sections[0].mixes.len(), 1);
     assert_eq!(home.sections[0].state, MixSectionState::TimedOut);
 
+    // The account was unlinked on another device: its mixes do not stay.
+    home.apply_fresh(
+        vec![MixSection {
+            provider: "yandex".to_owned(),
+            provider_name: "Yandex Music".to_owned(),
+            state: MixSectionState::Failed,
+            error: Some("account_not_linked".to_owned()),
+            mixes: Vec::new(),
+        }],
+        30_000,
+    );
+    assert_eq!(home.sections[0].mixes.len(), 0);
+
     // Opening an album page from either provider keeps strictly that provider's tracks.
     let ym_page = ProviderAlbumPage {
         album: pitem("yandex~al.1", EntityKind::Album, "Same Album"),
@@ -167,6 +181,7 @@ fn single_source_hides_filter_chips_and_collection_item_opens_collection_page() 
     let remote_albums = vec![pitem("tidal~al.1", EntityKind::Album, "Only Tidal")];
     let lib = UnifiedLibrary::build(UnifiedInputs {
         local_tracks: &[],
+        local_recent: &[],
         remote_tracks: &[],
         local_albums: &[],
         remote_albums: &remote_albums,
@@ -243,6 +258,7 @@ fn unified_index_arrays_handle_20000_rows() {
         .collect();
     let lib = UnifiedLibrary::build(UnifiedInputs {
         local_tracks: &[],
+        local_recent: &[],
         remote_tracks: &remote_tracks,
         local_albums: &[],
         remote_albums: &[],

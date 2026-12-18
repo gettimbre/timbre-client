@@ -214,6 +214,7 @@ impl TimbreApp {
                                 item,
                                 art,
                                 show_album,
+                                active_id.as_ref().is_some_and(|id| id.as_str() == item.id),
                                 &badge,
                                 can_station,
                                 theme,

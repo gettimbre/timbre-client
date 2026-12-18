@@ -34,6 +34,8 @@ pub mod smooth_scroll;
 #[cfg(test)]
 mod sources_flow_test;
 #[cfg(test)]
+mod sources_test_fixtures;
+#[cfg(test)]
 mod sources_test_host;
 pub mod sphere_element;
 #[cfg(feature = "spike")]
@@ -48,6 +50,8 @@ pub mod theme;
 mod theme_color;
 #[cfg(test)]
 mod unified_catalog_test;
+#[cfg(test)]
+mod unified_reload_test;
 pub mod views;
 
 pub use ambient_cadence::{AMBIENT_DRIFT_INTERVAL, AMBIENT_TRANSITION_INTERVAL};

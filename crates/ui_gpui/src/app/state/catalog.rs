@@ -1,6 +1,7 @@
 //! Zero-clone `Arc`-backed catalog state with precomputed track sort orders,
 //! filtered album index arrays, O(1) track lookup, and cached search results.
 
+use crate::app::state::unified::UnifiedLibrary;
 use crate::app::state::{AlbumFilter, SearchFilter, TrackSort};
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -121,7 +122,10 @@ pub struct CatalogState {
     /// Cached album-diverse track ids suggested when Search query is empty.
     pub suggested_track_ids: Vec<TrackId>,
     /// Merged online-first catalog rows and source filter indices.
-    pub unified: crate::app::state::unified::UnifiedLibrary,
+    pub unified: UnifiedLibrary,
+    /// Host library revision behind [`Self::unified`], `None` until the first
+    /// refresh landed.
+    pub library_revision: Option<u64>,
 }
 
 impl Default for CatalogState {
@@ -159,12 +163,20 @@ impl Default for CatalogState {
             suggested_seed: 1,
             suggested_epoch: u64::MAX,
             suggested_track_ids: Vec::new(),
-            unified: crate::app::state::unified::UnifiedLibrary::default(),
+            unified: UnifiedLibrary::default(),
+            library_revision: None,
         }
     }
 }
 
 impl CatalogState {
+    /// Swap in freshly merged rows, keeping the filters chosen meanwhile.
+    pub fn replace_unified(&mut self, mut unified: UnifiedLibrary) {
+        unified.source_filter = self.unified.source_filter.clone();
+        unified.recompute_filters(self.album_filter, self.track_sort);
+        self.unified = unified;
+    }
+
     /// Replace albums and recompute derived genre tags, folded names, and
     /// filtered album indices.
     pub fn set_albums(&mut self, albums: Vec<Album>) {

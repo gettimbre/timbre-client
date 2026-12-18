@@ -128,6 +128,7 @@ pub(crate) fn render_remote_track_catalog_row(
     item: &ProviderItem,
     art: Option<Arc<RenderImage>>,
     show_album: bool,
+    is_active: bool,
     badge: &str,
     can_station: bool,
     theme: ThemeMode,
@@ -144,8 +145,13 @@ pub(crate) fn render_remote_track_catalog_row(
     let dur = item
         .duration_ms
         .map_or_else(String::new, format_duration_ms);
-    let play_item = item.clone();
     let v_play = view.clone();
+    let (row_bg, title_color) = if is_active {
+        (tokens.accent_soft_fill, tokens.accent)
+    } else {
+        (gpui::transparent_black(), tokens.ink_primary)
+    };
+    let hover_bg = tokens.hover_fill;
     let station_ref = RemoteRef::parse(&item.id);
     let station_label = item.title.clone();
     let v_station = view.clone();
@@ -177,7 +183,7 @@ pub(crate) fn render_remote_track_catalog_row(
                         .flex_shrink_1()
                         .text_size(px(13.5))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(tokens.ink_primary)
+                        .text_color(title_color)
                         .child_ellipsis(item.title.clone()),
                 )
                 .child(render_source_badge(badge, tokens)),
@@ -217,16 +223,14 @@ pub(crate) fn render_remote_track_catalog_row(
         .h(px(56.0))
         .px(px(12.0))
         .rounded(px(8.0))
-        .hover(|s| s.bg(tokens.hover_fill))
+        .bg(row_bg)
+        .hover(move |s| s.bg(if is_active { row_bg } else { hover_bg }))
         .flex()
         .items_center()
         .gap(px(12.0))
         .cursor_pointer()
         .on_click(move |_, _, cx| {
-            let item = play_item.clone();
-            let _ = v_play.update(cx, |app, cx| {
-                app.action_play_remote_items(&[item], 0, false, cx);
-            });
+            let _ = v_play.update(cx, |app, cx| app.play_tracks_window(idx, cx));
         })
         .child(cover)
         .child(title_stack)

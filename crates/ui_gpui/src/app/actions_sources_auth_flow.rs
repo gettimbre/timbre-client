@@ -126,6 +126,7 @@ impl TimbreApp {
                 self.clear_relink_toast();
                 self.provider_link_input
                     .update(cx, |input, cx| input.set_value("", cx));
+                self.state.home.account_changed(&status.id);
                 self.state.sources.apply_linked_status(*status);
                 self.action_refresh_providers(cx);
                 self.action_sync_after_provider_change(cx);

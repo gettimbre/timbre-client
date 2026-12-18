@@ -221,7 +221,7 @@ fn create_rail_views(
     cx: &mut Context<TimbreApp>,
 ) -> (Entity<RailView>, Entity<RailView>) {
     let accent = tokens_for(state.theme).accent;
-    let initial_row = state.nav_section().sidebar_index();
+    let initial_row = state.nav_section().sidebar_index_with_home(false);
     let reduce = state.reduce_motion;
     let sb = Rc::clone(sidebar_probe);
     let dr = Rc::clone(drawer_probe);

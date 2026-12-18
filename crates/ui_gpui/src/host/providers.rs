@@ -212,6 +212,11 @@ pub trait ProviderHost: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// Counter that grows whenever cached provider library rows changed.
+    fn library_revision(&self) -> u64 {
+        0
+    }
+
     /// Load cached Home mix sections from local SQLite storage.
     ///
     /// # Errors

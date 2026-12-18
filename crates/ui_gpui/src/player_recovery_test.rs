@@ -17,7 +17,7 @@ use timbre_client_kernel::{
 const DECODER_CODE: &str = "audio_dsp.decode_failed";
 const DECODE_FAILED: FailureCode = FailureCode::new(DECODER_CODE);
 
-fn track(id: &str) -> Track {
+pub(crate) fn track(id: &str) -> Track {
     Track {
         id: TrackId::new(id).expect("valid id"),
         title: format!("Title {id}"),

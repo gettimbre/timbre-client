@@ -9,13 +9,14 @@ use std::sync::{Arc, Mutex};
 use timbre_client_core::SessionState;
 use timbre_client_kernel::{
     Album, AlbumDetail, AlbumId, AlbumSort, ArtId, Artist, ArtistDetail, ArtistId, AudioDeviceInfo,
-    AudioEvent, AuthHint, Capabilities, ClientFailure, ConfigField, ConfigRequirement,
-    ConfigUpdate, Delivery, FailureCode, Fallible, FavoriteKind, Folder, FolderId, LibraryRoot,
-    LinkCompletion, LinkPoll, Logger, LyricsTrack, NoopLogger, PlaybackClock, Playlist, PlaylistId,
-    PlaylistSummary, ProviderAuthKind, ProviderConfig, ProviderHealth, ProviderSetup,
-    ProviderSetupState, ProviderStatus, RecoveryKind, ReplayGainMode, SavePlayQueue, ScanStatus,
-    SearchEntry, ServerId, Track, TrackId,
+    AudioEvent, Capabilities, ClientFailure, ConfigUpdate, FailureCode, Fallible, FavoriteKind,
+    Folder, FolderId, LibraryRoot, LinkCompletion, LinkPoll, Logger, LyricsTrack, NoopLogger,
+    PlaybackClock, Playlist, PlaylistId, PlaylistSummary, ProviderCollectionKind, ProviderConfig,
+    ProviderHealth, ProviderItem, ProviderSetup, ProviderSetupState, ProviderStatus, RecoveryKind,
+    ReplayGainMode, SavePlayQueue, ScanStatus, SearchEntry, ServerId, Track, TrackId,
 };
+
+pub(crate) use crate::sources_test_fixtures::sample_providers;
 
 pub(crate) struct SourcesTestHost {
     clock: Arc<PlaybackClock>,
@@ -24,6 +25,8 @@ pub(crate) struct SourcesTestHost {
     pub(crate) list_calls: AtomicUsize,
     pub(crate) sync_calls: AtomicUsize,
     pub(crate) return_empty_list: AtomicBool,
+    /// Revision of the cached provider library and its liked tracks.
+    pub(crate) library: Mutex<(u64, Vec<ProviderItem>)>,
     /// `(track id, start_ms)` of every stream the app opened.
     pub(crate) opened: Mutex<Vec<(String, u64)>>,
 }
@@ -37,6 +40,7 @@ impl SourcesTestHost {
             list_calls: AtomicUsize::new(0),
             sync_calls: AtomicUsize::new(0),
             return_empty_list: AtomicBool::new(false),
+            library: Mutex::default(),
             opened: Mutex::new(Vec::new()),
         }
     }
@@ -50,60 +54,21 @@ impl SourcesTestHost {
     }
 }
 
-pub(crate) fn sample_providers(count: usize) -> Vec<ProviderStatus> {
-    (0..count)
-        .map(|i| ProviderStatus {
-            id: format!("prov-{i:02}"),
-            display_name: format!("Provider {i:02}"),
-            version: "1.0.0".to_owned(),
-            auth_kind: ProviderAuthKind::TokenPaste,
-            deliveries: vec![Delivery::Bytes],
-            supports_search: true,
-            supports_collections: true,
-            health: ProviderHealth::Ready,
-            health_state: timbre_client_kernel::ProviderHealthState::Healthy,
-            degraded_reason: None,
-            retry_after_secs: None,
-            account_linked: false,
-            account_display: None,
-            capabilities: Vec::new(),
-            account_optional: false,
-            setup: ProviderSetup {
-                enabled: true,
-                setup_state: ProviderSetupState::Ready,
-                config_fields: (0..4)
-                    .map(|k| ConfigField {
-                        key: format!("TIMBRE_KEY_{k}"),
-                        label: format!("Setting {k}"),
-                        secret: k == 0,
-                        requirement: ConfigRequirement::Optional,
-                        placeholder: Some("placeholder".to_owned()),
-                        default_value: None,
-                        help_text: Some("Helpful explanation for this setting.".to_owned()),
-                        help_url: None,
-                        setup_steps: vec![
-                            "Open provider dashboard".to_owned(),
-                            "Copy the value".to_owned(),
-                        ],
-                        is_set: false,
-                        value: None,
-                    })
-                    .collect(),
-                missing_required_config: Vec::new(),
-                missing_playback_config: Vec::new(),
-                auth_hints: vec![AuthHint::PasteSecret {
-                    instructions: Some("Paste your token below.".to_owned()),
-                }],
-                last_error: None,
-            },
-        })
-        .collect()
-}
-
 impl UpdateHost for SourcesTestHost {}
 impl crate::host::DiagnosticsHost for SourcesTestHost {}
 
 impl ProviderHost for SourcesTestHost {
+    fn library_revision(&self) -> u64 {
+        self.library.lock().expect("lock").0
+    }
+
+    fn library_items(&self, kind: ProviderCollectionKind) -> Fallible<Vec<ProviderItem>> {
+        if kind != ProviderCollectionKind::LikedTracks {
+            return Ok(Vec::new());
+        }
+        Ok(self.library.lock().expect("lock").1.clone())
+    }
+
     fn list_providers(&self) -> Fallible<Vec<ProviderStatus>> {
         self.list_calls.fetch_add(1, Ordering::SeqCst);
         if self.return_empty_list.load(Ordering::SeqCst) {

@@ -1,6 +1,7 @@
 //! Background catalog snapshot loading and smart initial-artist selection
 //! for `actions_library`. Each section preserves existing data on read errors.
 
+use crate::app::actions_unified::RemoteRows;
 use crate::app::state::unified::{SourceFilter, UnifiedInputs, UnifiedLibrary};
 use crate::app::state::{
     AlbumFilter, FoldedAlbums, TrackSort, build_album_derived, build_track_index,
@@ -12,8 +13,7 @@ use std::sync::Arc;
 use timbre_client_core::SearchIndex;
 use timbre_client_kernel::{
     Album, AlbumDetail, AlbumId, AlbumSort, Artist, ArtistDetail, ArtistId, FavoriteKind,
-    FederatedEntity, LibraryRoot, Playlist, PlaylistId, PlaylistSummary, ProviderCollectionKind,
-    Track, TrackId,
+    FederatedEntity, LibraryRoot, Playlist, PlaylistId, PlaylistSummary, Track, TrackId,
 };
 
 pub(crate) struct RefreshRequest {
@@ -65,6 +65,7 @@ pub(crate) struct RefreshSnapshot {
     pub(crate) hydrated_queue: Vec<Track>,
     pub(crate) federated_entities: Option<Vec<FederatedEntity>>,
     pub(crate) unified: UnifiedLibrary,
+    pub(crate) library_revision: u64,
 }
 
 #[expect(
@@ -156,33 +157,23 @@ pub(crate) fn load_refresh_snapshot(host: &dyn AppHost, req: RefreshRequest) -> 
     }
 
     let federated_entities = host.list_federated_entities().ok();
-    let remote_tracks = host
-        .library_items(ProviderCollectionKind::LikedTracks)
-        .unwrap_or_default();
-    let remote_albums = host
-        .library_items(ProviderCollectionKind::SavedAlbums)
-        .unwrap_or_default();
-    let remote_artists = host
-        .library_items(ProviderCollectionKind::FollowedArtists)
-        .unwrap_or_default();
-    let remote_playlists = host
-        .library_items(ProviderCollectionKind::Playlists)
-        .unwrap_or_default();
+    let remote = RemoteRows::load(host);
     let empty_tracks: &[Track] = &[];
     let empty_playlists: &[PlaylistSummary] = &[];
-    let unified = UnifiedLibrary::build(UnifiedInputs {
+    let unified = UnifiedLibrary::build(remote.inputs(UnifiedInputs {
         local_tracks: tracks.as_ref().map_or(empty_tracks, |t| t.tracks.as_ref()),
-        remote_tracks: &remote_tracks,
+        local_recent: tracks.as_ref().map_or(&[], |t| {
+            let [recent, ..] = &t.track_orders;
+            recent.as_ref()
+        }),
         local_albums: albums_slice,
-        remote_albums: &remote_albums,
         local_artists: artists_slice,
-        remote_artists: &remote_artists,
         local_playlists: playlists.as_deref().unwrap_or(empty_playlists),
-        remote_playlists: &remote_playlists,
         album_filter: req.album_filter,
         track_sort: req.track_sort,
         source_filter: req.source_filter,
-    });
+        ..UnifiedInputs::default()
+    }));
 
     RefreshSnapshot {
         albums,
@@ -200,6 +191,7 @@ pub(crate) fn load_refresh_snapshot(host: &dyn AppHost, req: RefreshRequest) -> 
         hydrated_queue,
         federated_entities,
         unified,
+        library_revision: remote.revision,
     }
 }
 

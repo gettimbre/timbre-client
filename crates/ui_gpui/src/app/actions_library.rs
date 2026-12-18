@@ -97,7 +97,6 @@ impl TimbreApp {
 
     #[expect(
         clippy::too_many_arguments,
-        clippy::too_many_lines,
         reason = "applies per-section refresh snapshot while preserving stale-selection expectations"
     )]
     fn apply_refresh_snapshot(
@@ -154,20 +153,8 @@ impl TimbreApp {
         if let Some(entities) = snap.federated_entities {
             self.state.sources.set_entities(entities);
         }
-        let cur_source_filter = self.state.catalog.unified.source_filter.clone();
-        self.state.catalog.unified = snap.unified;
-        if self.state.catalog.unified.source_filter == cur_source_filter {
-            self.state.catalog.unified.recompute_filters(
-                self.state.catalog.album_filter,
-                self.state.catalog.track_sort,
-            );
-        } else {
-            self.state.catalog.unified.set_source_filter(
-                cur_source_filter,
-                self.state.catalog.album_filter,
-                self.state.catalog.track_sort,
-            );
-        }
+        self.state.catalog.replace_unified(snap.unified);
+        self.state.catalog.library_revision = Some(snap.library_revision);
 
         // Merge hydrated queue metadata so tracks added while refresh was in
         // flight keep their metadata instead of being dropped.
@@ -222,17 +209,7 @@ impl TimbreApp {
             self.state.selected_playlist.clear_if(exp);
         }
         self.restore_active_track_from_queue(cx);
-        if !self.state.connection.offline_mode
-            && !self.state.home.unsupported
-            && self.state.sources.has_providers()
-            && !self.state.catalog.unified.has_local_rows
-            && self.state.route == (crate::app::state::Route::Albums { detail: None })
-            && self.state.nav_back.is_empty()
-        {
-            let _ = self.state.apply_route(crate::app::state::Route::Home);
-            self.sync_sidebar_rail(std::time::Instant::now(), cx);
-            self.ensure_home_loaded(cx);
-        }
+        self.open_home_when_online_only(cx);
         cx.notify();
     }
 

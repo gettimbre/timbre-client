@@ -116,6 +116,7 @@ impl TimbreApp {
         if !self.state.connection.offline_mode && self.state.connection.connected_server.is_some() {
             self.host.sync_provider_libraries_if_due();
         }
+        self.reload_unified_if_changed(cx);
 
         if dirty {
             self.sync_leaf_views(cx);

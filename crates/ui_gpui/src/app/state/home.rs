@@ -5,6 +5,18 @@ use timbre_client_kernel::{MixSection, MixSectionState};
 /// Refresh cached Home mix sections when older than 10 minutes.
 pub const HOME_REFRESH_STALE_MS: u64 = 10 * 60 * 1000;
 
+/// Network side of the Home feed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HomeLoad {
+    /// Nothing in flight.
+    #[default]
+    Idle,
+    /// A refresh is in flight.
+    Refreshing,
+    /// The last refresh failed as a whole.
+    Failed,
+}
+
 /// Pure UI state for `Route::Home`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HomeState {
@@ -14,8 +26,8 @@ pub struct HomeState {
     pub oldest_fetched_at_ms: Option<u64>,
     /// Whether the server returned `404` for `/api/v1/mixes` (hide Home).
     pub unsupported: bool,
-    /// Whether a network refresh is currently in flight.
-    pub refreshing: bool,
+    /// Progress of the last network refresh.
+    pub load: HomeLoad,
     /// Whether stored sections have been requested from SQLite at least once.
     pub loaded_stored: bool,
 }
@@ -32,13 +44,14 @@ impl HomeState {
 
     /// Merge freshly fetched sections over stored ones: an `ok` section replaces
     /// its stored copy; a `failed`/`timed_out`/`skipped` section preserves stored mixes
-    /// while attaching the quiet error notice.
+    /// while attaching the quiet error notice. Without a linked account there
+    /// is nothing left to preserve.
     pub fn apply_fresh(&mut self, fresh: Vec<MixSection>, now_ms: u64) {
-        self.refreshing = false;
+        self.load = HomeLoad::Idle;
         self.unsupported = false;
         let mut merged: Vec<MixSection> = Vec::with_capacity(fresh.len());
         for section in fresh {
-            if section.state == MixSectionState::Ok {
+            if section.state == MixSectionState::Ok || section.is_unlinked() {
                 merged.push(section);
                 continue;
             }
@@ -58,6 +71,13 @@ impl HomeState {
         }
         self.sections = merged;
         self.oldest_fetched_at_ms = Some(now_ms);
+    }
+
+    /// Drop the section of an unlinked or newly linked account and have the
+    /// next visit fetch the feed again.
+    pub fn account_changed(&mut self, provider: &str) {
+        self.sections.retain(|s| s.provider != provider);
+        self.oldest_fetched_at_ms = None;
     }
 
     /// Whether a section should be rendered at all.

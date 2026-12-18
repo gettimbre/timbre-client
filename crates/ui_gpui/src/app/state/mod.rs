@@ -16,6 +16,7 @@ pub mod sources_setup;
 pub mod station;
 mod substates;
 pub mod unified;
+mod unified_order;
 
 pub use catalog::{
     CachedQueueRows, CachedSearch, CatalogState, FoldedAlbums, QueueRowData, build_album_derived,
@@ -219,6 +220,8 @@ impl AppViewState {
         self.session_epoch = self.session_epoch.wrapping_add(1);
         self.connection.reset_transient_jobs();
         self.playback.scan_poll_ticks = 0;
+        // The replies of the old session are dropped, so nothing else ends it.
+        self.home.load = home::HomeLoad::Idle;
         self.session_epoch
     }
 
