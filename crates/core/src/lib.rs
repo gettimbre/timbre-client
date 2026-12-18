@@ -10,10 +10,12 @@ pub mod playback;
 pub mod queue;
 mod queue_types;
 pub mod recovery;
+pub mod report_gate;
 pub mod search;
 pub mod source_notes;
 pub mod sphere;
 pub mod sync;
+pub mod ui_scale;
 pub mod unified_search;
 
 pub use ambient::{AMBIENT_BYTE_LEN, AMBIENT_HEIGHT, AMBIENT_WIDTH, AmbientField, target_palette};
@@ -26,21 +28,23 @@ pub use outbox::{
     OutboxTargetKind, is_valid_op_id,
 };
 pub use playback::{
-    PRELOAD_LOOKAHEAD_MS, PendingPreload, PlaybackSession, RightTab, SCROBBLE_MAX_MS,
-    SCROBBLE_MIN_MS, SCROBBLE_SHORT_PERCENT, ScrobbleTracker, SessionState,
-    mid_track_scrobble_threshold_ms,
+    FailureStage, PRELOAD_LOOKAHEAD_MS, PendingPreload, PlaybackResilience, PlaybackSession,
+    ResilienceStep, RightTab, SCROBBLE_MAX_MS, SCROBBLE_MIN_MS, SCROBBLE_SHORT_PERCENT,
+    ScrobbleTracker, SessionState, mid_track_scrobble_threshold_ms,
 };
 pub use queue::{PREVIOUS_RESTART_THRESHOLD_MS, QueueEngine, RepeatMode, StepPrevious};
 pub use recovery::{
     BannerRecovery, FullPageRecovery, RecoveryAction, RecoveryContext, RecoveryRouter,
     RecoverySurface, TlsDialogRecovery, ToastRecovery,
 };
+pub use report_gate::{ReportGate, report_fingerprint};
 pub use search::{SearchEntry, SearchHit, SearchIndex, fold_text, suggest_tracks};
 pub use sphere::{SphereProjector, SphereQuad};
 pub use sync::{
     DEFAULT_MAX_RESETS_PER_DOMAIN, DEFAULT_MAX_SYNC_PAGES, DEFAULT_SYNC_PAGE_LIMIT, SyncConfig,
     SyncCoordinator, SyncReport,
 };
+pub use ui_scale::UiScale;
 pub use unified_search::{
     build_instant_local_hits, compact_source_indicator, merge_unified_results, short_source_name,
 };

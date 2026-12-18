@@ -1,9 +1,14 @@
 //! Headless playback session controller coordinating [`QueueEngine`], active
 //! track metadata, scrobble thresholds, T-15s gapless lookahead, and fallback state.
 
+mod resilience;
 mod scrobble;
 mod session;
 
+pub use resilience::{
+    AUTO_SKIP_DELAY_MS, FailureStage, HEALTHY_PLAYBACK_MS, MAX_AUTO_SKIPS, MAX_RECONNECTS,
+    PlaybackResilience, ResilienceStep, START_RETRY_DELAY_MS,
+};
 pub use scrobble::{
     SCROBBLE_MAX_MS, SCROBBLE_MIN_MS, SCROBBLE_SHORT_PERCENT, ScrobbleTracker,
     mid_track_scrobble_threshold_ms,
@@ -105,6 +110,16 @@ impl PlaybackSession {
         self.fallback_active = false;
         self.preload_sent_for = None;
         self.pending_preload = None;
+    }
+
+    /// Give the active track a new key after its stream was reopened. Unlike
+    /// [`Self::set_active_track`] the time already played keeps counting.
+    pub fn rekey_active_track(&mut self, track_key: u64, position_ms: u64) {
+        self.active_track_key = track_key;
+        self.fallback_active = false;
+        self.preload_sent_for = None;
+        self.pending_preload = None;
+        self.scrobble.on_seek(position_ms);
     }
 
     /// Clear active track state when playback stops.
@@ -318,8 +333,7 @@ impl PlaybackSession {
             right_tab,
             output_device_id,
             replay_gain_mode: self.replay_gain,
-            reduce_motion: false,
-            autoplay_enabled: true,
+            ..SessionState::default()
         }
     }
 

@@ -1,6 +1,7 @@
 //! Persisted playback session snapshot types (`SessionState`, `RightTab`).
 
 use crate::queue::RepeatMode;
+use crate::ui_scale::UiScale;
 use timbre_client_kernel::{ReplayGainMode, ServerId, ThemeMode, TrackId};
 
 /// Active tab inside the right workspace drawer.
@@ -109,6 +110,10 @@ pub struct SessionState {
     pub reduce_motion: bool,
     /// Automatically queue similar tracks when the queue runs low.
     pub autoplay_enabled: bool,
+    /// Interface scale.
+    pub ui_scale: UiScale,
+    /// Consent to automatic problem reports; `None` until the user answered.
+    pub auto_report: Option<bool>,
 }
 
 impl Default for SessionState {
@@ -130,6 +135,8 @@ impl Default for SessionState {
             replay_gain_mode: ReplayGainMode::Track,
             reduce_motion: false,
             autoplay_enabled: true,
+            ui_scale: UiScale::default(),
+            auto_report: None,
         }
     }
 }

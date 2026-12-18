@@ -5,7 +5,7 @@
 Implements pure, headless, UI-agnostic client state machines and deterministic
 render math: `PlaybackSession` + `ScrobbleTracker`, `QueueEngine`,
 `LyricsEngine` + `SpringScroll`, `RecoveryRouter`, `SearchIndex` + `fold_text`,
-`OutboxQueue`, `SyncCoordinator`, `AmbientField`, and `SphereProjector`.
+`OutboxQueue`, `SyncCoordinator`, `PlaybackResilience`, `ReportGate`, `UiScale`, `AmbientField`, and `SphereProjector`.
 
 ## Dependencies
 
@@ -24,6 +24,9 @@ render math: `PlaybackSession` + `ScrobbleTracker`, `QueueEngine`,
   isolates `reset_required` wipes per server domain with a reset loop guard,
   hydrates stale playlists, prunes catalog-deleted tracks from local playlists
   and play queues, and flags offline bundles stale when `validator` changes.
+- `PlaybackResilience` allows two reconnects per stretch of healthy playback,
+  one retry of a failed start, and three automatic skips in a row.
+- `ReportGate` admits one report per problem every 6 hours and five per hour.
 - `AmbientField` writes into a reusable `160x100` pixel buffer with zero
   per-frame heap reallocations.
 - Every `FailureCode` and `LogEvent` constant declared here carries the `core.`

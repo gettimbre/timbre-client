@@ -1,7 +1,7 @@
 //! Conversion between persisted `edge/storage` preference records and `ui_gpui` prefs.
 
 use std::time::{SystemTime, UNIX_EPOCH};
-use timbre_client_core::{RepeatMode, RightTab, SessionState};
+use timbre_client_core::{RepeatMode, RightTab, SessionState, UiScale};
 use timbre_client_kernel::{ReplayGainMode, ServerId, ThemeMode, TrackId};
 use timbre_edge_storage::{ClientPrefsRecord, SavedServerRecord};
 use timbre_ui_gpui::host::{SavedServer, UiPrefs};
@@ -52,6 +52,8 @@ pub(crate) fn from_storage(record: ClientPrefsRecord) -> UiPrefs {
             .unwrap_or(ReplayGainMode::Track),
         reduce_motion: record.reduce_motion,
         autoplay_enabled: record.autoplay_enabled,
+        ui_scale: UiScale::from_percent(record.ui_scale_percent),
+        auto_report: record.auto_report,
     };
     UiPrefs {
         servers,
@@ -98,6 +100,8 @@ pub(crate) fn to_storage(prefs: &UiPrefs) -> ClientPrefsRecord {
         repeat: prefs.session.repeat.as_str().to_owned(),
         reduce_motion: prefs.session.reduce_motion,
         autoplay_enabled: prefs.session.autoplay_enabled,
+        ui_scale_percent: prefs.session.ui_scale.percent(),
+        auto_report: prefs.session.auto_report,
     }
 }
 
@@ -116,7 +120,7 @@ pub(crate) fn now_nanos_nonce() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::{from_storage, to_storage};
-    use timbre_client_core::SessionState;
+    use timbre_client_core::{SessionState, UiScale};
     use timbre_client_kernel::TrackId;
     use timbre_ui_gpui::host::UiPrefs;
 
@@ -140,5 +144,18 @@ mod tests {
         let restored = from_storage(to_storage(&prefs));
         assert_eq!(restored.session.original_order, vec![1, 2, 0]);
         assert!(!restored.session.autoplay_enabled);
+    }
+
+    #[test]
+    fn scale_and_report_consent_persist_and_reports_start_undecided() {
+        let fresh = from_storage(timbre_edge_storage::ClientPrefsRecord::default());
+        assert_eq!(fresh.session.auto_report, None);
+        assert_eq!(fresh.session.ui_scale.percent(), 100);
+        let mut prefs = fresh;
+        prefs.session.ui_scale = UiScale::from_percent(125);
+        prefs.session.auto_report = Some(true);
+        let restored = from_storage(to_storage(&prefs));
+        assert_eq!(restored.session.ui_scale.percent(), 125);
+        assert_eq!(restored.session.auto_report, Some(true));
     }
 }

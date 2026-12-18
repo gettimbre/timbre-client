@@ -87,6 +87,10 @@ pub struct ClientPrefsRecord {
     pub reduce_motion: bool,
     /// Automatically queue similar tracks when the queue runs low.
     pub autoplay_enabled: bool,
+    /// Interface scale in percent.
+    pub ui_scale_percent: u16,
+    /// Consent to automatic problem reports; absent until the user answered.
+    pub auto_report: Option<bool>,
 }
 
 impl Default for ClientPrefsRecord {
@@ -109,6 +113,8 @@ impl Default for ClientPrefsRecord {
             repeat: "off".to_owned(),
             reduce_motion: false,
             autoplay_enabled: true,
+            ui_scale_percent: 100,
+            auto_report: None,
         }
     }
 }
