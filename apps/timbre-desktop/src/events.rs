@@ -133,4 +133,6 @@ pub(crate) mod log_events {
     pub(crate) const REMOTE_OP_FAILED: LogEvent = LogEvent::new("desktop.remote_op_failed");
     /// The log writer fell behind and discarded lines.
     pub(crate) const LOG_LINES_DROPPED: LogEvent = LogEvent::new("desktop.log_lines_dropped");
+    /// Background provider library sync finished or stopped on an error.
+    pub(crate) const PROVIDER_SYNC: LogEvent = LogEvent::new("desktop.provider_sync");
 }

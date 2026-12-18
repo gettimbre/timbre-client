@@ -35,6 +35,7 @@ impl DesktopHost {
             self.logger.as_ref(),
         )?;
         let _ = self.storage.clear_negative_artwork(&server_id);
+        self.spawn_provider_library_sync_all();
         Ok(SyncSummary {
             catalog_pages: report.catalog_pages,
             playlist_pages: report.playlist_pages,

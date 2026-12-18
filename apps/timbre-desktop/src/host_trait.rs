@@ -41,15 +41,21 @@ impl AppHost for DesktopHost {
     }
 
     fn connect_server(&self, params: ConnectParams) -> Fallible<ConnectedSession> {
-        self.connect_server_impl(params)
+        let session = self.connect_server_impl(params)?;
+        self.spawn_provider_library_sync_all();
+        Ok(session)
     }
 
     fn connect_saved_server(&self, server_id: &ServerId) -> Fallible<ConnectedSession> {
-        self.connect_saved_server_impl(server_id)
+        let session = self.connect_saved_server_impl(server_id)?;
+        self.spawn_provider_library_sync_all();
+        Ok(session)
     }
 
     fn connect_local(&self) -> Fallible<ConnectedSession> {
-        self.connect_local_impl()
+        let session = self.connect_local_impl()?;
+        self.spawn_provider_library_sync_all();
+        Ok(session)
     }
 
     fn connect_offline(&self, server_id: &ServerId) -> Fallible<ConnectedSession> {

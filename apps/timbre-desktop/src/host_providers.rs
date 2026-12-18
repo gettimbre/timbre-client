@@ -6,13 +6,13 @@ use std::sync::PoisonError;
 use timbre_backend_api::TimbreApiBackend;
 use timbre_client_kernel::{
     AutoRadioBatch, AutoRadioRequest, Backend, CacheStore, ConfigUpdate, EntityKind, Fallible,
-    FederatedEntity, LinkCompletion, LinkPoll, LinkStart, Page, PageQuery, PlaylistId,
+    FederatedEntity, LinkCompletion, LinkPoll, LinkStart, MixSection, Page, PageQuery, PlaylistId,
     PlaylistSummary, PlaylistUpdate, ProviderAlbumPage, ProviderArtistPage, ProviderCatalog,
     ProviderCollectionKind, ProviderConfig, ProviderItem, ProviderSearchPage, ProviderSetupPort,
     ProviderStatus, ServerId, StationBatch, StationRequest, Track, TrackId, UnifiedSearchResponse,
     unavailable_track_stub,
 };
-use timbre_ui_gpui::host::ProviderHost;
+use timbre_ui_gpui::host::{CachedMixFeed, ProviderHost};
 
 impl DesktopHost {
     fn session_provider_caps(&self) -> (bool, bool) {
@@ -78,7 +78,9 @@ impl ProviderHost for DesktopHost {
         completion: &LinkCompletion,
     ) -> Fallible<ProviderStatus> {
         let (_, backend) = self.require_online_backend()?;
-        backend.complete_provider_link(provider, completion)
+        let status = backend.complete_provider_link(provider, completion)?;
+        self.spawn_single_provider_library_sync(status.clone());
+        Ok(status)
     }
 
     fn provider_config(&self, provider: &str) -> Fallible<ProviderConfig> {
@@ -121,12 +123,18 @@ impl ProviderHost for DesktopHost {
         completion: &LinkCompletion,
     ) -> Fallible<LinkPoll> {
         let (_, backend) = self.require_online_backend()?;
-        backend.poll_provider_auth(provider, completion)
+        let poll = backend.poll_provider_auth(provider, completion)?;
+        if let LinkPoll::Linked(status) = &poll {
+            self.spawn_single_provider_library_sync((**status).clone());
+        }
+        Ok(poll)
     }
 
     fn unlink_provider(&self, provider: &str) -> Fallible {
-        let (_, backend) = self.require_online_backend()?;
-        backend.unlink_provider(provider)
+        let (server_id, backend) = self.require_online_backend()?;
+        backend.unlink_provider(provider)?;
+        let _ = self.storage.delete_provider_data(&server_id, provider);
+        Ok(())
     }
 
     fn unified_search(
@@ -183,6 +191,27 @@ impl ProviderHost for DesktopHost {
         let server_id = self.active_server_id()?;
         self.storage
             .list_federated_entities(&server_id, EntityKind::Track)
+    }
+
+    fn library_items(&self, kind: ProviderCollectionKind) -> Fallible<Vec<ProviderItem>> {
+        let server_id = self.active_server_id()?;
+        self.storage.list_provider_library_items(&server_id, kind)
+    }
+
+    fn stored_mixes(&self) -> Fallible<CachedMixFeed> {
+        self.stored_mixes_impl()
+    }
+
+    fn refresh_mixes(&self) -> Fallible<Vec<MixSection>> {
+        self.refresh_mixes_impl()
+    }
+
+    fn sync_provider_libraries(&self) {
+        self.spawn_provider_library_sync_all();
+    }
+
+    fn sync_provider_libraries_if_due(&self) {
+        self.sync_provider_libraries_if_due_impl();
     }
 
     fn remember_provider_item(&self, item: &ProviderItem) -> Fallible {

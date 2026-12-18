@@ -22,6 +22,7 @@ mod host_writers;
 mod logger;
 mod playback_gate;
 mod prefs;
+mod provider_sync;
 mod range_source;
 mod stream_fault;
 

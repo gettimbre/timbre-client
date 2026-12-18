@@ -12,7 +12,7 @@ use crate::playback_gate::{AudioEngineState, PlaybackGate};
 use crate::prefs;
 pub(crate) use crate::prefs::now_ms;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use timbre_backend_api::{TimbreApiBackend, TimbreApiConfig};
 use timbre_client_core::OutboxQueue;
@@ -57,6 +57,7 @@ pub(crate) struct DesktopHost {
     pub(crate) outbox_flusher: Arc<CoalescingSlot<ServerId>>,
     pub(crate) prefs_unreadable: AtomicBool,
     pub(crate) shutdown_done: AtomicBool,
+    pub(crate) last_provider_sync_ms: AtomicU64,
     pub(crate) mpris: timbre_edge_mpris::MprisService,
     pub(crate) updater: crate::host_updates::DesktopUpdater,
     pub(crate) local_server: Arc<LocalServerManager>,
@@ -189,6 +190,7 @@ impl DesktopHost {
             outbox_flusher,
             prefs_unreadable: AtomicBool::new(prefs_unreadable),
             shutdown_done: AtomicBool::new(false),
+            last_provider_sync_ms: AtomicU64::new(0),
             mpris,
             updater: crate::host_updates::DesktopUpdater::new(data_dir, Arc::clone(&logger)),
             local_server: Arc::new(LocalServerManager::new(

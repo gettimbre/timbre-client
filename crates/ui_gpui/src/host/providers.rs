@@ -4,11 +4,20 @@
 use crate::failures::PROVIDERS_UNSUPPORTED;
 use timbre_client_kernel::{
     AutoRadioBatch, AutoRadioRequest, ClientFailure, ConfigUpdate, EntityKind, Fallible,
-    FederatedEntity, LinkCompletion, LinkPoll, LinkStart, Page, PageQuery, PlaylistId,
+    FederatedEntity, LinkCompletion, LinkPoll, LinkStart, MixSection, Page, PageQuery, PlaylistId,
     PlaylistSummary, ProviderAlbumPage, ProviderArtistPage, ProviderCollectionKind, ProviderConfig,
     ProviderItem, ProviderSearchPage, ProviderStatus, RecoveryKind, StationBatch, StationRequest,
     TrackId, UnifiedSearchResponse,
 };
+
+/// Cached mix feed loaded from local SQLite storage alongside its oldest timestamp.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CachedMixFeed {
+    /// Cached provider sections in feed order.
+    pub sections: Vec<MixSection>,
+    /// Oldest fetch timestamp across cached sections in milliseconds since epoch.
+    pub oldest_fetched_at_ms: Option<u64>,
+}
 
 fn providers_unsupported() -> Box<ClientFailure> {
     Box::new(ClientFailure::new(
@@ -194,6 +203,36 @@ pub trait ProviderHost: Send + Sync {
     fn list_federated_entities(&self) -> Fallible<Vec<FederatedEntity>> {
         Ok(Vec::new())
     }
+
+    /// Load cached provider library rows of `kind` from local SQLite storage.
+    ///
+    /// # Errors
+    /// Returns a storage failure.
+    fn library_items(&self, _kind: ProviderCollectionKind) -> Fallible<Vec<ProviderItem>> {
+        Ok(Vec::new())
+    }
+
+    /// Load cached Home mix sections from local SQLite storage.
+    ///
+    /// # Errors
+    /// Returns a storage failure.
+    fn stored_mixes(&self) -> Fallible<CachedMixFeed> {
+        Ok(CachedMixFeed::default())
+    }
+
+    /// Fetch fresh Home mix sections from `GET /api/v1/mixes` and persist `ok` ones.
+    ///
+    /// # Errors
+    /// Returns a backend, offline, or `404` failure when the route is absent.
+    fn refresh_mixes(&self) -> Fallible<Vec<MixSection>> {
+        Err(providers_unsupported())
+    }
+
+    /// Trigger a background library sync pass for all linked healthy providers.
+    fn sync_provider_libraries(&self) {}
+
+    /// Trigger a background library sync pass only if the 30-minute interval elapsed.
+    fn sync_provider_libraries_if_due(&self) {}
 
     /// Persist an optimistic local entity snapshot for an ephemeral remote item
     /// before starring or adding it to a playlist so Frame 0 displays metadata.

@@ -14,7 +14,7 @@ mod updates;
 pub use diagnostics::DiagnosticsHost;
 pub use lyrics::LyricsHost;
 pub use media_controls::MediaControlsHost;
-pub use providers::ProviderHost;
+pub use providers::{CachedMixFeed, ProviderHost};
 pub use types::{
     ArtworkAsset, ConnectParams, ConnectedSession, FavoritesSnapshot, PlayTrackOutcome,
     SavedServer, SyncSummary, UiPrefs, derive_server_id,
