@@ -145,6 +145,34 @@ impl DecoderWorker {
         }
     }
 
+    /// Drop the active track after a decoding error.
+    pub(crate) fn abort_active_track(&mut self, failure: &ClientFailure) {
+        let Some(active) = self.active.take() else {
+            return;
+        };
+        let (track_key, gen_id) = (active.track_key, active.generation_id);
+        self.report_decode_error(track_key, gen_id, failure);
+        self.clear_pending_out();
+        self.control.clear_active_cancel();
+        self.fill_ring_up_to(active.track_start_ring_frame, gen_id);
+        self.push_abort_marker(track_key, gen_id);
+    }
+
+    /// A stitched track starts where the resampler will have put the delayed
+    /// tail of the track before it. Without that tail in the ring the sink
+    /// never reaches the markers there, nor any marker behind them.
+    fn fill_ring_up_to(&mut self, ring_frame: u64, gen_id: u64) {
+        if self.produced_ring_frames >= ring_frame {
+            return;
+        }
+        self.flush_resampler_into_ring(gen_id);
+        let missing = ring_frame.saturating_sub(self.produced_ring_frames);
+        let samples = usize::try_from(missing)
+            .unwrap_or(0)
+            .saturating_mul(STEREO_CHANNELS);
+        self.push_slice_sync(&vec![0.0; samples], gen_id);
+    }
+
     pub(crate) fn push_abort_marker(&mut self, track_key: u64, generation_id: u64) {
         self.push_marker_blocking(
             TimelineMarker {

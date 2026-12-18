@@ -24,6 +24,18 @@ pub(crate) struct PreloadedTrack {
     pub(crate) cancel_flag: Arc<AtomicBool>,
 }
 
+/// Cancels a preload whose thread ends without a decoder, by an error or a
+/// panic, so the end of the active track does not wait for it.
+struct CancelUnlessOpened(Option<Arc<AtomicBool>>);
+
+impl Drop for CancelUnlessOpened {
+    fn drop(&mut self) {
+        if let Some(flag) = &self.0 {
+            flag.store(true, Ordering::Release);
+        }
+    }
+}
+
 impl DecoderWorker {
     pub(crate) fn cmd_preload_next(
         &mut self,
@@ -58,8 +70,10 @@ impl DecoderWorker {
         let spawned = thread::Builder::new()
             .name("timbre-preload-open".to_owned())
             .spawn(move || {
+                let mut ended = CancelUnlessOpened(Some(Arc::clone(&flag)));
                 match TrackDecoder::open(source.into_abortable(token), hint.as_deref()) {
                     Ok(decoder) => {
+                        ended.0 = None;
                         let _ = reply.send(WorkerCmd::PreloadOpened(Box::new(PreloadedTrack {
                             track_key,
                             decoder,
@@ -132,6 +146,7 @@ impl DecoderWorker {
                 return false;
             }
         }
+        self.preload_opening = None;
         true
     }
 }

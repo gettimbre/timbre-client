@@ -15,9 +15,10 @@ use symphonia::core::formats::{FormatReader, MediaInfo, SeekMode, SeekTo, Track}
 use symphonia::core::units::{Time, TimeBase, Timestamp};
 use timbre_client_kernel::Fallible;
 
-use crate::decode_opus::{CoreDecoder, OPUS_RATE_U32};
+use crate::decode_opus::OPUS_RATE_U32;
 use crate::events::failures;
 use crate::ogg_opus::{ParsedOpusHead, ms_to_samples, parse_opus_head, vorbis_to_smpte};
+use crate::opus_core::CoreDecoder;
 use crate::source::is_source_aborted;
 use crate::symphonia_seek::{dur_to_samples, ts_to_samples_and_priming};
 

@@ -4,75 +4,29 @@
 use std::collections::VecDeque;
 use std::io::{Seek, SeekFrom};
 
-use opus_pure::{MAX_PACKET_SAMPLES, OpusDecoder, OpusMSDecoder};
+use opus_pure::MAX_PACKET_SAMPLES;
 use symphonia::core::io::MediaSource;
 use timbre_client_kernel::Fallible;
 
 use crate::events::failures;
 pub(crate) use crate::ogg_opus::ms_to_samples;
 use crate::ogg_opus::{
-    HEADER_TYPE_CONTINUED, HEADER_TYPE_EOS, ParsedOpusHead, map_io_err, opus_output_gain_linear,
-    read_opus_headers, read_page_at_cursor, vorbis_to_smpte,
+    HEADER_TYPE_CONTINUED, HEADER_TYPE_EOS, ParsedOpusHead, map_io_err, read_opus_headers,
+    read_page_at_cursor, vorbis_to_smpte,
 };
 use crate::ogg_seek::{bisect_ogg_page, find_last_granule};
+use crate::opus_core::CoreDecoder;
 use crate::source::AbortableSource;
 
 pub(crate) const OPUS_RATE_U32: u32 = 48_000;
-const OPUS_RATE_I32: i32 = 48_000;
 const PREROLL_SAMPLES_48K: u64 = 3_840; // 80 ms per RFC 7845 section 4.6
 const MAX_DISCARD_SAMPLES_48K: u64 = 10 * 48_000;
 const MAX_CONSECUTIVE_ERRORS: u32 = 64;
 const MAX_SKIPPED_PAGES: u32 = 1024;
+const MAX_CONSECUTIVE_EMPTY_PACKETS: u32 = 64;
+/// Far above a seek, which discards at most about 10 s in 2.5 ms packets.
+const MAX_PACKETS_PER_READ: u32 = 16_384;
 const MAX_PACKET_BYTES: usize = 16 * 1024 * 1024;
-
-pub(crate) enum CoreDecoder {
-    Standard { dec: Box<OpusDecoder>, gain: f32 },
-    Multistream { dec: OpusMSDecoder, gain: f32 },
-}
-
-impl CoreDecoder {
-    pub(crate) fn from_head(head: ParsedOpusHead) -> Fallible<Self> {
-        let gain = opus_output_gain_linear(head.output_gain_q8);
-        if head.mapping_family == 0 {
-            let dec = OpusDecoder::new(OPUS_RATE_I32, usize::from(head.channels))
-                .map_err(|e| failures::decode_failed(format!("opus decoder init: {e}")))?;
-            Ok(Self::Standard {
-                dec: Box::new(dec),
-                gain,
-            })
-        } else {
-            let dec = OpusMSDecoder::new(
-                OPUS_RATE_I32,
-                usize::from(head.channels),
-                head.mapping_family,
-            )
-            .map_err(|e| failures::decode_failed(format!("opus ms decoder init: {e}")))?;
-            Ok(Self::Multistream { dec, gain })
-        }
-    }
-
-    pub(crate) fn decode(
-        &mut self,
-        packet: &[u8],
-        channels: usize,
-        out: &mut [f32],
-    ) -> Result<usize, opus_pure::Error> {
-        let (n, gain) = match self {
-            Self::Standard { dec, gain } => (dec.decode(packet, MAX_PACKET_SAMPLES, out)?, *gain),
-            Self::Multistream { dec, gain } => {
-                (dec.decode(packet, MAX_PACKET_SAMPLES, out)?, *gain)
-            }
-        };
-        if (gain - 1.0).abs() > f32::EPSILON
-            && let Some(slice) = out.get_mut(..n * channels)
-        {
-            for sample in slice {
-                *sample *= gain;
-            }
-        }
-        Ok(n)
-    }
-}
 
 struct QueuedPacket {
     data: Vec<u8>,
@@ -232,11 +186,19 @@ impl OpusTrackDecoder {
             return Ok(false);
         }
         let ch = usize::from(self.head.channels);
+        let mut packets = 0u32;
+        let mut empty_packets = 0u32;
         while out.is_empty() {
             let Some(pkt) = self.next_packet()? else {
                 self.eof = true;
                 return Ok(false);
             };
+            packets += 1;
+            if packets > MAX_PACKETS_PER_READ {
+                return Err(failures::decode_failed(
+                    "opus exceeded packet budget while reading",
+                ));
+            }
             let decoded_frames =
                 if let Ok(n) = self.decoder.decode(&pkt.data, ch, &mut self.block_buf) {
                     self.consecutive_errors = 0;
@@ -248,6 +210,17 @@ impl OpusTrackDecoder {
                     }
                     continue;
                 };
+
+            if decoded_frames == 0 {
+                empty_packets += 1;
+                if empty_packets >= MAX_CONSECUTIVE_EMPTY_PACKETS {
+                    return Err(failures::decode_failed(
+                        "too many consecutive empty opus packets",
+                    ));
+                }
+                continue;
+            }
+            empty_packets = 0;
 
             let frames_u64 = u64::try_from(decoded_frames).unwrap_or(0);
             let pkt_start = self.cur_granule;

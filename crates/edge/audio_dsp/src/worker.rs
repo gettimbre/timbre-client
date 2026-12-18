@@ -322,7 +322,6 @@ impl DecoderWorker {
             return;
         };
         let gen_id = active.generation_id;
-        let track_key = active.track_key;
         let in_channels = active.decoder.channels();
 
         match active.decoder.read_next_pcm(&mut self.raw_pcm) {
@@ -346,11 +345,7 @@ impl DecoderWorker {
                     .resampler
                     .process(&self.stereo_pcm, &mut self.pending_out)
                 {
-                    self.report_decode_error(track_key, gen_id, &err);
-                    self.active = None;
-                    self.clear_pending_out();
-                    self.control.clear_active_cancel();
-                    self.push_abort_marker(track_key, gen_id);
+                    self.abort_active_track(&err);
                     return;
                 }
                 apply_soft_clip(&mut self.pending_out);
@@ -386,11 +381,7 @@ impl DecoderWorker {
                 if err.code == failures::SOURCE_ABORTED {
                     return;
                 }
-                self.report_decode_error(track_key, gen_id, &err);
-                self.active = None;
-                self.clear_pending_out();
-                self.control.clear_active_cancel();
-                self.push_abort_marker(track_key, gen_id);
+                self.abort_active_track(&err);
             }
         }
     }

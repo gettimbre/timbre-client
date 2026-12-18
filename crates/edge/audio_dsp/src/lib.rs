@@ -18,6 +18,7 @@ mod fade;
 pub mod gain;
 mod ogg_opus;
 mod ogg_seek;
+mod opus_core;
 mod random_access;
 pub mod resample;
 pub mod ring;
