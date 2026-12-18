@@ -60,6 +60,39 @@ impl TimbreApp {
             cx.notify();
             return;
         }
+        if !auto_advance {
+            self.state.playback.stream.resilience.reset();
+            self.state.clear_toast();
+        }
+        self.state.playback.stream.auto_advance = auto_advance;
+        self.state.playback.elapsed_secs = start_ms / 1_000;
+        let track_key = self.open_stream(track.clone(), start_ms, false, cx);
+
+        // Clear previous track lyrics synchronously before async fetch starts.
+        self.clear_lyrics_leaves(track_key, cx);
+        let art_id = track.cover_art_id.clone();
+        let _ = self.cover_image(art_id.as_ref(), ArtSize::Hero, cx);
+        self.sync_clock_labels(self.state.playback.elapsed_secs, track.duration_ms, cx);
+        self.sync_leaf_views(cx);
+        self.station_on_track_started(&track.id, cx);
+        self.autoplay_on_track_started(&track.id, cx);
+        self.load_lyrics_for_track(track.id, track_key, cx);
+    }
+
+    /// Open the active track again after its stream broke, keeping lyrics,
+    /// scrobble progress, and station feedback of the running play.
+    pub(crate) fn reopen_stream(&mut self, track: Track, start_ms: u64, cx: &mut Context<Self>) {
+        let _ = self.open_stream(track, start_ms, true, cx);
+    }
+
+    fn open_stream(
+        &mut self,
+        track: Track,
+        start_ms: u64,
+        reopen: bool,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let auto_advance = self.state.playback.stream.auto_advance;
         // Stop outgoing audio and reset the clock before claiming the new key
         // so the previous track never bleeds sound, clock ticks, or scrobbles.
         let _ = self.host.stop();
@@ -69,8 +102,13 @@ impl TimbreApp {
         // Claim `track_key` synchronously on the UI thread before spawning so
         // concurrent background tasks cannot race or overwrite a newer selection.
         self.host.claim_track_key(track_key);
-        self.playback
-            .set_active_track(track.clone(), track_key, start_ms);
+        if reopen {
+            self.playback.rekey_active_track(track_key, start_ms);
+        } else {
+            self.playback
+                .set_active_track(track.clone(), track_key, start_ms);
+        }
+        self.state.playback.stream.start_ms = start_ms;
         self.state.playback.pending_resume_ms = None;
         self.state.playback.pending_seek = None;
         self.state.playback.awaiting_gapless_key = None;
@@ -78,23 +116,12 @@ impl TimbreApp {
         self.state.playback.loading_track_key = Some(track_key);
         self.state.playback.engine_has_track = false;
         self.state.playback.pending_toggle = None;
-        self.state.playback.elapsed_secs = start_ms / 1_000;
-        if !auto_advance {
-            self.state.clear_toast();
-        }
         self.state.playback.playback_state = PlaybackState::Buffering;
-
-        // Clear previous track lyrics synchronously before async fetch starts.
-        self.clear_lyrics_leaves(track_key, cx);
-        let art_id = track.cover_art_id.clone();
-        let _ = self.cover_image(art_id.as_ref(), ArtSize::Hero, cx);
         self.scrubber
             .update(cx, |v, cx| v.set_pending_position_ms(None, cx));
-        self.sync_clock_labels(self.state.playback.elapsed_secs, track.duration_ms, cx);
-        self.sync_leaf_views(cx);
 
-        let track_play = track.clone();
         let failed_id = track.id.clone();
+        let track_play = track;
         self.spawn_scoped(
             move |host| -> Fallible<PlayTrackOutcome> {
                 let outcome = host.play_track(&track_play, track_key, start_ms)?;
@@ -131,10 +158,7 @@ impl TimbreApp {
             },
             cx,
         );
-
-        self.station_on_track_started(&track.id, cx);
-        self.autoplay_on_track_started(&track.id, cx);
-        self.load_lyrics_for_track(track.id, track_key, cx);
+        track_key
     }
 
     fn handle_track_load_error(
@@ -157,6 +181,9 @@ impl TimbreApp {
             .take_next_playback_fallback(failed_id)
         {
             self.action_play_tracks(vec![next_source], 0, false, cx);
+            return;
+        }
+        if self.recover_load_failure(err, cx) {
             return;
         }
         let _ = self.host.stop();

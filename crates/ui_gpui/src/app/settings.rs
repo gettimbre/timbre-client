@@ -3,14 +3,14 @@
 
 use crate::app::TimbreApp;
 use crate::app::ellipsis::EllipsisExt;
+pub(super) use crate::app::settings_parts::{section_label, segment_item, segmented_track};
 use crate::app::widgets::{borderless_icon_button, popover_shadow};
 use crate::icons::{Icon, icon};
 use crate::scale::px;
 use crate::smooth_scroll::smooth_scroll_div;
 use crate::theme::ThemeTokens;
 use gpui::{
-    AnyElement, BoxShadow, Context, ElementId, FontWeight, MouseButton, SharedString, div, hsla,
-    point, prelude::*,
+    AnyElement, Context, ElementId, FontWeight, MouseButton, SharedString, div, hsla, prelude::*,
 };
 use timbre_client_kernel::{ReplayGainMode, ThemeMode};
 
@@ -28,13 +28,6 @@ impl TimbreApp {
         tokens: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let appearance_row = self.render_appearance_row(tokens, cx);
-        let rg_row = self.render_replay_gain_row(tokens, cx);
-        let motion_row = self.render_motion_row(tokens, cx);
-        let autoplay = self.render_autoplay_section(tokens, cx);
-        let dev_list = self.render_output_device_list(tokens, cx);
-        let updates = self.render_updates_section(tokens, cx);
-
         let border_col = if self.state.theme == ThemeMode::Light {
             tokens.surface_line
         } else {
@@ -43,22 +36,23 @@ impl TimbreApp {
         let card = div()
             .id("settings-popover")
             .occlude()
-            .absolute()
-            .bottom(px(128.0))
-            .left(px(16.0))
-            .w(px(356.0))
-            .p(px(18.0))
+            .w_full()
+            .max_h_full()
+            .pt(px(18.0))
+            .px(px(18.0))
             .rounded(px(12.0))
             .border_1()
             .border_color(border_col)
             .bg(tokens.pane_popover)
             .shadow(popover_shadow(self.state.theme))
+            .overflow_hidden()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .flex()
             .flex_col()
             .gap(px(14.0))
             .child(
                 div()
+                    .flex_shrink_0()
                     .flex()
                     .items_center()
                     .justify_between()
@@ -78,38 +72,23 @@ impl TimbreApp {
             )
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.0))
-                    .child(section_label("Appearance", tokens))
-                    .child(appearance_row),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.0))
-                    .child(section_label("ReplayGain", tokens))
-                    .child(rg_row),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.0))
-                    .child(section_label("Motion", tokens))
-                    .child(motion_row),
-            )
-            .child(autoplay)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.0))
-                    .child(section_label("Output device", tokens))
-                    .child(dev_list),
-            )
-            .child(updates);
+                    .id("settings-sections")
+                    .min_h(px(0.0))
+                    .overflow_y_scroll()
+                    .child(self.render_settings_sections(tokens, cx)),
+            );
+        // Bounded by the window, so a long list scrolls instead of leaving
+        // through the top edge.
+        let card = div()
+            .absolute()
+            .top(px(48.0))
+            .bottom(px(128.0))
+            .left(px(16.0))
+            .w(px(356.0))
+            .flex()
+            .flex_col()
+            .justify_end()
+            .child(card);
 
         div()
             .id("settings-backdrop")
@@ -124,6 +103,28 @@ impl TimbreApp {
                 }),
             )
             .child(card)
+    }
+
+    fn render_settings_sections(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> gpui::Div {
+        let appearance_row = self.render_appearance_row(tokens, cx);
+        let rg_row = self.render_replay_gain_row(tokens, cx);
+        let motion_row = self.render_motion_row(tokens, cx);
+        let autoplay = self.render_autoplay_section(tokens, cx);
+        let dev_list = self.render_output_device_list(tokens, cx);
+        let updates = self.render_updates_section(tokens, cx);
+        let diagnostics = self.render_diagnostics_section(tokens, cx);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .pb(px(18.0))
+            .child(labeled("Appearance", appearance_row, tokens))
+            .child(labeled("ReplayGain", rg_row, tokens))
+            .child(labeled("Motion", motion_row, tokens))
+            .child(autoplay)
+            .child(labeled("Output device", dev_list, tokens))
+            .child(updates)
+            .child(diagnostics)
     }
 
     fn render_appearance_row(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
@@ -262,70 +263,13 @@ impl TimbreApp {
     }
 }
 
-pub(super) fn segmented_track(tokens: &ThemeTokens) -> gpui::Div {
+fn labeled(label: &'static str, control: AnyElement, tokens: &ThemeTokens) -> gpui::Div {
     div()
-        .w_full()
-        .p(px(2.0))
-        .rounded(px(8.0))
-        .bg(tokens.control_fill)
         .flex()
-        .items_center()
-        .gap(px(2.0))
-}
-
-pub(super) fn segment_item(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    selected: bool,
-    theme: ThemeMode,
-    tokens: &ThemeTokens,
-) -> gpui::Stateful<gpui::Div> {
-    let mut item = div()
-        .id(id)
-        .flex_1()
-        .h(px(28.0))
-        .rounded(px(6.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_xs()
-        .font_weight(if selected {
-            FontWeight::SEMIBOLD
-        } else {
-            FontWeight::MEDIUM
-        })
-        .text_color(if selected {
-            tokens.ink_primary
-        } else {
-            tokens.ink_secondary
-        })
-        .cursor_pointer()
-        .child(label.into());
-
-    if selected {
-        if theme == ThemeMode::Light {
-            item = item.bg(gpui::white()).shadow(vec![BoxShadow {
-                color: hsla(0.0, 0.0, 0.0, 0.08),
-                offset: point(px(0.0), px(1.0)),
-                blur_radius: px(2.0),
-                spread_radius: px(0.0),
-                inset: false,
-            }]);
-        } else {
-            item = item.bg(hsla(0.0, 0.0, 1.0, 0.12));
-        }
-        item
-    } else {
-        item.hover(|s| s.bg(tokens.hover_fill).text_color(tokens.ink_primary))
-    }
-}
-
-pub(super) fn section_label(title: &'static str, tokens: &ThemeTokens) -> gpui::Div {
-    div()
-        .text_size(px(12.0))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(tokens.ink_secondary)
-        .child(title)
+        .flex_col()
+        .gap(px(6.0))
+        .child(section_label(label, tokens))
+        .child(control)
 }
 
 fn format_sample_rate_khz(hz: u32) -> String {

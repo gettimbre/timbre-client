@@ -2,6 +2,7 @@
 
 pub mod autoplay;
 pub mod catalog;
+mod failure;
 mod format;
 pub mod format_meta;
 mod helpers;
@@ -31,13 +32,10 @@ pub use substates::{ConnectionState, PendingTlsPrompt, PlaybackUiState, Recovery
 
 use crate::app::hero_flight::HeroFlightState;
 use crate::app::motion::{MotionSlot, STAGE_ALBUM_BACK_OMEGA};
-use crate::host::derive_server_id;
-use timbre_client_core::{
-    RecoveryContext, RecoveryRouter, RecoverySurface, RightTab, ToastRecovery,
-};
+use timbre_client_core::{RightTab, ToastRecovery};
 use timbre_client_kernel::{
-    AlbumDetail, AlbumId, ArtistDetail, ArtistId, ClientFailure, Folder, FolderId, PlaybackState,
-    Playlist, PlaylistId, SphereMode, ThemeMode, TlsMismatch, Track,
+    AlbumDetail, AlbumId, ArtistDetail, ArtistId, Folder, FolderId, PlaybackState, Playlist,
+    PlaylistId, SphereMode, ThemeMode, Track,
 };
 
 /// Complete mutable UI state of the desktop shell (separated from GPUI handles).
@@ -53,6 +51,8 @@ pub struct AppViewState {
     pub theme: ThemeMode,
     /// Whether reduced-motion mode is enabled (snaps rails, freezes ambient/sphere drift).
     pub reduce_motion: bool,
+    /// Consent to automatic problem reports; `None` until the user answered.
+    pub auto_report: Option<bool>,
     /// Single authoritative active route for the main content stage.
     pub route: Route,
     /// Bounded navigation back stack (capped at 32 routes).
@@ -117,6 +117,7 @@ impl Default for AppViewState {
             session_epoch: 0,
             theme: ThemeMode::Mono,
             reduce_motion: false,
+            auto_report: None,
             route: Route::default(),
             nav_back: Vec::new(),
             sidebar_open: true,
@@ -299,6 +300,7 @@ impl AppViewState {
             session_epoch: next_epoch,
             theme,
             reduce_motion,
+            auto_report: self.auto_report,
             catalog: CatalogState {
                 suggested_seed,
                 ..CatalogState::default()
@@ -316,84 +318,5 @@ impl AppViewState {
             ..Self::default()
         };
         self.sources.remote.autoplay.enabled = autoplay_enabled;
-    }
-
-    /// Route a [`ClientFailure`] into the appropriate recovery surface
-    /// (`full_page`, `toast`, `folder_banner`, or `tls_prompt`).
-    pub fn apply_failure(&mut self, failure: &ClientFailure, fallback_url: &str) {
-        let downloaded_tracks = if self.catalog.offline_track_ids.is_empty() {
-            self.connection.recovery_offline_count
-        } else {
-            self.catalog.offline_track_ids.len()
-        };
-        let tls = failure.tls_mismatch.as_ref();
-        let ctx = RecoveryContext {
-            downloaded_tracks,
-            in_search: self.route == Route::Search,
-            tls_fingerprint: tls.map(|m| m.observed_sha256.clone()),
-            tls_cert_rotated: tls.is_some_and(|m| m.previous_sha256.is_some()),
-        };
-        match RecoveryRouter::route(failure, &ctx) {
-            RecoverySurface::FullPage(full) => {
-                self.expand_open = false;
-                self.expand_mounted = false;
-                self.expand_bar_dark = false;
-                self.expand_controls_dark = false;
-                self.hero_flight = None;
-                self.stage_motion.clear();
-                self.search_motion.clear();
-                self.settings_open = false;
-                self.needs_root_focus = true;
-                self.recovery.full_page = Some(full);
-            }
-            RecoverySurface::Toast(toast) => {
-                self.show_toast(toast);
-            }
-            RecoverySurface::Banner(banner) => {
-                if self.route != Route::Folders {
-                    self.show_toast(ToastRecovery {
-                        sphere_mode: banner.sphere_mode,
-                        title: "Library scan issue".to_owned(),
-                        detail: banner.message.clone(),
-                        actions: banner.actions.clone(),
-                    });
-                }
-                self.recovery.folder_banner = Some(banner);
-            }
-            RecoverySurface::TlsDialog(dialog) => {
-                let server_id = self
-                    .connection
-                    .connected_server
-                    .as_ref()
-                    .map(|s| s.server_id.clone())
-                    .or_else(|| self.connection.recovery_server_id.clone())
-                    .unwrap_or_else(|| derive_server_id(fallback_url));
-                let base_url = self
-                    .connection
-                    .connected_server
-                    .as_ref()
-                    .map_or_else(|| fallback_url.to_owned(), |s| s.base_url.clone());
-                let mismatch = failure.tls_mismatch.clone().unwrap_or(TlsMismatch {
-                    host_port: base_url.clone(),
-                    observed_sha256: dialog.fingerprint_sha256.clone(),
-                    previous_sha256: None,
-                });
-                let retry_saved_server = self
-                    .connection
-                    .connected_server
-                    .as_ref()
-                    .map(|s| s.server_id.clone())
-                    .or_else(|| self.connection.recovery_server_id.clone());
-                self.needs_root_focus = true;
-                self.recovery.tls_prompt = Some(PendingTlsPrompt {
-                    server_id,
-                    base_url,
-                    mismatch,
-                    dialog,
-                    retry_connect: true,
-                    retry_saved_server,
-                });
-            }
-        }
     }
 }

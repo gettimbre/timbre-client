@@ -9,6 +9,7 @@
 mod actions_art;
 mod actions_autoplay;
 mod actions_connect;
+mod actions_diagnostics;
 mod actions_library;
 mod actions_library_detail;
 mod actions_library_sort;
@@ -22,6 +23,7 @@ mod actions_provider_writes;
 mod actions_queue;
 mod actions_recovery;
 mod actions_remote;
+mod actions_resilience;
 mod actions_sources;
 mod actions_sources_auth;
 mod actions_sources_auth_flow;
@@ -50,6 +52,7 @@ mod ellipsis;
 mod expand;
 mod expand_sheet;
 mod favorites;
+mod focus_scale;
 mod folders;
 mod hero_flight;
 mod init;
@@ -80,6 +83,8 @@ pub mod search_results;
 mod search_suggest;
 mod settings;
 mod settings_autoplay;
+mod settings_diagnostics;
+mod settings_parts;
 mod settings_updates;
 mod shortcuts;
 mod sidebar;
@@ -191,29 +196,6 @@ pub struct TimbreApp {
 }
 
 impl TimbreApp {
-    pub(crate) fn any_text_input_focused(&self, window: &Window, cx: &Context<Self>) -> bool {
-        self.server_url_input.read(cx).is_focused(window)
-            || self.credential_input.read(cx).is_focused(window)
-            || self.search_input.read(cx).is_focused(window)
-            || self.new_playlist_input.read(cx).is_focused(window)
-            || self.provider_link_input.read(cx).is_focused(window)
-            || self
-                .setup_inputs
-                .iter()
-                .any(|(_, i)| i.read(cx).is_focused(window))
-    }
-
-    fn has_stranded_input_focus(&self, window: &Window, cx: &Context<Self>) -> bool {
-        self.state.has_stranded_input_focus(
-            self.server_url_input.read(cx).is_focused(window),
-            self.credential_input.read(cx).is_focused(window),
-            self.search_input.read(cx).is_focused(window),
-            self.new_playlist_input.read(cx).is_focused(window),
-        ) || self
-            .state
-            .has_stranded_link_input_focus(self.provider_link_input.read(cx).is_focused(window))
-    }
-
     pub(crate) fn active_song_palette(&self, cx: &Context<Self>) -> Option<SmokedPalette> {
         if self.state.theme != ThemeMode::Song {
             return None;

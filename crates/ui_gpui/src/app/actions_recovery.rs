@@ -142,6 +142,28 @@ impl TimbreApp {
         );
     }
 
+    fn play_offline(&mut self, cx: &mut Context<Self>) {
+        self.state.recovery.full_page = None;
+        self.sync_sidebar_rail(Instant::now(), cx);
+        let target_id = self
+            .state
+            .connection
+            .connected_server
+            .as_ref()
+            .map(|s| s.server_id.clone())
+            .or_else(|| self.state.connection.recovery_server_id.clone())
+            .or_else(|| {
+                self.state
+                    .connection
+                    .saved_servers
+                    .first()
+                    .map(|s| s.server_id.clone())
+            });
+        if let Some(server_id) = target_id {
+            self.action_connect_offline(server_id, cx);
+        }
+    }
+
     pub(crate) fn action_handle_recovery(
         &mut self,
         action: &RecoveryAction,
@@ -177,27 +199,7 @@ impl TimbreApp {
                     self.action_sync_now(cx);
                 }
             }
-            RecoveryAction::PlayOffline { .. } => {
-                self.state.recovery.full_page = None;
-                self.sync_sidebar_rail(Instant::now(), cx);
-                let target_id = self
-                    .state
-                    .connection
-                    .connected_server
-                    .as_ref()
-                    .map(|s| s.server_id.clone())
-                    .or_else(|| self.state.connection.recovery_server_id.clone())
-                    .or_else(|| {
-                        self.state
-                            .connection
-                            .saved_servers
-                            .first()
-                            .map(|s| s.server_id.clone())
-                    });
-                if let Some(server_id) = target_id {
-                    self.action_connect_offline(server_id, cx);
-                }
-            }
+            RecoveryAction::PlayOffline { .. } => self.play_offline(cx),
             RecoveryAction::SwitchServer | RecoveryAction::SwitchAccount => {
                 self.teardown_session(window, cx);
             }
@@ -236,6 +238,13 @@ impl TimbreApp {
                     self.navigate(Route::Folders, Some(window), cx);
                 }
             }
+            RecoveryAction::CopyLog => self.action_copy_log(cx),
+            RecoveryAction::SendReport => self.action_send_report(cx),
+            RecoveryAction::SendCrashReport => self.action_send_crashes(cx),
+            RecoveryAction::EnableAutoReport => {
+                self.state.clear_toast();
+                self.action_set_auto_report(true, cx);
+            }
             RecoveryAction::TrustServer => self.action_trust_tls_pin(cx),
             RecoveryAction::OpenSources => {
                 self.state.clear_toast();
@@ -264,6 +273,8 @@ impl TimbreApp {
     }
 
     pub(crate) fn route_failure(&mut self, failure: &ClientFailure, cx: &mut Context<Self>) {
+        self.log_failure_shown(failure);
+        self.state.recovery.last_incident = Some(self.incident_from(failure, None));
         if failure.recovery == RecoveryKind::ProviderAuthRequired {
             if !self.state.sources.should_show_relink_toast(Instant::now()) {
                 return;

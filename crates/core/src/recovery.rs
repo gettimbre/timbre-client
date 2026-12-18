@@ -36,6 +36,14 @@ pub enum RecoveryAction {
     TrustServer,
     /// Navigate to Sources to reconnect an external provider account.
     OpenSources,
+    /// Copy the recent log lines.
+    CopyLog,
+    /// Send a report about the shown failure.
+    SendReport,
+    /// Send saved crashes of earlier runs.
+    SendCrashReport,
+    /// Agree to automatic problem reports.
+    EnableAutoReport,
     /// Abort connecting to the untrusted server.
     Cancel,
 }
@@ -236,17 +244,7 @@ impl RecoveryRouter {
                 detail: failure.public_message.clone(),
                 actions: vec![RecoveryAction::OpenSources, RecoveryAction::Dismiss],
             }),
-            RecoveryKind::Internal => RecoverySurface::Toast(ToastRecovery {
-                sphere_mode: SphereMode::Drifting,
-                title: failure
-                    .server_code
-                    .as_deref()
-                    .and_then(source_failure_title)
-                    .unwrap_or("Action could not complete")
-                    .to_owned(),
-                detail: failure.public_message.clone(),
-                actions: vec![RecoveryAction::Dismiss],
-            }),
+            RecoveryKind::Internal => RecoverySurface::Toast(internal_toast(failure)),
         }
     }
 }
@@ -279,6 +277,29 @@ fn route_tls_dialog(failure: &ClientFailure, ctx: &RecoveryContext) -> RecoveryS
         is_rotation,
         actions: vec![RecoveryAction::TrustServer, RecoveryAction::Cancel],
     })
+}
+
+/// Toast of an internal failure; broken playback offers the log and a report.
+fn internal_toast(failure: &ClientFailure) -> ToastRecovery {
+    let title = failure
+        .server_code
+        .as_deref()
+        .and_then(source_failure_title)
+        .or_else(|| (failure.code.crate_prefix() == "audio_dsp").then_some("Playback failed"));
+    ToastRecovery {
+        sphere_mode: SphereMode::Drifting,
+        title: title.unwrap_or("Action could not complete").to_owned(),
+        detail: failure.public_message.clone(),
+        actions: if title.is_some() {
+            vec![
+                RecoveryAction::CopyLog,
+                RecoveryAction::SendReport,
+                RecoveryAction::Dismiss,
+            ]
+        } else {
+            vec![RecoveryAction::Dismiss]
+        },
+    }
 }
 
 /// Toast title for a failure behind a server that answered (a plugin, a

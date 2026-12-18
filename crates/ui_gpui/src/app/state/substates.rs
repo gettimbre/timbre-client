@@ -4,10 +4,12 @@ use crate::app::motion::MotionSlot;
 use crate::host::{SavedServer, SyncSummary};
 use std::collections::HashSet;
 use std::time::Instant;
-use timbre_client_core::{BannerRecovery, FullPageRecovery, TlsDialogRecovery, ToastRecovery};
+use timbre_client_core::{
+    BannerRecovery, FullPageRecovery, PlaybackResilience, TlsDialogRecovery, ToastRecovery,
+};
 use timbre_client_kernel::{
-    AlbumId, AudioDeviceInfo, AuthMode, Capabilities, PlaybackState, PlaylistId, ScanStatus,
-    ServerId, TlsMismatch,
+    AlbumId, AudioDeviceInfo, AuthMode, Capabilities, PlaybackIncident, PlaybackState, PlaylistId,
+    ScanStatus, ServerId, TlsMismatch,
 };
 
 /// Pending TLS certificate verification dialog state.
@@ -169,6 +171,19 @@ pub struct PlaybackUiState {
     pub art_notify_pending: bool,
     /// `(track_key, label)` of the server-reported fallback source of the active track.
     pub playback_source: Option<(u64, String)>,
+    /// How the active stream was opened, and its retry budget.
+    pub stream: StreamUiState,
+}
+
+/// How the active stream was opened, and the retries left for it.
+#[derive(Debug, Default)]
+pub struct StreamUiState {
+    /// Retry and auto-skip budget of broken streams.
+    pub resilience: PlaybackResilience,
+    /// Offset the active stream was opened at.
+    pub start_ms: u64,
+    /// Opened by the player and not by a user action.
+    pub auto_advance: bool,
 }
 
 impl Default for PlaybackUiState {
@@ -194,6 +209,7 @@ impl Default for PlaybackUiState {
             device_switch_seq: 0,
             art_notify_pending: false,
             playback_source: None,
+            stream: StreamUiState::default(),
         }
     }
 }
@@ -211,6 +227,12 @@ pub struct RecoveryUiState {
     pub folder_banner: Option<BannerRecovery>,
     /// Focused TLS certificate trust dialog.
     pub tls_prompt: Option<PendingTlsPrompt>,
+    /// Facts behind the toast on screen, for its `Report` button.
+    pub last_incident: Option<PlaybackIncident>,
+    /// `Copy Diagnostics` is collecting.
+    pub collecting_diagnostics: bool,
+    /// Result line of the last diagnostics action.
+    pub diagnostics_note: Option<String>,
 }
 
 /// Collection of smooth-scroll states owned by `TimbreApp`.

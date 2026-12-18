@@ -34,6 +34,10 @@ fn action_label(action: &RecoveryAction) -> String {
         RecoveryAction::RetryScan => "Retry scan".to_owned(),
         RecoveryAction::TrustServer => "Trust this server".to_owned(),
         RecoveryAction::OpenSources => "Open Sources".to_owned(),
+        RecoveryAction::CopyLog => "Copy log".to_owned(),
+        RecoveryAction::SendReport => "Report".to_owned(),
+        RecoveryAction::SendCrashReport => "Send report".to_owned(),
+        RecoveryAction::EnableAutoReport => "Always send".to_owned(),
         RecoveryAction::Cancel => "Cancel".to_owned(),
     }
 }
@@ -53,6 +57,10 @@ fn action_icon(action: &RecoveryAction) -> Option<Icon> {
         | RecoveryAction::BackToAlbums
         | RecoveryAction::ClearSearch
         | RecoveryAction::Dismiss
+        | RecoveryAction::CopyLog
+        | RecoveryAction::SendReport
+        | RecoveryAction::SendCrashReport
+        | RecoveryAction::EnableAutoReport
         | RecoveryAction::Cancel => None,
     }
 }
@@ -153,7 +161,8 @@ impl TimbreApp {
                     })),
                 );
             } else {
-                let btn = recovery_action_button(("rec-toast", idx), action, idx == 0, tokens)
+                let primary = idx == 0 && *action != RecoveryAction::CopyLog;
+                let btn = recovery_action_button(("rec-toast", idx), action, primary, tokens)
                     .h(px(30.0))
                     .px(px(12.0));
                 actions = actions.child(btn.on_click(cx.listener(move |this, _, window, cx| {

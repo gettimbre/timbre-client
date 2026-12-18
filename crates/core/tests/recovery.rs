@@ -317,6 +317,8 @@ fn plugin_failures_toast_the_real_cause_instead_of_relink_or_outage() {
             RecoverySurface::Toast(toast) => {
                 assert_eq!(toast.title, title);
                 assert_eq!(toast.detail, "The source did not answer in time.");
+                assert!(toast.actions.contains(&RecoveryAction::CopyLog));
+                assert!(toast.actions.contains(&RecoveryAction::SendReport));
                 assert!(!toast.actions.contains(&RecoveryAction::OpenSources));
             }
             other => panic!("expected a source toast for {code}, got {other:?}"),

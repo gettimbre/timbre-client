@@ -213,7 +213,7 @@ impl TimbreApp {
         cx.notify();
     }
 
-    fn collect_ui_prefs(&self) -> UiPrefs {
+    pub(crate) fn collect_ui_prefs(&self) -> UiPrefs {
         let pos_ms = if self.state.playback.loading_track_key.is_some() {
             self.state.playback.elapsed_secs.saturating_mul(1_000)
         } else {
@@ -236,6 +236,7 @@ impl TimbreApp {
         );
         session.reduce_motion = self.state.reduce_motion;
         session.autoplay_enabled = self.state.sources.remote.autoplay.enabled;
+        session.auto_report = self.state.auto_report;
         UiPrefs {
             servers: self.state.connection.saved_servers.clone(),
             last_server_id: server_id,

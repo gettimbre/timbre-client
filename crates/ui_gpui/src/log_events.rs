@@ -19,3 +19,7 @@ pub const SIGN_IN_FAILED: LogEvent = LogEvent::new("ui.sign_in_failed");
 pub const RECOVERY_ACTION: LogEvent = LogEvent::new("ui.recovery_action");
 /// Playback transitioned into or out of Opus 160 stall fallback.
 pub const STREAM_FALLBACK_STATE: LogEvent = LogEvent::new("ui.stream_fallback_state");
+/// A stream failed to start or broke while playing.
+pub const PLAYBACK_ERROR: LogEvent = LogEvent::new("ui.playback_error");
+/// A failure reached a recovery surface.
+pub const FAILURE_SHOWN: LogEvent = LogEvent::new("ui.failure_shown");

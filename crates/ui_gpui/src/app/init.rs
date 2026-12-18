@@ -152,6 +152,7 @@ fn build_initial_state(ui_prefs: &UiPrefs) -> AppViewState {
     let mut state = AppViewState {
         theme: ui_prefs.session.theme,
         reduce_motion: ui_prefs.session.reduce_motion,
+        auto_report: ui_prefs.session.auto_report,
         sidebar_open: ui_prefs.session.sidebar_open,
         right_drawer_open: ui_prefs.session.right_drawer_open,
         right_tab: ui_prefs.session.right_tab,

@@ -20,6 +20,8 @@ mod lyrics_fixtures;
 mod lyrics_hwnd_test;
 mod lyrics_input;
 pub mod lyrics_paint;
+#[cfg(test)]
+mod player_recovery_test;
 #[cfg(all(test, feature = "spike"))]
 mod rail_isolation_test;
 pub mod scale;

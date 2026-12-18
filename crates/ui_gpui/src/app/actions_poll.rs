@@ -6,9 +6,7 @@ use crate::app::art_cache::ArtSize;
 use gpui::Context;
 use std::sync::Arc;
 use std::time::Duration;
-use timbre_client_kernel::{
-    AudioEvent, ClientFailure, ClockSnapshot, Fallible, PlaybackState, RecoveryKind, Track, TrackId,
-};
+use timbre_client_kernel::{AudioEvent, ClockSnapshot, Fallible, PlaybackState, Track, TrackId};
 
 const SCAN_POLL_INTERVAL_TICKS: u8 = 10;
 
@@ -16,6 +14,7 @@ impl TimbreApp {
     pub(crate) fn poll_audio_tick(&mut self, cx: &mut Context<Self>) {
         let events = self.host.drain_audio_events();
         let snap = self.host.clock().snapshot();
+        self.host.note_screen(self.state.screen_name());
         let mut dirty = self.process_audio_events(&events, snap, cx);
         if !events.is_empty() {
             dirty |= self.refresh_playback_source();
@@ -83,6 +82,16 @@ impl TimbreApp {
                 snap.state == PlaybackState::Playing,
             ) {
                 self.submit_scrobble_bg(track_id, cx);
+            }
+
+            if snap.state == PlaybackState::Playing
+                && let Some(track) = self.playback.active_track()
+            {
+                self.state
+                    .playback
+                    .stream
+                    .resilience
+                    .on_progress(&track.id, snap.position_ms);
             }
 
             if snap.state == PlaybackState::Playing
@@ -187,20 +196,7 @@ impl TimbreApp {
                     track_key, code, ..
                 } => {
                     if track_key == self.playback.active_track_key() {
-                        let _ = self.host.stop();
-                        self.state.playback.loading_track_key = None;
-                        self.state.playback.engine_has_track = false;
-                        self.state.playback.pending_toggle = None;
-                        self.state.playback.pending_seek = None;
-                        self.state.playback.playback_state = PlaybackState::Stopped;
-                        self.scrubber
-                            .update(cx, |v, cx| v.set_pending_position_ms(None, cx));
-                        let failure = ClientFailure::new(
-                            code,
-                            RecoveryKind::Internal,
-                            "Playback encountered a stream decoding error.",
-                        );
-                        self.route_failure(&failure, cx);
+                        self.on_decoder_error(code, snap, cx);
                         dirty = true;
                     }
                 }
@@ -267,6 +263,8 @@ impl TimbreApp {
         self.state.playback.fallback_in_flight_key = None;
         self.state.clear_toast();
         self.state.playback.elapsed_secs = 0;
+        self.state.playback.stream.start_ms = 0;
+        self.state.playback.stream.auto_advance = true;
         self.state.playback.playback_state = PlaybackState::Playing;
 
         // Clear previous track lyrics synchronously before async fetch starts.

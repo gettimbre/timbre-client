@@ -24,6 +24,8 @@ pub(crate) struct SourcesTestHost {
     pub(crate) list_calls: AtomicUsize,
     pub(crate) sync_calls: AtomicUsize,
     pub(crate) return_empty_list: AtomicBool,
+    /// `(track id, start_ms)` of every stream the app opened.
+    pub(crate) opened: Mutex<Vec<(String, u64)>>,
 }
 
 impl SourcesTestHost {
@@ -35,6 +37,7 @@ impl SourcesTestHost {
             list_calls: AtomicUsize::new(0),
             sync_calls: AtomicUsize::new(0),
             return_empty_list: AtomicBool::new(false),
+            opened: Mutex::new(Vec::new()),
         }
     }
 
@@ -325,7 +328,9 @@ impl AppHost for SourcesTestHost {
     }
     fn claim_track_key(&self, _: u64) {}
     fn notify_gapless_promoted(&self, _: u64) {}
-    fn play_track(&self, _: &Track, _: u64, _: u64) -> Fallible<PlayTrackOutcome> {
+    fn play_track(&self, track: &Track, _: u64, start_ms: u64) -> Fallible<PlayTrackOutcome> {
+        let mut opened = self.opened.lock().expect("lock");
+        opened.push((track.id.as_str().to_owned(), start_ms));
         Ok(PlayTrackOutcome::Superseded)
     }
     fn preload_next(&self, _: &Track, _: u64, _: u64) -> Fallible {
