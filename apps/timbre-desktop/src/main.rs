@@ -23,6 +23,8 @@ mod logger;
 mod playback_gate;
 mod prefs;
 mod provider_sync;
+mod provider_sync_flight;
+mod provider_sync_pass;
 mod range_source;
 mod stream_fault;
 

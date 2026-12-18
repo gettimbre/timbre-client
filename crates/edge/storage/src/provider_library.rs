@@ -218,7 +218,8 @@ impl SqliteStorage {
         Ok(out)
     }
 
-    /// Persist `ok` mix sections; non-`ok` sections leave stored rows untouched.
+    /// Persist `ok` mix sections. A failed section leaves its stored row
+    /// untouched, unless it failed because the account is gone.
     ///
     /// # Errors
     /// Returns a storage error when encoding or writing fails.
@@ -235,6 +236,13 @@ impl SqliteStorage {
             .map_err(|err| db_err("starting mix_sections tx", &err))?;
         let ts = i64::try_from(fetched_at_ms).unwrap_or(i64::MAX);
         for (idx, section) in sections.iter().enumerate() {
+            if section.is_unlinked() {
+                tx.execute(
+                    "DELETE FROM mix_sections WHERE provider = ?1",
+                    params![section.provider],
+                )
+                .map_err(|err| db_err("deleting unlinked mix_sections row", &err))?;
+            }
             if section.state != MixSectionState::Ok {
                 continue;
             }
@@ -296,33 +304,36 @@ impl SqliteStorage {
         })
     }
 
-    /// Delete every cached library and mix row belonging to `provider`.
+    /// Delete every cached library and mix row belonging to `provider` and
+    /// tell whether there were any.
     ///
     /// # Errors
     /// Returns a storage error when the transaction fails.
-    pub fn delete_provider_data(&self, server: &ServerId, provider: &str) -> Fallible {
+    pub fn delete_provider_data(&self, server: &ServerId, provider: &str) -> Fallible<bool> {
         let profile = self.profile(server)?;
         let mut conn = profile.lock_conn();
         let tx = conn
             .transaction()
             .map_err(|err| db_err("starting provider unlink cleanup tx", &err))?;
-        tx.execute(
-            "DELETE FROM provider_library WHERE provider = ?1",
-            params![provider],
-        )
-        .map_err(|err| db_err("deleting provider_library rows", &err))?;
+        let items = tx
+            .execute(
+                "DELETE FROM provider_library WHERE provider = ?1",
+                params![provider],
+            )
+            .map_err(|err| db_err("deleting provider_library rows", &err))?;
         tx.execute(
             "DELETE FROM provider_library_state WHERE provider = ?1",
             params![provider],
         )
         .map_err(|err| db_err("deleting provider_library_state rows", &err))?;
-        tx.execute(
-            "DELETE FROM mix_sections WHERE provider = ?1",
-            params![provider],
-        )
-        .map_err(|err| db_err("deleting mix_sections rows", &err))?;
+        let mixes = tx
+            .execute(
+                "DELETE FROM mix_sections WHERE provider = ?1",
+                params![provider],
+            )
+            .map_err(|err| db_err("deleting mix_sections rows", &err))?;
         tx.commit()
             .map_err(|err| db_err("committing provider unlink cleanup tx", &err))?;
-        Ok(())
+        Ok(items > 0 || mixes > 0)
     }
 }

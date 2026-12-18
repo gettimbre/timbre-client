@@ -79,7 +79,7 @@ impl ProviderHost for DesktopHost {
     ) -> Fallible<ProviderStatus> {
         let (_, backend) = self.require_online_backend()?;
         let status = backend.complete_provider_link(provider, completion)?;
-        self.spawn_single_provider_library_sync(status.clone());
+        self.spawn_single_provider_library_sync(&status);
         Ok(status)
     }
 
@@ -125,7 +125,7 @@ impl ProviderHost for DesktopHost {
         let (_, backend) = self.require_online_backend()?;
         let poll = backend.poll_provider_auth(provider, completion)?;
         if let LinkPoll::Linked(status) = &poll {
-            self.spawn_single_provider_library_sync((**status).clone());
+            self.spawn_single_provider_library_sync(status);
         }
         Ok(poll)
     }
@@ -133,7 +133,9 @@ impl ProviderHost for DesktopHost {
     fn unlink_provider(&self, provider: &str) -> Fallible {
         let (server_id, backend) = self.require_online_backend()?;
         backend.unlink_provider(provider)?;
+        self.library_syncs.cancel(&server_id, provider);
         let _ = self.storage.delete_provider_data(&server_id, provider);
+        self.library_syncs.rows_changed();
         Ok(())
     }
 
@@ -196,6 +198,10 @@ impl ProviderHost for DesktopHost {
     fn library_items(&self, kind: ProviderCollectionKind) -> Fallible<Vec<ProviderItem>> {
         let server_id = self.active_server_id()?;
         self.storage.list_provider_library_items(&server_id, kind)
+    }
+
+    fn library_revision(&self) -> u64 {
+        self.library_syncs.revision()
     }
 
     fn stored_mixes(&self) -> Fallible<CachedMixFeed> {

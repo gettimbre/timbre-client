@@ -19,6 +19,8 @@ pub(crate) mod failures {
     pub(crate) const ITEM_NOT_FOUND: FailureCode = FailureCode::new("desktop.item_not_found");
     /// Server answered in a shape the request cannot produce.
     pub(crate) const UNEXPECTED_REPLY: FailureCode = FailureCode::new("desktop.unexpected_reply");
+    /// A provider library pass ended before its last page.
+    pub(crate) const SYNC_INCOMPLETE: FailureCode = FailureCode::new("desktop.sync_incomplete");
     /// Spawning a background desktop host worker thread failed.
     pub(crate) const WORKER_SPAWN_FAILED: FailureCode =
         FailureCode::new("desktop.worker_spawn_failed");
@@ -72,6 +74,17 @@ pub(crate) mod failures {
                 UNEXPECTED_REPLY,
                 RecoveryKind::Internal,
                 "The server sent an unexpected reply.",
+            )
+            .with_detail(detail),
+        )
+    }
+
+    pub(crate) fn sync_incomplete(detail: &str) -> Box<ClientFailure> {
+        Box::new(
+            ClientFailure::new(
+                SYNC_INCOMPLETE,
+                RecoveryKind::Internal,
+                "The source library could not be read to the end.",
             )
             .with_detail(detail),
         )

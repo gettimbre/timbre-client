@@ -58,6 +58,7 @@ pub(crate) struct DesktopHost {
     pub(crate) prefs_unreadable: AtomicBool,
     pub(crate) shutdown_done: AtomicBool,
     pub(crate) last_provider_sync_ms: AtomicU64,
+    pub(crate) library_syncs: Arc<crate::provider_sync_flight::LibrarySyncs>,
     pub(crate) mpris: timbre_edge_mpris::MprisService,
     pub(crate) updater: crate::host_updates::DesktopUpdater,
     pub(crate) local_server: Arc<LocalServerManager>,
@@ -191,6 +192,7 @@ impl DesktopHost {
             prefs_unreadable: AtomicBool::new(prefs_unreadable),
             shutdown_done: AtomicBool::new(false),
             last_provider_sync_ms: AtomicU64::new(0),
+            library_syncs: Arc::default(),
             mpris,
             updater: crate::host_updates::DesktopUpdater::new(data_dir, Arc::clone(&logger)),
             local_server: Arc::new(LocalServerManager::new(

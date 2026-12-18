@@ -268,7 +268,8 @@ fn mix_sections_replace_only_ok_and_unlink_clears_single_provider() {
     assert_eq!(feed.oldest_fetched_at_ms, Some(1000));
 
     // Unlink yandex: tidal rows stay untouched.
-    storage.delete_provider_data(&server, "yandex").unwrap();
+    assert!(storage.delete_provider_data(&server, "yandex").unwrap());
+    assert!(!storage.delete_provider_data(&server, "yandex").unwrap());
     let albums = storage
         .list_provider_library_items(&server, ProviderCollectionKind::SavedAlbums)
         .unwrap();
@@ -277,6 +278,23 @@ fn mix_sections_replace_only_ok_and_unlink_clears_single_provider() {
     let feed = storage.load_mix_sections(&server).unwrap();
     assert_eq!(feed.sections.len(), 1);
     assert_eq!(feed.sections[0].provider, "tidal");
+
+    // Unlinked on another device: the feed says so and the stored row goes.
+    storage
+        .store_mix_sections(
+            &server,
+            &[MixSection {
+                provider: "tidal".to_owned(),
+                provider_name: "TIDAL".to_owned(),
+                state: MixSectionState::Failed,
+                error: Some("account_not_linked".to_owned()),
+                mixes: Vec::new(),
+            }],
+            3000,
+        )
+        .unwrap();
+    let feed = storage.load_mix_sections(&server).unwrap();
+    assert_eq!(feed.sections.len(), 0);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
