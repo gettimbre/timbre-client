@@ -186,7 +186,7 @@ Sec-WebSocket-Version: 13\r\n\r\n"
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::WsClient;
     use std::io::{self, Read, Write};
     use std::net::{TcpListener, TcpStream};
@@ -202,7 +202,7 @@ mod tests {
         (WsClient::over(client).unwrap(), server)
     }
 
-    fn frame(fin: bool, opcode: u8, payload: &[u8]) -> Vec<u8> {
+    pub(crate) fn frame(fin: bool, opcode: u8, payload: &[u8]) -> Vec<u8> {
         let mut out = vec![if fin { 0x80 | opcode } else { opcode }];
         match payload.len() {
             n if n < 126 => out.push(u8::try_from(n).unwrap()),
@@ -219,7 +219,7 @@ mod tests {
         out
     }
 
-    fn read_client_frame(server: &mut TcpStream) -> (u8, Vec<u8>) {
+    pub(crate) fn read_client_frame(server: &mut TcpStream) -> (u8, Vec<u8>) {
         let mut head = [0_u8; 2];
         server.read_exact(&mut head).unwrap();
         assert_eq!(head[1] & 0x80, 0x80, "client frames are masked");

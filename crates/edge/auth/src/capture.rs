@@ -84,6 +84,19 @@ pub fn domain_matches(cookie_domain: &str, hint_domain: &str) -> bool {
     c == h || c.ends_with(&format!(".{h}")) || h.ends_with(&format!(".{c}"))
 }
 
+/// Other names a site uses for the cookie `name`.
+fn cookie_aliases(name: &str) -> &'static [&'static str] {
+    match name {
+        "media-user-token" => &["music-user-token"],
+        _ => &[],
+    }
+}
+
+fn find_named<'a>(cookies: &[&'a Cookie], name: &str) -> Option<&'a Cookie> {
+    let by_name = |wanted: &str| cookies.iter().copied().find(|c| c.name == wanted);
+    by_name(name).or_else(|| cookie_aliases(name).iter().find_map(|alias| by_name(alias)))
+}
+
 /// Captured secret for cookie-based hints, once the login produced it.
 ///
 /// `CookieValue` yields the bare value of the first named cookie that is set,
@@ -98,18 +111,17 @@ pub fn evaluate_cookies(hint: &BrowserSessionHint, cookies: &[Cookie]) -> Option
         .filter(|c| !c.value.is_empty() && domain_matches(&c.domain, &hint.cookie_domain))
         .collect();
     match hint.capture_kind {
-        CaptureKind::CookieValue => hint.cookie_names.iter().find_map(|name| {
-            scoped
-                .iter()
-                .find(|c| &c.name == name)
-                .map(|c| Secret::new(c.value.clone()))
-        }),
+        CaptureKind::CookieValue => hint
+            .cookie_names
+            .iter()
+            .find_map(|name| find_named(&scoped, name))
+            .map(|c| Secret::new(c.value.clone())),
         CaptureKind::CookieHeader => {
             if hint.cookie_names.is_empty()
                 || !hint
                     .cookie_names
                     .iter()
-                    .all(|name| scoped.iter().any(|c| &c.name == name))
+                    .all(|name| find_named(&scoped, name).is_some())
             {
                 return None;
             }

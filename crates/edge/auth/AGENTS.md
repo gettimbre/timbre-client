@@ -21,6 +21,9 @@ DevTools protocol.
   request, checks `state` before accepting a `code`, and never logs the code.
 - Every blocking wait polls a caller-owned cancel flag at least every 100 ms
   and stops at its deadline; nothing here ever blocks the UI thread.
+- The window counts as open while the DevTools socket answers and lists a page.
+  The launched process says nothing: `msedge.exe` can hand over and exit.
+- `Browser.close` is sent on every outcome, cancel included.
 - The capture window runs in a fresh temporary profile that is deleted after
   the window closes; the DevTools port is loopback-only and lives only as long
   as that window. Captured values are returned to the caller and never logged.
