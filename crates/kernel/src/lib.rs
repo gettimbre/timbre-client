@@ -10,6 +10,7 @@ pub mod log;
 pub mod model;
 pub mod model_audio;
 pub mod model_browse;
+pub mod model_diagnostics;
 pub mod model_federation;
 pub mod model_media;
 pub mod model_outbox;
@@ -17,6 +18,8 @@ pub mod model_sync;
 pub mod model_updates;
 mod names;
 pub mod ports;
+pub mod redact;
+mod redact_places;
 pub mod search;
 pub mod secret;
 pub mod server_code;
@@ -42,6 +45,7 @@ pub use model_browse::{
     LibraryRoot, NowPlayingReport, Page, PageQuery, PatchField, PlaylistCreate, PlaylistUpdate,
     SaveBookmark, SavePlayQueue, ScrobbleReport, SearchQuery, SearchResults,
 };
+pub use model_diagnostics::{PlaybackIncident, ReportOutcome};
 pub use model_federation::{
     AudioFormat, AuthHint, AutoRadioBatch, AutoRadioRequest, AutoRadioTrack, BrowserSessionHint,
     CaptureKind, ConfigField, ConfigRequirement, ConfigUpdate, Delivery, EntityAlias, EntityKind,
@@ -72,6 +76,7 @@ pub use ports::{
     AudioDsp, Backend, CacheStore, ClientMediaCaps, CredentialStore, ProviderCatalog,
     ProviderSetupPort, TofuPinStore,
 };
+pub use redact::{REDACTED_VALUE, Redactor, is_sensitive_key, redact_text};
 pub use search::{SearchEntry, fold_text};
 pub use secret::{REDACTED, Secret};
 pub use server_code::ServerFailure;

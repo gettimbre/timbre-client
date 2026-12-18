@@ -24,6 +24,8 @@ enums/palettes, and Tier-1 port traits (`Backend` with its `ProviderCatalog` sup
 - `SyncCursor::encode` and `SyncCursor::parse` match Timbre server's `/api/v1`
   keyset cursor wire contract verbatim.
 - `Secret<T>` always redacts `Debug`, `Display`, and `LogValue` to `"***"`.
+- `redact` masks keys, cookies, tokens, passwords, query values, e-mail
+  addresses, and home directories; logs and reports pass through it.
 - Every `FailureCode` and `LogEvent` constant declared here carries the
   `kernel.` prefix.
 - `ServerFailure::classify` is the only place a server failure code decides a
