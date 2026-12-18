@@ -143,6 +143,7 @@ impl TimbreApp {
                         app.state.sources.reset_drm_skip_budget();
                         app.state.sources.unified.clear_playback_fallbacks();
                         app.state.playback.engine_has_track = true;
+                        let _ = app.refresh_playback_source();
                         if app.state.playback.playback_state == PlaybackState::Paused {
                             app.host.pause();
                             app.state.playback.pending_toggle =

@@ -251,10 +251,10 @@ impl TimbreApp {
             if !cfg.setup.enabled {
                 p.health = ProviderHealth::Disabled;
             } else if p.health == ProviderHealth::Disabled {
-                p.health = if cfg.setup.setup_state == ProviderSetupState::Error {
-                    ProviderHealth::Failed
-                } else {
-                    ProviderHealth::Ready
+                p.health = match cfg.setup.setup_state {
+                    ProviderSetupState::Error => ProviderHealth::Failed,
+                    ProviderSetupState::Starting => ProviderHealth::Starting,
+                    _ => ProviderHealth::Ready,
                 };
             }
             p.setup = cfg.setup;

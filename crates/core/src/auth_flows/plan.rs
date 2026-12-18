@@ -18,6 +18,8 @@ pub const DEFAULT_REDIRECT_PATH: &str = "/callback";
 pub enum SetupBadge {
     /// Switched off by the operator.
     Disabled,
+    /// Enabled plugin is starting or completing its initial handshake.
+    Starting,
     /// A required setting is missing.
     NeedsSetup,
     /// Catalog works; a playback setting is missing.
@@ -39,6 +41,8 @@ impl SetupBadge {
             Self::Disabled
         } else if state == ProviderSetupState::Error {
             Self::Error
+        } else if state == ProviderSetupState::Starting {
+            Self::Starting
         } else if state == ProviderSetupState::NeedsConfig
             || !setup.missing_required_config.is_empty()
         {
@@ -56,6 +60,7 @@ impl SetupBadge {
     pub fn label(&self) -> String {
         match self {
             Self::Disabled => "Disabled".to_owned(),
+            Self::Starting => "Starting".to_owned(),
             Self::NeedsSetup => "Needs setup".to_owned(),
             Self::PlaybackKeyMissing => "Playback key missing".to_owned(),
             Self::Ready => "Ready".to_owned(),

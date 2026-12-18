@@ -19,7 +19,10 @@ use timbre_client_kernel::{ConfigField, ConfigRequirement, ProviderHealth, Provi
 pub(crate) const fn shows_health_pill(badge: &SetupBadge, health: ProviderHealth) -> bool {
     match health {
         ProviderHealth::Degraded => true,
-        ProviderHealth::Starting => !matches!(badge, SetupBadge::Ready | SetupBadge::Connected(_)),
+        ProviderHealth::Starting => !matches!(
+            badge,
+            SetupBadge::Starting | SetupBadge::Ready | SetupBadge::Connected(_)
+        ),
         _ => false,
     }
 }
@@ -37,7 +40,7 @@ pub(crate) fn setup_badge_pill(badge: &SetupBadge, tokens: &ThemeTokens) -> AnyE
     let green = hsla(0.39, 0.62, 0.48, 1.0);
     let color: Hsla = match badge {
         SetupBadge::Disabled => tokens.ink_faint,
-        SetupBadge::NeedsSetup | SetupBadge::PlaybackKeyMissing => amber,
+        SetupBadge::Starting | SetupBadge::NeedsSetup | SetupBadge::PlaybackKeyMissing => amber,
         SetupBadge::Ready | SetupBadge::Connected(_) => green,
         SetupBadge::Error => tokens.heart_active,
     };
@@ -373,8 +376,9 @@ mod tests {
     }
 
     #[test]
-    fn starting_is_hidden_once_the_source_is_usable() {
+    fn starting_is_hidden_once_the_source_is_usable_or_already_badged() {
         let starting = ProviderHealth::Starting;
+        assert!(!shows_health_pill(&SetupBadge::Starting, starting));
         assert!(!shows_health_pill(&SetupBadge::Ready, starting));
         assert!(shows_health_pill(&SetupBadge::NeedsSetup, starting));
         assert!(!shows_health_pill(

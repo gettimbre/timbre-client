@@ -10,13 +10,20 @@ type Answer = http::Response<http_body_util::Full<bytes::Bytes>>;
 fn present(method: &str, path: &str) -> Answer {
     match (method, path) {
         ("GET", "/api/v1/diagnostics/bundle") => json(StatusCode::OK, r#"{"v":1}"#.to_owned()),
-        ("POST", "/api/v1/diagnostics/reports") => empty(StatusCode::ACCEPTED, &[]),
+        ("POST", "/api/v1/diagnostics/reports") => json(
+            StatusCode::CREATED,
+            r#"{"accepted":true,"report_id":"rpt-1"}"#.to_owned(),
+        ),
         _ => not_found(),
     }
 }
 
 fn old_server(_: &str, _: &str) -> Answer {
     not_found()
+}
+
+fn forbidden(_: &str, _: &str) -> Answer {
+    empty(StatusCode::FORBIDDEN, &[])
 }
 
 fn broken(_: &str, _: &str) -> Answer {
@@ -49,6 +56,9 @@ fn an_old_server_is_reported_as_missing_and_other_failures_surface() {
     let (old, _log) = serve(old_server);
     assert_eq!(old.diagnostics_bundle().unwrap(), None);
     assert!(!old.submit_diagnostics_report("{}".to_owned()).unwrap());
+    let (denied, _log) = serve(forbidden as Route);
+    assert_eq!(denied.diagnostics_bundle().unwrap(), None);
+    assert!(!denied.submit_diagnostics_report("{}".to_owned()).unwrap());
     let (bad, _log) = serve(broken as Route);
     assert!(bad.diagnostics_bundle().is_err());
     assert!(bad.submit_diagnostics_report("{}".to_owned()).is_err());

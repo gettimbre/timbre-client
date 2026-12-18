@@ -128,7 +128,7 @@ fn record_panic(
         ],
     );
     let at = facts.at;
-    let report = ProblemReport::crash(facts, message, location, backtrace, &context.redactor);
+    let report = ProblemReport::crash(&facts, message, location, backtrace, &context.redactor);
     let _ = store_pending(crash_dir, at, &report);
 }
 

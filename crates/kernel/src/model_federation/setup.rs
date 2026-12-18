@@ -9,6 +9,8 @@ use crate::secret::Secret;
 pub enum ProviderSetupState {
     /// The operator switched the plugin off.
     Disabled,
+    /// Enabled plugin is spawning, handshaking, or restarting.
+    Starting,
     /// A required config field has no value and no default.
     NeedsConfig,
     /// The plugin runs; the caller has not linked an account.
@@ -26,6 +28,7 @@ impl ProviderSetupState {
     pub fn parse(raw: &str) -> Self {
         match raw {
             "disabled" => Self::Disabled,
+            "starting" => Self::Starting,
             "needs_config" => Self::NeedsConfig,
             "linked" => Self::Linked,
             "error" => Self::Error,

@@ -120,7 +120,7 @@ impl TimbreApp {
         }
     }
 
-    fn refresh_playback_source(&mut self) -> bool {
+    pub(crate) fn refresh_playback_source(&mut self) -> bool {
         let key = self.playback.active_track_key();
         let next = self.host.playback_source(key).map(|label| (key, label));
         if next == self.state.playback.playback_source {

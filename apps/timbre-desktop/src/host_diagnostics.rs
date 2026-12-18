@@ -265,7 +265,7 @@ impl DiagnosticsHost for DesktopHost {
     ) -> Fallible<ReportOutcome> {
         let context = &self.diagnostics.context;
         let report = ProblemReport::playback(
-            crash::summary(context.ring.tail(REPORT_LOG_LINES)),
+            &crash::summary(context.ring.tail(REPORT_LOG_LINES)),
             incident,
             &context.redactor,
         );
@@ -290,7 +290,7 @@ mod tests {
         let open = || DesktopDiagnostics::new(&dir, Arc::new(LogContext::new(&dir)));
         let crash = |at: u64| {
             let report = ProblemReport::crash(
-                Summary::default(),
+                &Summary::default(),
                 "boom",
                 "a.rs:1",
                 "bt",

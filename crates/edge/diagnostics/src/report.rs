@@ -3,55 +3,65 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use timbre_client_kernel::{PlaybackIncident, REDACTED_VALUE, Redactor, is_sensitive_key};
 
-const MAX_TEXT: usize = 2_000;
-const MAX_BACKTRACE: usize = 32_000;
-/// Log lines carried by one report.
-const MAX_LOG_LINES: usize = 120;
+const MAX_BODY_BYTES: usize = 64 * 1024;
+const MAX_SHORT_LABEL_BYTES: usize = 64;
+const MAX_OS_BYTES: usize = 32;
+const MAX_MESSAGE_BYTES: usize = 2_048;
+const MAX_STACK_BYTES: usize = 16_384;
+const MAX_CONTEXT_VAL_BYTES: usize = 512;
+const MAX_LOG_LINE_BYTES: usize = 1_024;
+/// Log lines carried by one report (matches the server `recent_logs` cap).
+const MAX_LOG_LINES: usize = 100;
+const CUT_SUFFIX: &str = " [cut]";
 
-/// What went wrong.
+/// What went wrong. Serializes directly to server `DiagnosticReportRequest::kind`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum ReportKind {
     /// The client panicked.
+    #[serde(rename = "crash")]
     Crash,
     /// A stream failed for good.
+    #[serde(rename = "playback_error")]
     Playback,
 }
 
-/// Playback facts of a report.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct PlaybackFacts {
-    track_id: String,
-    provider: String,
-    codec: String,
-    position_ms: u64,
-    duration_ms: u64,
-    http_status: Option<u16>,
-    server_code: Option<String>,
-    retries: u8,
-}
-
 /// Redacted JSON body of `POST /api/v1/diagnostics/reports`, also the content
-/// of a `pending-crash-*.json` file.
+/// of a `pending-crash-*.json` file. Field names and size caps match the server
+/// `DiagnosticReportRequest` contract (`#[serde(deny_unknown_fields)]`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProblemReport {
     kind: ReportKind,
-    occurred_at: u64,
-    client_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    app: Option<String>,
+    app_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    server_version: Option<String>,
     os: String,
-    arch: String,
-    screen: String,
-    code: String,
-    message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    location: Option<String>,
+    os_version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    backtrace: Option<String>,
+    arch: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    playback: Option<PlaybackFacts>,
-    log_tail: Vec<String>,
+    mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    error_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    error_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stack: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    context: Option<BTreeMap<String, String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recent_logs: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    client_timestamp_ms: Option<u64>,
 }
 
 /// Build facts common to every report.
@@ -73,78 +83,144 @@ fn clip(text: &str, max: usize) -> String {
     if text.len() <= max {
         return text.to_owned();
     }
-    let end = text.floor_char_boundary(max);
-    format!("{} [cut]", text.get(..end).unwrap_or(""))
+    if max <= CUT_SUFFIX.len() {
+        let end = text.floor_char_boundary(max);
+        return text.get(..end).unwrap_or("").to_owned();
+    }
+    let end = text.floor_char_boundary(max - CUT_SUFFIX.len());
+    format!("{}{CUT_SUFFIX}", text.get(..end).unwrap_or(""))
+}
+
+fn short_label(raw: &str, max: usize) -> Option<String> {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let end = trimmed.floor_char_boundary(max.min(trimmed.len()));
+    let slice = trimmed.get(..end).unwrap_or("").trim_end();
+    (!slice.is_empty()).then(|| slice.to_owned())
+}
+
+fn insert_ctx(ctx: &mut BTreeMap<String, String>, key: &str, value: &str, redactor: &Redactor) {
+    let clean = clip(&redactor.apply(value), MAX_CONTEXT_VAL_BYTES);
+    if !clean.is_empty() {
+        ctx.insert(key.to_owned(), clean);
+    }
 }
 
 impl ProblemReport {
     fn base(
         kind: ReportKind,
-        summary: Summary,
+        summary: &Summary,
         code: &str,
         message: &str,
         redactor: &Redactor,
     ) -> Self {
         let skip = summary.log_tail.len().saturating_sub(MAX_LOG_LINES);
+        let logs: Vec<String> = summary
+            .log_tail
+            .iter()
+            .skip(skip)
+            .map(|line| clip(&redactor.apply(line), MAX_LOG_LINE_BYTES))
+            .collect();
+        let mut context = BTreeMap::new();
+        insert_ctx(&mut context, "screen", &summary.screen, redactor);
+        let msg = clip(&redactor.apply(message), MAX_MESSAGE_BYTES);
         Self {
             kind,
-            occurred_at: summary.at,
-            client_version: summary.client_version,
-            os: redactor.apply(&summary.os),
-            arch: std::env::consts::ARCH.to_owned(),
-            screen: summary.screen,
-            code: redactor.apply(code),
-            message: clip(&redactor.apply(message), MAX_TEXT),
-            location: None,
-            backtrace: None,
-            playback: None,
-            log_tail: summary
-                .log_tail
-                .iter()
-                .skip(skip)
-                .map(|line| clip(&redactor.apply(line), MAX_TEXT))
-                .collect(),
+            app: Some("timbre-desktop".to_owned()),
+            app_version: short_label(&summary.client_version, MAX_SHORT_LABEL_BYTES)
+                .unwrap_or_else(|| "unknown".to_owned()),
+            server_version: None,
+            os: short_label(std::env::consts::OS, MAX_OS_BYTES)
+                .unwrap_or_else(|| "unknown".to_owned()),
+            os_version: short_label(&redactor.apply(&summary.os), MAX_SHORT_LABEL_BYTES),
+            arch: short_label(std::env::consts::ARCH, MAX_SHORT_LABEL_BYTES),
+            mode: None,
+            error_code: short_label(&redactor.apply(code), MAX_SHORT_LABEL_BYTES),
+            error_reason: None,
+            provider: None,
+            message: (!msg.is_empty()).then_some(msg),
+            stack: None,
+            context: (!context.is_empty()).then_some(context),
+            recent_logs: (!logs.is_empty()).then_some(logs),
+            client_timestamp_ms: (summary.at > 0).then(|| summary.at.saturating_mul(1_000)),
+        }
+    }
+
+    /// Keep the encoded JSON within the server's 64 KiB body cap by dropping
+    /// the oldest log lines first and shrinking the stack only if needed.
+    fn trim_to_body_budget(&mut self) {
+        while self.to_json().len() > MAX_BODY_BYTES {
+            if let Some(logs) = self.recent_logs.as_mut()
+                && !logs.is_empty()
+            {
+                logs.remove(0);
+                if logs.is_empty() {
+                    self.recent_logs = None;
+                }
+                continue;
+            }
+            if let Some(stack) = self.stack.as_mut()
+                && stack.len() > 256
+            {
+                let next_len = stack.len() / 2;
+                *stack = clip(stack, next_len);
+                continue;
+            }
+            break;
         }
     }
 
     /// Report for a panic.
     #[must_use]
     pub fn crash(
-        summary: Summary,
+        summary: &Summary,
         message: &str,
         location: &str,
         backtrace: &str,
         redactor: &Redactor,
     ) -> Self {
-        Self {
-            location: Some(redactor.apply(location)),
-            backtrace: Some(clip(&redactor.apply(backtrace), MAX_BACKTRACE)),
-            ..Self::base(ReportKind::Crash, summary, "panic", message, redactor)
-        }
+        let mut report = Self::base(ReportKind::Crash, summary, "panic", message, redactor);
+        let stack = clip(&redactor.apply(backtrace), MAX_STACK_BYTES);
+        report.stack = (!stack.is_empty()).then_some(stack);
+        let mut ctx = report.context.take().unwrap_or_default();
+        insert_ctx(&mut ctx, "location", location, redactor);
+        report.context = (!ctx.is_empty()).then_some(ctx);
+        report.trim_to_body_budget();
+        report
     }
 
     /// Report for a stream that could not be recovered.
     #[must_use]
-    pub fn playback(summary: Summary, incident: &PlaybackIncident, redactor: &Redactor) -> Self {
-        Self {
-            playback: Some(PlaybackFacts {
-                track_id: redactor.apply(&incident.track_id),
-                provider: redactor.apply(&incident.provider),
-                codec: redactor.apply(&incident.codec),
-                position_ms: incident.position_ms,
-                duration_ms: incident.duration_ms,
-                http_status: incident.http_status,
-                server_code: incident.server_code.as_deref().map(|c| redactor.apply(c)),
-                retries: incident.retries,
-            }),
-            ..Self::base(
-                ReportKind::Playback,
-                summary,
-                &incident.code,
-                &incident.message,
-                redactor,
-            )
+    pub fn playback(summary: &Summary, incident: &PlaybackIncident, redactor: &Redactor) -> Self {
+        let mut report = Self::base(
+            ReportKind::Playback,
+            summary,
+            &incident.code,
+            &incident.message,
+            redactor,
+        );
+        report.provider = short_label(&redactor.apply(&incident.provider), MAX_SHORT_LABEL_BYTES);
+        let mut ctx = report.context.take().unwrap_or_default();
+        insert_ctx(&mut ctx, "track_id", &incident.track_id, redactor);
+        insert_ctx(&mut ctx, "codec", &incident.codec, redactor);
+        ctx.insert("position_ms".to_owned(), incident.position_ms.to_string());
+        ctx.insert("duration_ms".to_owned(), incident.duration_ms.to_string());
+        if let Some(status) = incident.http_status {
+            ctx.insert("http_status".to_owned(), status.to_string());
         }
+        if let Some(code) = incident.server_code.as_deref() {
+            insert_ctx(&mut ctx, "server_code", code, redactor);
+        }
+        ctx.insert("retries".to_owned(), incident.retries.to_string());
+        report.context = (!ctx.is_empty()).then_some(ctx);
+        report.trim_to_body_budget();
+        report
     }
 
     /// Parts that make two reports the same problem.
@@ -153,11 +229,14 @@ impl ProblemReport {
         [
             match self.kind {
                 ReportKind::Crash => "crash",
-                ReportKind::Playback => "playback",
+                ReportKind::Playback => "playback_error",
             },
-            &self.code,
-            self.location.as_deref().unwrap_or(""),
-            self.playback.as_ref().map_or("", |p| p.provider.as_str()),
+            self.error_code.as_deref().unwrap_or(""),
+            self.context
+                .as_ref()
+                .and_then(|c| c.get("location"))
+                .map_or("", String::as_str),
+            self.provider.as_deref().unwrap_or(""),
         ]
     }
 
@@ -205,83 +284,5 @@ fn redact_value(value: &mut Value, redactor: &Redactor) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const SECRET: &str = "S3cr3tValue9xQ";
-
-    fn summary() -> Summary {
-        Summary {
-            client_version: "0.1.7".to_owned(),
-            os: "Windows 11".to_owned(),
-            screen: "search".to_owned(),
-            at: 1_766_000_000,
-            log_tail: vec![
-                format!("http X-Timbre-Key: {SECRET}"),
-                format!("GET https://cdn/x?sig={SECRET}"),
-            ],
-        }
-    }
-
-    #[test]
-    fn a_crash_report_carries_context_and_no_secret() {
-        let report = ProblemReport::crash(
-            summary(),
-            &format!("bad Authorization: Bearer {SECRET}"),
-            r"C:\Users\Aryn\src\app.rs:10:5",
-            &format!("0: main\n at /home/aryn/x.rs\n Cookie: media-user-token={SECRET}"),
-            &Redactor::default(),
-        );
-        let json = report.to_json();
-        for leaked in [SECRET, "Aryn", "aryn"] {
-            assert!(!json.contains(leaked), "{leaked} in {json}");
-        }
-        for kept in ["0.1.7", "Windows 11", "search", "app.rs:10:5", "\"crash\""] {
-            assert!(json.contains(kept), "{kept} missing in {json}");
-        }
-        assert_eq!(ProblemReport::from_json(&json), Some(report));
-    }
-
-    #[test]
-    fn a_playback_report_names_track_provider_codec_position_and_status() {
-        let incident = PlaybackIncident {
-            track_id: "pr~soundcloud~1".to_owned(),
-            provider: "soundcloud".to_owned(),
-            codec: "AAC 160".to_owned(),
-            position_ms: 162_000,
-            duration_ms: 401_000,
-            http_status: Some(502),
-            code: "audio_dsp.source_io".to_owned(),
-            server_code: None,
-            message: format!("token={SECRET}"),
-            retries: 2,
-        };
-        let report = ProblemReport::playback(summary(), &incident, &Redactor::default());
-        let json = report.to_json();
-        assert!(!json.contains(SECRET), "{json}");
-        for kept in ["pr~soundcloud~1", "AAC 160", "162000", "502"] {
-            assert!(json.contains(kept), "{kept} missing in {json}");
-        }
-        assert_eq!(
-            report.identity(),
-            ["playback", "audio_dsp.source_io", "", "soundcloud"]
-        );
-    }
-
-    #[test]
-    fn server_json_is_redacted_by_key_and_by_content() {
-        let raw = format!(
-            r#"{{"version":"0.1.6","linked":true,"token_present":true,
-               "plugins":[{{"id":"apple","cookies":{{"a":"{SECRET}"}},"log":"GET /x?t={SECRET}"}}]}}"#
-        );
-        let out = redact_json(&raw, &Redactor::default());
-        assert!(!out.contains(SECRET), "{out}");
-        assert!(out.contains("0.1.6") && out.contains("\"token_present\": true"));
-        assert!(!redact_json(&format!("password={SECRET}"), &Redactor::default()).contains(SECRET));
-    }
-
-    #[test]
-    fn long_text_is_cut_on_a_character_boundary() {
-        assert_eq!(clip("\u{436}\u{436}", 3), "\u{436} [cut]");
-    }
-}
+#[path = "report_tests.rs"]
+mod tests;

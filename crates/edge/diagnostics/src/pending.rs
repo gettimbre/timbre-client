@@ -110,7 +110,7 @@ mod tests {
         assert!(pending_crashes(&dir).is_empty());
         for n in 0..12_u64 {
             let report = ProblemReport::crash(
-                Summary::default(),
+                &Summary::default(),
                 &format!("boom {n}"),
                 "a.rs:1",
                 "bt",

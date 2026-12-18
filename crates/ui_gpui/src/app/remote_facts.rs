@@ -45,6 +45,7 @@ impl TimbreApp {
     /// Whether the playing audio is a truncated preview. The catalog flag belongs
     /// to the requested source, so it stops counting once another one plays.
     pub(crate) fn active_track_is_preview(&self, track: &Track) -> bool {
+        let playable_ms = self.active_duration_ms().max(track.duration_ms);
         self.state
             .sources
             .entities_by_id
@@ -52,7 +53,7 @@ impl TimbreApp {
             .is_some_and(|entity| {
                 plays_preview(
                     &entity.meta,
-                    track.duration_ms,
+                    playable_ms,
                     self.active_source_pill(track).is_some(),
                 )
             })

@@ -38,7 +38,7 @@ fn route(method: &str, path: &str) -> Response<Full<bytes::Bytes>> {
         ("GET", "/api/v1/providers") => json(
             StatusCode::OK,
             format!(
-                r#"{{"providers":[{{"id":"x","display_name":"X","version":"1","auth_kind":"oauth_pkce","health":"disabled",{SETUP}}},{{"id":"old","display_name":"Old","version":"1","auth_kind":"none","health":"ready"}}]}}"#
+                r#"{{"providers":[{{"id":"x","display_name":"X","version":"1","auth_kind":"oauth_pkce","health":"disabled",{SETUP}}},{{"id":"old","display_name":"Old","version":"1","auth_kind":"none","health":"ready"}},{{"id":"boot","display_name":"Boot","version":"0.1.6","auth_kind":"none","health":"starting","enabled":true,"setup_state":"starting"}}]}}"#
             ),
         ),
         ("GET" | "PUT", "/api/v1/providers/x/config")
@@ -119,6 +119,10 @@ fn providers_list_parses_setup_fields_leniently_and_old_servers_default() {
     let old = &list[1].setup;
     assert!(old.enabled && old.config_fields.is_empty() && old.auth_hints.is_empty());
     assert_eq!(old.setup_state, ProviderSetupState::Ready);
+
+    let boot = &list[2].setup;
+    assert!(boot.enabled);
+    assert_eq!(boot.setup_state, ProviderSetupState::Starting);
 }
 
 #[test]

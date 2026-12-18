@@ -61,6 +61,8 @@ fn badge_follows_setup_state_precedence() {
     let needs = status(s.clone(), false);
     assert_eq!(SetupBadge::of(&needs), SetupBadge::NeedsSetup);
     assert!(configure_first(&needs));
+    s.setup_state = ProviderSetupState::Starting;
+    assert_eq!(SetupBadge::of(&status(s.clone(), true)).label(), "Starting");
     s.setup_state = ProviderSetupState::Error;
     assert_eq!(SetupBadge::of(&status(s.clone(), false)), SetupBadge::Error);
     s.enabled = false;
