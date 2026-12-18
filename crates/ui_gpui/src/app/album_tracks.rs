@@ -138,9 +138,10 @@ pub(crate) fn render_secondary_track_row(
         .active_track()
         .is_some_and(|t| t.id == track.id);
     let playing = app.state.playback.playback_state == PlaybackState::Playing;
+    let active_loaded = is_active && (app.state.playback.engine_has_track || playing);
     let is_fav = app.state.catalog.is_track_favorite(&track.id);
     let provider_badge = app.state.sources.provider_badge_label(&track.id);
-    let unavailability = app.state.sources.track_availability(&track.id);
+    let unavailability = app.state.track_row_unavailability(&track.id, active_loaded);
     let num = u32::try_from(idx + 1).unwrap_or(u32::MAX);
 
     track_row_shell((ids.row, idx), is_active, tokens)

@@ -10,7 +10,7 @@ use crate::app::sources_link::{provider_account_summary, provider_health_pill};
 use crate::app::sources_setup::{
     setup_badge_pill, shows_health_pill, source_capabilities_line, version_label,
 };
-use crate::app::sources_setup_card::has_wizard;
+use crate::app::sources_setup_card::{has_wizard, provider_health_state_pill};
 use crate::app::state::remote::provider_personal_wave_ready;
 use crate::app::surface::{SCROLL_END_PAD_PX, card_page_header};
 use crate::app::tooltip::TipExt;
@@ -22,7 +22,7 @@ use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Background, Context, ElementId, FontWeight, div, prelude::*};
 use std::time::Instant;
 use timbre_client_core::auth_flows::SetupBadge;
-use timbre_client_kernel::{ProviderHealth, ProviderStatus};
+use timbre_client_kernel::{ProviderHealth, ProviderHealthState, ProviderStatus};
 
 /// Stable element id bound to a provider id rather than its list index so
 /// hover/tooltip/click state never shifts across refreshes.
@@ -141,11 +141,18 @@ impl TimbreApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let badge = SetupBadge::of(provider);
+        let state_pill = provider
+            .setup
+            .enabled
+            .then(|| provider_health_state_pill(provider.health_state, tokens))
+            .flatten();
+        let show_legacy_health = state_pill.is_none() && shows_health_pill(&badge, provider.health);
         let health_pill = div()
             .flex()
             .gap(px(6.0))
             .child(setup_badge_pill(&badge, tokens))
-            .when(shows_health_pill(&badge, provider.health), |row| {
+            .when_some(state_pill, gpui::ParentElement::child)
+            .when(show_legacy_health, |row| {
                 row.child(provider_health_pill(provider.health, tokens))
             });
         let card_note = self.setup_card_note(provider, tokens);
@@ -277,6 +284,21 @@ impl TimbreApp {
         }
         if provider.auth_kind.requires_account() {
             if provider.account_linked {
+                if provider.health_state == ProviderHealthState::AuthExpired {
+                    let pid_relogin = provider.id.clone();
+                    actions = actions.child(
+                        ghost_button(
+                            provider_el_id("src-relogin", &provider.id),
+                            None,
+                            "Re-login",
+                            false,
+                            tokens,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.action_begin_provider_link(pid_relogin.clone(), cx);
+                        })),
+                    );
+                }
                 actions = actions.child(
                     ghost_button(
                         provider_el_id("src-unlink", &provider.id),

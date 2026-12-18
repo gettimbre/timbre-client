@@ -55,27 +55,47 @@ struct ErrorEnvelope {
 struct ErrorBody {
     code: String,
     message: String,
+    #[serde(default)]
+    reason: Option<String>,
+    #[serde(default)]
+    retry_after_secs: Option<u64>,
 }
 
-/// Parse Timbre's `{ "error": { "code", "message" } }` envelope and HTTP status
-/// into a classified [`ClientFailure`]. Never masks `5xx`/`429`/`408` as `404`.
+/// Parse Timbre's `{ "error": { "code", "message", "reason?", "retry_after_secs?" } }`
+/// envelope and HTTP status into a classified [`ClientFailure`]. Never masks
+/// `5xx`/`429`/`408` as `404`.
 pub(crate) fn classify_http_error(status: u16, body: &[u8]) -> Box<ClientFailure> {
     let parsed = serde_json::from_slice::<ErrorEnvelope>(body).ok();
-    classify_error_code(
+    classify_error_code_with_meta(
         status,
         parsed.as_ref().map(|e| e.error.code.as_str()),
         parsed.as_ref().map(|e| e.error.message.as_str()),
+        parsed.as_ref().and_then(|e| e.error.reason.as_deref()),
+        parsed.as_ref().and_then(|e| e.error.retry_after_secs),
     )
 }
 
 /// Classify a failure from its status and server code alone, as carried by
 /// `X-Timbre-Error-Code` on bodiless `HEAD` responses.
+#[cfg(test)]
 pub(crate) fn classify_error_code(
     status: u16,
     server_code: Option<&str>,
     server_msg: Option<&str>,
 ) -> Box<ClientFailure> {
-    let class = ServerFailure::classify(status, server_code);
+    classify_error_code_with_meta(status, server_code, server_msg, None, None)
+}
+
+/// Classify a failure from status, code, message, structured `reason`, and
+/// optional `retry_after_secs` hint.
+pub(crate) fn classify_error_code_with_meta(
+    status: u16,
+    server_code: Option<&str>,
+    server_msg: Option<&str>,
+    reason: Option<&str>,
+    retry_after_secs: Option<u64>,
+) -> Box<ClientFailure> {
+    let class = ServerFailure::classify_with_reason(status, server_code, reason);
     let (code, default_msg) = match class {
         ServerFailure::ProviderRelink => (
             failures::PROVIDER_AUTH_REQUIRED,
@@ -139,13 +159,48 @@ pub(crate) fn classify_error_code(
         ServerFailure::Rejected => (failures::REQUEST_REJECTED, "Server rejected the request."),
     };
 
-    let public_message = server_msg.unwrap_or(default_msg);
+    let reason_msg = reason_message(reason, retry_after_secs);
+    let public_message = match (reason_msg, server_msg) {
+        (Some(clear), _) => clear,
+        (None, Some(msg)) => msg.to_owned(),
+        (None, None) => default_msg.to_owned(),
+    };
     let mut failure =
         ClientFailure::new(code, class.recovery(), public_message).with_http_status(status);
     if let Some(sc) = server_code {
         failure = failure.with_server_code(sc);
     }
+    if let Some(r) = reason.filter(|r| !r.is_empty()) {
+        failure = failure.with_server_reason(r);
+    }
+    if let Some(secs) = retry_after_secs {
+        failure = failure.with_retry_after_secs(secs);
+    }
     Box::new(failure)
+}
+
+fn reason_message(reason: Option<&str>, retry_after_secs: Option<u64>) -> Option<String> {
+    let retry_suffix = retry_after_secs.map(|secs| {
+        if secs >= 60 {
+            format!(" Retrying automatically in ~{}m.", secs.div_ceil(60))
+        } else {
+            format!(" Retrying automatically in {secs}s.")
+        }
+    });
+    match reason? {
+        "auth_expired" | "relink_required" => {
+            Some("Your provider session expired. Re-login in Sources to resume.".to_owned())
+        }
+        "ip_blocked" | "bot_check" | "rate_limited" => Some(format!(
+            "This source is rate-limited or blocked by upstream.{}",
+            retry_suffix.unwrap_or_default()
+        )),
+        "provider_degraded" => Some(format!(
+            "This source is temporarily degraded and skipped automatically.{}",
+            retry_suffix.unwrap_or_default()
+        )),
+        _ => None,
+    }
 }
 
 pub(crate) fn invalid_response(detail: impl Into<String>) -> Box<ClientFailure> {
@@ -202,5 +257,23 @@ mod tests {
             assert_eq!(failure.recovery, recovery, "{code}");
             assert_eq!(failure.server_code.as_deref(), Some(code));
         }
+    }
+
+    #[test]
+    fn http_error_envelope_preserves_reason_and_retry_after_with_clear_copy() {
+        let body = br#"{"error":{"code":"providers.unavailable","message":"The music provider returned an error.","reason":"ip_blocked","retry_after_secs":300}}"#;
+        let err = classify_http_error(503, body);
+        assert_eq!(err.code, failures::SOURCE_FAILED);
+        assert_eq!(err.server_reason.as_deref(), Some("ip_blocked"));
+        assert_eq!(err.retry_after_secs, Some(300));
+        assert!(err.public_message.contains("rate-limited or blocked"));
+        assert!(err.public_message.contains("~5m"));
+
+        let auth_body = br#"{"error":{"code":"plugin.rpc_error","message":"The music provider returned an error.","reason":"auth_expired"}}"#;
+        let auth_err = classify_http_error(502, auth_body);
+        assert_eq!(auth_err.code, failures::PROVIDER_AUTH_REQUIRED);
+        assert_eq!(auth_err.recovery, RecoveryKind::ProviderAuthRequired);
+        assert_eq!(auth_err.server_reason.as_deref(), Some("auth_expired"));
+        assert!(auth_err.public_message.contains("Re-login in Sources"));
     }
 }

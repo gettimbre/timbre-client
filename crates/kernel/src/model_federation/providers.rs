@@ -77,6 +77,45 @@ impl ProviderHealth {
     }
 }
 
+/// Runtime circuit-breaker and health classification for one external provider.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ProviderHealthState {
+    /// Provider is operating normally.
+    #[default]
+    Healthy,
+    /// Provider tripped its circuit breaker on transient errors or supervisor failure.
+    Degraded,
+    /// Provider credentials/cookies expired and need re-login.
+    AuthExpired,
+    /// Provider rate-limited or blocked this server IP/bot check.
+    IpBlocked,
+}
+
+impl ProviderHealthState {
+    /// Parse a wire `health_state` string, falling back to [`Self::Healthy`]
+    /// for unrecognized future labels.
+    #[must_use]
+    pub fn parse(raw: &str) -> Self {
+        match raw {
+            "degraded" => Self::Degraded,
+            "auth_expired" => Self::AuthExpired,
+            "ip_blocked" => Self::IpBlocked,
+            _ => Self::Healthy,
+        }
+    }
+
+    /// Lowercase wire label.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Healthy => "healthy",
+            Self::Degraded => "degraded",
+            Self::AuthExpired => "auth_expired",
+            Self::IpBlocked => "ip_blocked",
+        }
+    }
+}
+
 /// Status of one configured external provider returned by `GET /api/v1/providers`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[expect(
@@ -100,6 +139,12 @@ pub struct ProviderStatus {
     pub supports_collections: bool,
     /// Current runtime supervisor health.
     pub health: ProviderHealth,
+    /// Runtime health state combining supervisor health and circuit breaker.
+    pub health_state: ProviderHealthState,
+    /// Human-safe degradation explanation when `health_state != Healthy`.
+    pub degraded_reason: Option<String>,
+    /// Seconds until the server allows its next half-open recovery probe.
+    pub retry_after_secs: Option<u64>,
     /// Whether the active user has linked an account for this provider.
     pub account_linked: bool,
     /// Non-secret linked account display label, when present.
@@ -139,6 +184,11 @@ impl ProviderStatus {
     /// Whether playback is blocked until the user links an account.
     pub const fn needs_link(&self) -> bool {
         self.auth_kind.requires_account() && !self.account_optional && !self.account_linked
+    }
+
+    /// Whether the server reported this provider degraded, auth-expired, or IP-blocked.
+    pub const fn is_circuit_degraded(&self) -> bool {
+        !matches!(self.health_state, ProviderHealthState::Healthy)
     }
 }
 

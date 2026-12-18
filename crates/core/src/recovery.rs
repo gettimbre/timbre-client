@@ -240,7 +240,11 @@ impl RecoveryRouter {
             }),
             RecoveryKind::ProviderAuthRequired => RecoverySurface::Toast(ToastRecovery {
                 sphere_mode: SphereMode::Locked,
-                title: "Source account needs reconnect".to_owned(),
+                title: if failure.server_reason.as_deref() == Some("auth_expired") {
+                    "Source auth expired".to_owned()
+                } else {
+                    "Source account needs reconnect".to_owned()
+                },
                 detail: failure.public_message.clone(),
                 actions: vec![RecoveryAction::OpenSources, RecoveryAction::Dismiss],
             }),
@@ -281,6 +285,21 @@ fn route_tls_dialog(failure: &ClientFailure, ctx: &RecoveryContext) -> RecoveryS
 
 /// Toast of an internal failure; broken playback offers the log and a report.
 fn internal_toast(failure: &ClientFailure) -> ToastRecovery {
+    if let Some(reason) = failure.server_reason.as_deref() {
+        let degraded_title = match reason {
+            "ip_blocked" | "bot_check" | "rate_limited" => Some("Source rate-limited / blocked"),
+            "provider_degraded" => Some("Source temporarily degraded"),
+            _ => None,
+        };
+        if let Some(title) = degraded_title {
+            return ToastRecovery {
+                sphere_mode: SphereMode::Drifting,
+                title: title.to_owned(),
+                detail: failure.public_message.clone(),
+                actions: vec![RecoveryAction::OpenSources, RecoveryAction::Dismiss],
+            };
+        }
+    }
     let title = failure
         .server_code
         .as_deref()
@@ -317,12 +336,21 @@ pub fn source_failure_title(code: &str) -> Option<&'static str> {
 }
 
 fn effective_recovery_kind(failure: &ClientFailure) -> RecoveryKind {
-    if let Some(class) = failure
-        .server_code
-        .as_deref()
-        .and_then(ServerFailure::from_code)
-    {
-        return class.recovery();
+    if let Some(code) = failure.server_code.as_deref() {
+        let reason = failure.server_reason.as_deref();
+        if reason.is_some() {
+            let class = ServerFailure::classify_with_reason(
+                failure.http_status.unwrap_or(500),
+                Some(code),
+                reason,
+            );
+            if class != ServerFailure::Rejected && class != ServerFailure::ServerUnavailable {
+                return class.recovery();
+            }
+        }
+        if let Some(class) = ServerFailure::from_code(code) {
+            return class.recovery();
+        }
     }
     match failure.http_status {
         Some(401) if !matches!(failure.recovery, RecoveryKind::ProviderAuthRequired) => {

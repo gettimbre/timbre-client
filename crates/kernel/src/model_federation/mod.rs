@@ -16,8 +16,8 @@ pub use pages::{
     StationEvent, StationRequest,
 };
 pub use providers::{
-    LinkCompletion, LinkStart, ProviderArtist, ProviderAuthKind, ProviderHealth, ProviderItem,
-    ProviderSearchPage, ProviderStatus, capability,
+    LinkCompletion, LinkStart, ProviderArtist, ProviderAuthKind, ProviderHealth,
+    ProviderHealthState, ProviderItem, ProviderSearchPage, ProviderStatus, capability,
 };
 pub use setup::{
     AuthHint, BrowserSessionHint, CaptureKind, ConfigField, ConfigRequirement, ConfigUpdate,

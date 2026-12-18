@@ -3,46 +3,15 @@
 
 use crate::events::invalid_response;
 use crate::wire::federation_meta::EntityMetaWire;
+pub(crate) use crate::wire::provider_setup::{
+    ProviderStatusWire, ProvidersListWire, convert_provider_status,
+};
 use serde::{Deserialize, Serialize};
 use timbre_client_kernel::{
     Delivery, EntityAlias, EntityKind, EntitySourceLink, EntitySyncPage, EntityTombstone, Fallible,
-    FederatedEntity, LinkStart, ProviderArtist, ProviderAuthKind, ProviderHealth, ProviderItem,
-    ProviderSearchPage, ProviderStatus, SyncCursor, Unavailability,
+    FederatedEntity, LinkStart, ProviderArtist, ProviderItem, ProviderSearchPage, SyncCursor,
+    Unavailability,
 };
-
-#[derive(Deserialize)]
-pub(crate) struct ProvidersListWire {
-    pub(crate) providers: Vec<ProviderStatusWire>,
-}
-
-#[derive(Deserialize)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "mirrors the independent boolean fields of the provider status JSON"
-)]
-pub(crate) struct ProviderStatusWire {
-    pub(crate) id: String,
-    pub(crate) display_name: String,
-    pub(crate) version: String,
-    pub(crate) auth_kind: String,
-    #[serde(default)]
-    pub(crate) deliveries: Vec<String>,
-    #[serde(default)]
-    pub(crate) supports_search: bool,
-    #[serde(default)]
-    pub(crate) supports_collections: bool,
-    pub(crate) health: String,
-    #[serde(default)]
-    pub(crate) account_linked: bool,
-    #[serde(default)]
-    pub(crate) account_display: Option<String>,
-    #[serde(default)]
-    pub(crate) capabilities: Vec<String>,
-    #[serde(default)]
-    pub(crate) account_optional: bool,
-    #[serde(flatten)]
-    pub(crate) setup: super::provider_setup::ProviderSetupWire,
-}
 
 #[derive(Serialize)]
 pub(crate) struct BeginLinkRequestWire<'a> {
@@ -217,34 +186,6 @@ pub(crate) struct EntitySyncWire {
     pub(crate) tombstones: Vec<EntityTombstoneWire>,
     #[serde(default)]
     pub(crate) aliases: Vec<EntityAliasWire>,
-}
-
-pub(crate) fn convert_provider_status(wire: ProviderStatusWire) -> Fallible<ProviderStatus> {
-    let auth_kind = ProviderAuthKind::parse(&wire.auth_kind).ok_or_else(|| {
-        invalid_response(format!("unknown provider auth_kind {}", wire.auth_kind))
-    })?;
-    let health = ProviderHealth::parse(&wire.health)
-        .ok_or_else(|| invalid_response(format!("unknown provider health {}", wire.health)))?;
-    let deliveries = wire
-        .deliveries
-        .iter()
-        .filter_map(|raw| Delivery::parse(raw))
-        .collect();
-    Ok(ProviderStatus {
-        id: wire.id,
-        display_name: wire.display_name,
-        version: wire.version,
-        auth_kind,
-        deliveries,
-        supports_search: wire.supports_search,
-        supports_collections: wire.supports_collections,
-        health,
-        account_linked: wire.account_linked,
-        account_display: wire.account_display,
-        capabilities: wire.capabilities,
-        account_optional: wire.account_optional,
-        setup: super::provider_setup::convert_setup(wire.setup),
-    })
 }
 
 pub(crate) fn convert_link_start(wire: LinkStartWire) -> LinkStart {

@@ -9,6 +9,7 @@ mod helpers;
 pub mod remote;
 pub mod selection;
 pub mod sources;
+mod sources_availability;
 pub mod sources_library;
 pub mod sources_setup;
 pub mod station;

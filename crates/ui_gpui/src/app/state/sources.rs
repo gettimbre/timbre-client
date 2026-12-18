@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use timbre_client_kernel::{
     FederatedEntity, LinkStart, ProviderHealth, ProviderItem, ProviderSetup, ProviderSetupState,
-    ProviderStatus, TrackId, Unavailability, effective_entity_delivery,
+    ProviderStatus,
 };
 pub use unified_search::UnifiedSearchState;
 
@@ -210,58 +210,6 @@ impl SourcesUiState {
     /// Insert or update one federated entity snapshot optimistically.
     pub fn upsert_entity(&mut self, entity: FederatedEntity) {
         self.entities_by_id.insert(entity.id.clone(), entity);
-    }
-
-    /// Compute live track unavailability without trusting stale persisted status.
-    ///
-    /// Returns `None` for all local tracks and for currently playable remote tracks.
-    pub fn track_availability(&self, track_id: &TrackId) -> Option<Unavailability> {
-        if !track_id.is_remote() {
-            return None;
-        }
-        if let Some(entity) = self.entities_by_id.get(track_id.as_str()) {
-            return effective_entity_delivery(entity, &self.providers, false).err();
-        }
-        if let Some(pid) = track_id.provider_id()
-            && let Some(status) = self.provider(pid)
-            && status.needs_link()
-        {
-            return Some(Unavailability::NoAccount);
-        }
-        Some(Unavailability::NotFound)
-    }
-
-    /// Whether only a truncated preview of this remote track is playable.
-    pub fn is_preview_only(&self, track_id: &TrackId) -> bool {
-        self.entities_by_id
-            .get(track_id.as_str())
-            .is_some_and(|entity| entity.meta.is_preview())
-    }
-
-    /// Resolve a quiet human-readable provider label for remote tracks only.
-    pub fn provider_badge_label(&self, track_id: &TrackId) -> Option<String> {
-        let pid = track_id.provider_id()?;
-        Some(
-            self.provider(pid)
-                .map_or_else(|| pid.to_owned(), |p| p.display_name.clone()),
-        )
-    }
-
-    /// Pill text for the source a track actually plays from, or `None` when it
-    /// plays from the source it was requested from.
-    pub fn playback_source_label(&self, track_id: &TrackId, reported: &str) -> Option<String> {
-        let reported = reported.trim();
-        let requested = track_id.provider_id();
-        if reported.eq_ignore_ascii_case("library") {
-            return requested.map(|_| "from Library".to_owned());
-        }
-        if reported.is_empty() || requested == Some(reported) {
-            return None;
-        }
-        let name = self
-            .provider(reported)
-            .map_or_else(|| reported.to_owned(), |p| p.display_name.clone());
-        Some(format!("via {name}"))
     }
 
     /// Return `true` if a `ProviderAuthRequired` toast should be shown now,

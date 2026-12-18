@@ -13,6 +13,7 @@ use crate::scale::px;
 use crate::smooth_scroll::smooth_scroll_list;
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, FontWeight, Window, div, prelude::*, uniform_list};
+use timbre_client_kernel::PlaybackState;
 
 impl TimbreApp {
     pub(crate) fn render_tracks_view(
@@ -74,10 +75,15 @@ impl TimbreApp {
                     };
                     let art = app.cover_image(track.cover_art_id.as_ref(), ArtSize::Mini, cx);
                     let is_active = active_id.as_ref() == Some(&track.id);
+                    let active_loaded = is_active
+                        && (app.state.playback.engine_has_track
+                            || playback != PlaybackState::Stopped);
                     let is_fav = app.state.catalog.is_track_favorite(&track.id);
                     let badges = RemoteBadges {
                         provider: app.state.sources.provider_badge_label(&track.id),
-                        unavailability: app.state.sources.track_availability(&track.id),
+                        unavailability: app
+                            .state
+                            .track_row_unavailability(&track.id, active_loaded),
                         is_preview: app.state.sources.is_preview_only(&track.id),
                     };
                     rows.push(render_track_list_row(

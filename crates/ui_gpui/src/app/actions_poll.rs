@@ -294,6 +294,14 @@ impl TimbreApp {
         queue_gen: u64,
         cx: &mut Context<Self>,
     ) {
+        let is_offline = self.state.catalog.offline_track_ids.contains(&next_id);
+        if self
+            .state
+            .sources
+            .should_skip_prefetch(&next_id, is_offline)
+        {
+            return;
+        }
         let active_key = self.playback.active_track_key();
         let next_key = self.playback.allocate_track_key();
         let local_track = self.resolve_track_local(&next_id);

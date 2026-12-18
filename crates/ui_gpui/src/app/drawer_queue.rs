@@ -123,10 +123,19 @@ impl TimbreApp {
                                         .map_or_else(|| pid.to_owned(), |p| p.display_name.clone())
                                 })
                                 .or_else(|| sources.provider_badge_label(&row.track_id));
+                            let is_active = app
+                                .playback
+                                .active_track()
+                                .is_some_and(|t| t.id == row.track_id);
+                            let active_loaded = is_active
+                                && (app.state.playback.engine_has_track
+                                    || app.state.playback.playback_state
+                                        != timbre_client_kernel::PlaybackState::Stopped);
                             (
                                 app.cover_image(row.art_id.as_ref(), ArtSize::Mini, cx),
                                 badge,
-                                sources.track_availability(&row.track_id),
+                                app.state
+                                    .track_row_unavailability(&row.track_id, active_loaded),
                             )
                         })
                         .unwrap_or((None, None, None));

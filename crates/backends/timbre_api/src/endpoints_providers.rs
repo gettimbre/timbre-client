@@ -1,7 +1,7 @@
 //! `/api/v1/providers` and `/api/v1/entities` endpoint helpers for [`TimbreApiBackend`].
 
 use crate::client::{TimbreApiBackend, encode_json_body, push_page_query};
-use crate::events::classify_error_code;
+use crate::events::classify_error_code_with_meta;
 use crate::wire::federation::{
     BeginLinkRequestWire, CompleteLinkRequestWire, EntitiesBatchWire, LinkStartWire,
     ProviderItemWire, ProviderSearchWire, ProviderStatusWire, ProvidersListWire, convert_entity,
@@ -140,7 +140,15 @@ impl TimbreApiBackend {
     ) -> Box<timbre_client_kernel::ClientFailure> {
         let status = resp.status;
         if let Some(code) = resp.header(ERROR_CODE_HEADER).filter(|c| !c.is_empty()) {
-            return self.log_failure(path, status, classify_error_code(status, Some(code), None));
+            let reason = resp.header(ERROR_REASON_HEADER).filter(|r| !r.is_empty());
+            let retry_after = resp
+                .header(RETRY_AFTER_HEADER)
+                .and_then(|v| v.trim().parse::<u64>().ok());
+            return self.log_failure(
+                path,
+                status,
+                classify_error_code_with_meta(status, Some(code), None, reason, retry_after),
+            );
         }
         let probe_worthy = status == 409 || (status == 401 && track_id.is_remote());
         if resp.body.is_empty()
@@ -163,3 +171,5 @@ impl TimbreApiBackend {
 }
 
 const ERROR_CODE_HEADER: &str = "x-timbre-error-code";
+const ERROR_REASON_HEADER: &str = "x-timbre-error-reason";
+const RETRY_AFTER_HEADER: &str = "retry-after";

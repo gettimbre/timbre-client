@@ -98,6 +98,10 @@ pub struct ClientFailure {
     pub public_message: String,
     /// Optional upstream Timbre server `FailureCode` string.
     pub server_code: Option<String>,
+    /// Optional structured reason from server envelope (`auth_expired`, `ip_blocked`, ...).
+    pub server_reason: Option<String>,
+    /// Optional retry delay hint in seconds from server circuit breaker or `Retry-After`.
+    pub retry_after_secs: Option<u64>,
     /// Optional upstream HTTP status code.
     pub http_status: Option<u16>,
     /// Optional internal diagnostic detail (never rendered directly to users).
@@ -118,6 +122,8 @@ impl ClientFailure {
             recovery,
             public_message: public_message.into(),
             server_code: None,
+            server_reason: None,
+            retry_after_secs: None,
             http_status: None,
             detail: None,
             tls_mismatch: None,
@@ -128,6 +134,20 @@ impl ClientFailure {
     #[must_use]
     pub fn with_server_code(mut self, server_code: impl Into<String>) -> Self {
         self.server_code = Some(server_code.into());
+        self
+    }
+
+    /// Attach an upstream structured failure reason.
+    #[must_use]
+    pub fn with_server_reason(mut self, reason: impl Into<String>) -> Self {
+        self.server_reason = Some(reason.into());
+        self
+    }
+
+    /// Attach a retry-after backoff hint in seconds.
+    #[must_use]
+    pub const fn with_retry_after_secs(mut self, secs: u64) -> Self {
+        self.retry_after_secs = Some(secs);
         self
     }
 

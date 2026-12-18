@@ -2,11 +2,13 @@
 //! `/config`, `/enabled`, `/auth/*`). Parsing is lenient the same way the
 //! server is: an unknown hint kind or a hint missing what it needs is dropped.
 
+use crate::events::invalid_response;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use timbre_client_kernel::{
-    AuthHint, BrowserSessionHint, CaptureKind, ConfigField, ConfigRequirement, ProviderConfig,
-    ProviderSetup, ProviderSetupState, server_code,
+    AuthHint, BrowserSessionHint, CaptureKind, ConfigField, ConfigRequirement, Delivery, Fallible,
+    ProviderAuthKind, ProviderConfig, ProviderHealth, ProviderHealthState, ProviderSetup,
+    ProviderSetupState, ProviderStatus, server_code,
 };
 
 const fn yes() -> bool {
@@ -239,4 +241,106 @@ fn parse_browser_hint(obj: &Map<String, Value>) -> Option<BrowserSessionHint> {
             .unwrap_or(true),
         instructions: str_of(obj, "instructions").unwrap_or_default().to_owned(),
     })
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ProvidersListWire {
+    pub(crate) providers: Vec<ProviderStatusWire>,
+}
+
+#[derive(Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "mirrors the independent boolean fields of the provider status JSON"
+)]
+pub(crate) struct ProviderStatusWire {
+    pub(crate) id: String,
+    pub(crate) display_name: String,
+    pub(crate) version: String,
+    pub(crate) auth_kind: String,
+    #[serde(default)]
+    pub(crate) deliveries: Vec<String>,
+    #[serde(default)]
+    pub(crate) supports_search: bool,
+    #[serde(default)]
+    pub(crate) supports_collections: bool,
+    pub(crate) health: String,
+    #[serde(default)]
+    pub(crate) health_state: Option<String>,
+    #[serde(default)]
+    pub(crate) degraded_reason: Option<String>,
+    #[serde(default)]
+    pub(crate) retry_after_secs: Option<u64>,
+    #[serde(default)]
+    pub(crate) account_linked: bool,
+    #[serde(default)]
+    pub(crate) account_display: Option<String>,
+    #[serde(default)]
+    pub(crate) capabilities: Vec<String>,
+    #[serde(default)]
+    pub(crate) account_optional: bool,
+    #[serde(flatten)]
+    pub(crate) setup: ProviderSetupWire,
+}
+
+pub(crate) fn convert_provider_status(wire: ProviderStatusWire) -> Fallible<ProviderStatus> {
+    let auth_kind = ProviderAuthKind::parse(&wire.auth_kind).ok_or_else(|| {
+        invalid_response(format!("unknown provider auth_kind {}", wire.auth_kind))
+    })?;
+    let health = ProviderHealth::parse(&wire.health)
+        .ok_or_else(|| invalid_response(format!("unknown provider health {}", wire.health)))?;
+    let health_state = wire
+        .health_state
+        .as_deref()
+        .map_or(ProviderHealthState::Healthy, ProviderHealthState::parse);
+    let deliveries = wire
+        .deliveries
+        .iter()
+        .filter_map(|raw| Delivery::parse(raw))
+        .collect();
+    Ok(ProviderStatus {
+        id: wire.id,
+        display_name: wire.display_name,
+        version: wire.version,
+        auth_kind,
+        deliveries,
+        supports_search: wire.supports_search,
+        supports_collections: wire.supports_collections,
+        health,
+        health_state,
+        degraded_reason: wire.degraded_reason,
+        retry_after_secs: wire.retry_after_secs,
+        account_linked: wire.account_linked,
+        account_display: wire.account_display,
+        capabilities: wire.capabilities,
+        account_optional: wire.account_optional,
+        setup: convert_setup(wire.setup),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_status_deserializes_legacy_and_circuit_breaker_health_fields() {
+        let legacy = r#"{"id":"ytm","display_name":"YouTube Music","version":"0.1","auth_kind":"cookies","health":"ready","account_linked":true}"#;
+        let legacy_status =
+            convert_provider_status(serde_json::from_str(legacy).expect("legacy json"))
+                .expect("convert legacy");
+        assert_eq!(legacy_status.health_state, ProviderHealthState::Healthy);
+        assert_eq!(legacy_status.degraded_reason, None);
+        assert_eq!(legacy_status.retry_after_secs, None);
+
+        let modern = r#"{"id":"ytm","display_name":"YouTube Music","version":"0.2","auth_kind":"cookies","health":"ready","health_state":"auth_expired","degraded_reason":"cookies expired","retry_after_secs":300,"account_linked":true}"#;
+        let modern_status =
+            convert_provider_status(serde_json::from_str(modern).expect("modern json"))
+                .expect("convert modern");
+        assert_eq!(modern_status.health_state, ProviderHealthState::AuthExpired);
+        assert_eq!(
+            modern_status.degraded_reason.as_deref(),
+            Some("cookies expired")
+        );
+        assert_eq!(modern_status.retry_after_secs, Some(300));
+    }
 }

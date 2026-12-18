@@ -280,6 +280,13 @@ impl TimbreApp {
                 return;
             }
             self.action_refresh_providers(cx);
+        } else if matches!(
+            failure.server_reason.as_deref(),
+            Some(
+                "ip_blocked" | "bot_check" | "rate_limited" | "provider_degraded" | "auth_expired"
+            )
+        ) {
+            self.action_refresh_providers(cx);
         }
         let fallback_url = self
             .state

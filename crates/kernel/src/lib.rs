@@ -52,10 +52,10 @@ pub use model_federation::{
     EntityMetadata, EntitySourceLink, EntitySyncPage, EntityTombstone, FederatedEntity,
     LinkCompletion, LinkPoll, LinkStart, Loudness, PreviewInfo, ProviderAlbumPage, ProviderArtist,
     ProviderArtistPage, ProviderAuthKind, ProviderCollectionKind, ProviderConfig, ProviderHealth,
-    ProviderItem, ProviderSearchPage, ProviderSetup, ProviderSetupState, ProviderStatus,
-    QualityTier, SourceQuality, StationAction, StationBatch, StationEvent, StationRequest,
-    Unavailability, UnifiedSearchItem, UnifiedSearchResponse, UnifiedSource, UnifiedSourceState,
-    UnifiedSourceStatus, effective_entity_delivery, unavailable_track_stub,
+    ProviderHealthState, ProviderItem, ProviderSearchPage, ProviderSetup, ProviderSetupState,
+    ProviderStatus, QualityTier, SourceQuality, StationAction, StationBatch, StationEvent,
+    StationRequest, Unavailability, UnifiedSearchItem, UnifiedSearchResponse, UnifiedSource,
+    UnifiedSourceState, UnifiedSourceStatus, effective_entity_delivery, unavailable_track_stub,
 };
 pub use model_media::{
     ArtworkFetch, AuthCredential, AuthMe, AuthMode, Capabilities, DeviceInfo, LogoutOutcome,

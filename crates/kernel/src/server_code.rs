@@ -52,6 +52,7 @@ pub const PLUGIN_AUTH_PENDING: &str = "plugin.auth_pending";
 pub const PLUGIN_AUTH_SLOW_DOWN: &str = "plugin.auth_slow_down";
 
 const PLUGIN_PREFIX: &str = "plugin.";
+const PROVIDERS_PREFIX: &str = "providers.";
 const FETCH_PREFIX: &str = "fetch.";
 
 /// What a non-2xx server answer means to the client.
@@ -135,6 +136,19 @@ impl ServerFailure {
         }
     }
 
+    /// Classify a non-2xx answer, elevating provider/plugin errors carrying an
+    /// `auth_expired` or `relink_required` reason into [`Self::ProviderRelink`].
+    #[must_use]
+    pub fn classify_with_reason(status: u16, code: Option<&str>, reason: Option<&str>) -> Self {
+        if let (Some(c), Some(r)) = (code, reason)
+            && (c.starts_with(PLUGIN_PREFIX) || c.starts_with(PROVIDERS_PREFIX))
+            && matches!(r, "auth_expired" | "relink_required")
+        {
+            return Self::ProviderRelink;
+        }
+        Self::classify(status, code)
+    }
+
     /// Recovery surface this class drives.
     #[must_use]
     pub fn recovery(self) -> RecoveryKind {
@@ -213,5 +227,25 @@ mod tests {
             ServerFailure::Rejected
         );
         assert_eq!(ServerFailure::from_code("library.scan_running"), None);
+    }
+
+    #[test]
+    fn auth_expired_reason_elevates_provider_error_to_relink() {
+        assert_eq!(
+            ServerFailure::classify_with_reason(
+                502,
+                Some("plugin.rpc_error"),
+                Some("auth_expired")
+            ),
+            ServerFailure::ProviderRelink
+        );
+        assert_eq!(
+            ServerFailure::classify_with_reason(
+                503,
+                Some(PROVIDERS_UNAVAILABLE),
+                Some("ip_blocked")
+            ),
+            ServerFailure::SourceFailed
+        );
     }
 }

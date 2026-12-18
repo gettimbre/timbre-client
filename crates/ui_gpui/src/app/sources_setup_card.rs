@@ -12,10 +12,46 @@ use crate::app::widgets_links::{has_link, linked_text};
 use crate::icons::Icon;
 use crate::scale::px;
 use crate::theme::ThemeTokens;
-use gpui::{AnyElement, Background, Context, Div, div, prelude::*};
+use gpui::{AnyElement, Background, Context, Div, FontWeight, div, hsla, prelude::*};
 use std::time::Instant;
 use timbre_client_core::auth_flows::{primary_hint, sign_in_label};
-use timbre_client_kernel::{ProviderSetupState, ProviderStatus};
+use timbre_client_core::source_notes::{provider_health_note, provider_health_pill_label};
+use timbre_client_kernel::{ProviderHealthState, ProviderSetupState, ProviderStatus};
+
+/// Compact, unobtrusive badge for circuit-breaker provider states
+/// (`Auth expired`, `Rate-limited / Blocked`, `Degraded`).
+pub(crate) fn provider_health_state_pill(
+    state: ProviderHealthState,
+    tokens: &ThemeTokens,
+) -> Option<AnyElement> {
+    let label = provider_health_pill_label(state)?;
+    let color = match state {
+        ProviderHealthState::AuthExpired => tokens.heart_active,
+        ProviderHealthState::IpBlocked | ProviderHealthState::Degraded => {
+            hsla(0.11, 0.85, 0.56, 1.0)
+        }
+        ProviderHealthState::Healthy => return None,
+    };
+    Some(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .px(px(7.0))
+            .py(px(2.0))
+            .rounded(px(6.0))
+            .bg(color.opacity(0.12))
+            .child(div().w(px(6.0)).h(px(6.0)).rounded(px(3.0)).bg(color))
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(color)
+                    .child(label),
+            )
+            .into_any_element(),
+    )
+}
 
 /// Whether the server described this provider for the setup wizard.
 pub(crate) fn has_wizard(p: &ProviderStatus) -> bool {
@@ -66,6 +102,23 @@ impl TimbreApp {
         if enabled && wants_account && !flow_here {
             let pid = provider.id.clone();
             if provider.account_linked {
+                if provider.health_state == ProviderHealthState::AuthExpired {
+                    let pid_relogin = provider.id.clone();
+                    actions = actions.child(
+                        ghost_button(
+                            provider_el_id("src-relogin", &provider.id),
+                            None,
+                            "Re-login",
+                            false,
+                            tokens,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.action_start_sign_in(pid_relogin.clone(), None, window, cx);
+                            },
+                        )),
+                    );
+                }
                 actions = actions.child(
                     ghost_button(
                         provider_el_id("src-unlink", &provider.id),
@@ -122,22 +175,27 @@ impl TimbreApp {
             .as_ref()
             .filter(|(id, _)| *id == provider.id)
             .map(|(_, msg)| msg.clone());
-        let text = card_error.or_else(|| provider.setup.last_error.clone())?;
+        let error_text = card_error.or_else(|| provider.setup.last_error.clone());
+        let (text, color) = if let Some(err) = error_text {
+            (err, tokens.heart_active)
+        } else {
+            let note = provider_health_note(provider)?;
+            let tone = if provider.health_state == ProviderHealthState::AuthExpired {
+                tokens.heart_active
+            } else {
+                hsla(0.11, 0.85, 0.56, 1.0)
+            };
+            (note, tone)
+        };
         if has_link(&text) {
             let scope = format!("card-err-{}", provider.id);
-            return Some(linked_text(
-                &scope,
-                &text,
-                11.5,
-                tokens.heart_active,
-                tokens,
-            ));
+            return Some(linked_text(&scope, &text, 11.5, color, tokens));
         }
         Some(
             div()
                 .min_w(px(0.0))
                 .text_size(px(11.5))
-                .text_color(tokens.heart_active)
+                .text_color(color)
                 .child_ellipsis(text)
                 .into_any_element(),
         )
