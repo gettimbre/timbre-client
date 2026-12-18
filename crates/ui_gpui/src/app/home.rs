@@ -30,14 +30,13 @@ impl TimbreApp {
         }
         if !self.state.home.loaded_stored {
             self.state.home.loaded_stored = true;
+            let seq = self.state.home.feed_seq;
             self.spawn_scoped(
                 |host| host.stored_mixes(),
-                |app, res, cx| {
+                move |app, res, cx| {
                     if let Ok(feed) = res
-                        && app.state.home.sections.is_empty()
+                        && app.state.home.apply_stored(seq, feed)
                     {
-                        app.state.home.sections = feed.sections;
-                        app.state.home.oldest_fetched_at_ms = feed.oldest_fetched_at_ms;
                         cx.notify();
                     }
                     if app.state.home.is_stale(now_epoch_ms()) {
@@ -60,10 +59,17 @@ impl TimbreApp {
             return;
         }
         self.state.home.load = HomeLoad::Refreshing;
+        let seq = self.state.home.feed_seq;
         cx.notify();
         self.spawn_scoped(
             |host| host.refresh_mixes(),
-            |app, res, cx| {
+            move |app, res, cx| {
+                if app.state.home.feed_seq != seq {
+                    if app.state.route == Route::Home {
+                        app.ensure_home_loaded(cx);
+                    }
+                    return;
+                }
                 match res {
                     Ok(sections) => {
                         app.state.home.apply_fresh(sections, now_epoch_ms());

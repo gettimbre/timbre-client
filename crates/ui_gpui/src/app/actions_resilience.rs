@@ -51,6 +51,7 @@ impl TimbreApp {
                 self.route_failure(&fault, cx);
                 return;
             }
+            failure.recovery = fault.recovery;
             failure.detail = Some(fault.public_message.clone());
             failure.http_status = fault.http_status;
             failure.server_code = fault.server_code;
@@ -135,10 +136,11 @@ impl TimbreApp {
                     return;
                 }
                 self.auto_report(incident.clone(), cx);
-                // The HTTP status belongs to the report; routing by it would
+                // The cause belongs to the report; routing by it would
                 // replace the toast with the full-page outage screen.
                 let mut shown = failure.clone();
                 if failure.code.crate_prefix() == "audio_dsp" {
+                    shown.recovery = RecoveryKind::Internal;
                     shown.http_status = None;
                     shown.server_code = None;
                 }

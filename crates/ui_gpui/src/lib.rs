@@ -44,6 +44,8 @@ pub mod spike;
 pub mod spike_data;
 #[cfg(all(test, feature = "spike"))]
 mod spike_runtime_test;
+#[cfg(test)]
+mod stale_view_test;
 #[cfg(all(test, feature = "spike"))]
 mod test_host;
 pub mod theme;

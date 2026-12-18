@@ -253,4 +253,15 @@ fn entities_by_id_is_capped_with_fifo_eviction() {
     sources.upsert_entity(make_entity("ytm~5"));
     assert_eq!(sources.entities_by_id.len(), MAX_ENTITIES);
     assert!(sources.entities_by_id.contains_key("ytm~6"));
+
+    // A snapshot that did not fit says nothing about the track itself.
+    let evicted = TrackId::new("ytm~0").expect("track id");
+    sources.providers = vec![make_provider(
+        "ytm",
+        ProviderHealth::Ready,
+        ProviderHealthState::Healthy,
+        true,
+        false,
+    )];
+    assert_eq!(sources.track_availability(&evicted), None);
 }

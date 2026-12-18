@@ -120,7 +120,7 @@ impl TimbreApp {
             smooth_scrolls: SmoothScrollStates::default(),
             updates: crate::app::actions_updates::UpdatesUi::new(host_status),
             lyrics_offset_saves: crate::app::actions_stream::LyricsOffsetSaver::default(),
-            art_retry_deadline: None,
+            art_retry: crate::app::art_tracker::ArtRetryTimer::default(),
         };
 
         app.start_background_tasks(ui_prefs.last_server_id, window, cx);

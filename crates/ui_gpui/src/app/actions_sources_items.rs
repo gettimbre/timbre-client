@@ -149,7 +149,7 @@ impl TimbreApp {
         let Some(track) = item.to_track() else {
             return;
         };
-        self.state.sources.upsert_entity(item.to_federated_entity());
+        self.remember_entities([item.to_federated_entity()]);
         let host = Arc::clone(&self.host);
         cx.background_executor()
             .spawn(async move {
@@ -168,7 +168,7 @@ impl TimbreApp {
         let Some(track) = item.to_track() else {
             return;
         };
-        self.state.sources.upsert_entity(item.to_federated_entity());
+        self.remember_entities([item.to_federated_entity()]);
         let host = Arc::clone(&self.host);
         cx.background_executor()
             .spawn(async move {
@@ -189,7 +189,7 @@ impl TimbreApp {
             return;
         };
         let next_starred = !self.state.catalog.is_track_favorite(&track_id);
-        self.state.sources.upsert_entity(item.to_federated_entity());
+        self.remember_entities([item.to_federated_entity()]);
         if next_starred {
             self.state
                 .catalog
@@ -238,7 +238,7 @@ impl TimbreApp {
             return;
         };
         self.state.sources.playlist_picker_item = None;
-        self.state.sources.upsert_entity(item.to_federated_entity());
+        self.remember_entities([item.to_federated_entity()]);
         cx.notify();
 
         let pid = playlist_id.clone();

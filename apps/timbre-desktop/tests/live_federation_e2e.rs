@@ -142,7 +142,7 @@ fn verify_sync_and_streams(
         providers: env.backend.providers().map_err(|e| format!("{e:?}"))?,
         ..SourcesUiState::default()
     };
-    ui_sources.set_entities(mirrored);
+    ui_sources.set_entities(mirrored, &std::collections::HashSet::new());
     assert_eq!(ui_sources.track_availability(t1_id), None);
     assert_eq!(ui_sources.track_availability(t2_id), None);
     assert_eq!(
@@ -263,7 +263,7 @@ fn verify_unlink_and_tombstones(
     );
 
     ui_sources.providers = env.backend.providers().map_err(|e| format!("{e:?}"))?;
-    ui_sources.set_entities(remaining);
+    ui_sources.set_entities(remaining, &std::collections::HashSet::new());
     assert_eq!(
         ui_sources.track_availability(t1_id),
         Some(Unavailability::NoAccount)

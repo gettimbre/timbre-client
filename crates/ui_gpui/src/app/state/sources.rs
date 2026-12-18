@@ -7,7 +7,7 @@ pub mod unified_search;
 use super::remote::RemoteBrowseState;
 use super::sources_library::{LibraryPaging, LibraryTab};
 use crate::app::motion::MotionSlot;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 use timbre_client_kernel::{
     FederatedEntity, LinkStart, ProviderHealth, ProviderItem, ProviderSetup, ProviderSetupState,
@@ -63,6 +63,9 @@ pub struct SourcesUiState {
     pub entities_by_id: HashMap<String, FederatedEntity>,
     /// FIFO insertion order bounding [`Self::entities_by_id`] to [`MAX_ENTITIES`].
     pub entities_order: VecDeque<String>,
+    /// Snapshots that did not fit. Above zero an unknown id may still be a
+    /// real track.
+    pub entities_evicted: usize,
     /// Active inline account-linking flow, if any.
     pub active_link: Option<ActiveLinkFlow>,
     /// Provider id currently selected for collection browsing inside `Route::Sources`.
@@ -204,27 +207,42 @@ impl SourcesUiState {
             )
     }
 
-    /// Replace mirrored remote entities from local storage.
-    pub fn set_entities(&mut self, entities: Vec<FederatedEntity>) {
+    /// Replace mirrored remote entities from local storage, keeping `pinned`
+    /// ids when they do not all fit.
+    pub fn set_entities(&mut self, entities: Vec<FederatedEntity>, pinned: &HashSet<String>) {
         self.entities_by_id.clear();
         self.entities_order.clear();
+        self.entities_evicted = 0;
         for entity in entities {
-            self.upsert_entity(entity);
+            self.upsert_entity_keeping(entity, pinned);
         }
     }
 
     /// Insert or update one federated entity snapshot optimistically, evicting
     /// oldest entries once [`MAX_ENTITIES`] is reached.
     pub fn upsert_entity(&mut self, entity: FederatedEntity) {
+        self.upsert_entity_keeping(entity, &HashSet::new());
+    }
+
+    /// [`Self::upsert_entity`] that never evicts `pinned` ids. The cap gives
+    /// way when nothing else is left to evict.
+    pub fn upsert_entity_keeping(&mut self, entity: FederatedEntity, pinned: &HashSet<String>) {
         if let Some(existing) = self.entities_by_id.get_mut(&entity.id) {
             *existing = entity;
             return;
         }
-        while self.entities_by_id.len() >= MAX_ENTITIES {
-            if let Some(oldest) = self.entities_order.pop_front() {
-                self.entities_by_id.remove(&oldest);
-            } else {
+        for _ in 0..self.entities_order.len() {
+            if self.entities_by_id.len() < MAX_ENTITIES {
                 break;
+            }
+            let Some(oldest) = self.entities_order.pop_front() else {
+                break;
+            };
+            if pinned.contains(&oldest) {
+                self.entities_order.push_back(oldest);
+            } else {
+                self.entities_by_id.remove(&oldest);
+                self.entities_evicted = self.entities_evicted.saturating_add(1);
             }
         }
         let id = entity.id.clone();

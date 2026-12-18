@@ -97,9 +97,9 @@ impl TimbreApp {
                         } else {
                             Vec::new()
                         };
-                        for track in &page.items {
-                            app.state.sources.upsert_entity(track.to_federated_entity());
-                        }
+                        app.remember_entities(
+                            page.items.iter().map(ProviderItem::to_federated_entity),
+                        );
                         items.extend(page.items);
                         app.state.sources.remote.collection.resolve(&r, items);
                     }

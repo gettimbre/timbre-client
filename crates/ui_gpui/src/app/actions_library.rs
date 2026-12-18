@@ -151,7 +151,8 @@ impl TimbreApp {
             self.state.catalog.folder_roots = folders;
         }
         if let Some(entities) = snap.federated_entities {
-            self.state.sources.set_entities(entities);
+            let pinned = self.queued_entity_ids();
+            self.state.sources.set_entities(entities, &pinned);
         }
         self.state.catalog.replace_unified(snap.unified);
         self.state.catalog.library_revision = Some(snap.library_revision);

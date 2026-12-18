@@ -9,8 +9,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use timbre_client_core::{RecoveryAction, UiScale};
 use timbre_client_kernel::{
-    AlbumId, AuthMode, ClockSnapshot, FailureCode, PlaybackState, ReplayGain, ServerId, Track,
-    TrackId,
+    AlbumId, AuthMode, ClientFailure, ClockSnapshot, FailureCode, PlaybackState, RecoveryKind,
+    ReplayGain, ServerId, Track, TrackId,
 };
 
 /// Code of the DSP crate, which this crate does not depend on.
@@ -59,7 +59,7 @@ pub(crate) fn track(id: &str) -> Track {
     }
 }
 
-fn mount<'a>(
+pub(crate) fn mount<'a>(
     cx: &'a mut TestAppContext,
     queue: &[&str],
 ) -> (
@@ -168,6 +168,23 @@ fn a_start_failure_retries_once_then_skips_and_stops_after_three(cx: &mut TestAp
     break_stream(&app, vcx, 0);
     wait(vcx, 10_000);
     assert_eq!(opened(&host).last(), Some(&("d".to_owned(), 0)));
+    assert_eq!(toast_title(&app, vcx).as_deref(), Some("Playback failed"));
+}
+
+#[gpui::test]
+fn an_unreachable_server_stops_with_a_toast_and_keeps_the_queue(cx: &mut TestAppContext) {
+    let (app, host, vcx) = mount(cx, &["a", "b", "c"]);
+    for _ in 0..2 {
+        *host.stream_fault.lock().expect("lock") = Some(ClientFailure::new(
+            FailureCode::new("ui.test_unreachable"),
+            RecoveryKind::ServerUnreachable,
+            "connection refused",
+        ));
+        break_stream(&app, vcx, 0);
+        wait(vcx, 5_000);
+    }
+    let a = ("a".to_owned(), 0);
+    assert_eq!(opened(&host), [a.clone(), a], "one retry, no skip");
     assert_eq!(toast_title(&app, vcx).as_deref(), Some("Playback failed"));
 }
 

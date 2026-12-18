@@ -153,6 +153,17 @@ impl<K: Eq + Hash + Clone> TransientBackoff<K> {
             .filter(|left| !left.is_zero())
     }
 
+    /// Time until the next slot that may still retry comes out of its cooldown.
+    pub(crate) fn next_retry(&self, now: std::time::Instant) -> Option<std::time::Duration> {
+        self.slots
+            .values()
+            .flatten()
+            .flatten()
+            .filter(|(until, count)| *count < MAX_RETRY_ATTEMPTS && now < *until)
+            .map(|(until, _)| until.saturating_duration_since(now))
+            .min()
+    }
+
     pub(crate) fn record_failure(&mut self, key: &K, slot: usize, now: std::time::Instant) {
         if self.slots.len() > PRUNE_THRESHOLD {
             self.slots

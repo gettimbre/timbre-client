@@ -253,15 +253,17 @@ impl TimbreApp {
             if let Some(track) = item.to_track() {
                 if track.id.is_remote() {
                     let provider_item = item.to_provider_item();
-                    self.state
-                        .sources
-                        .upsert_entity(provider_item.to_federated_entity());
                     remote_items.push(provider_item);
                 }
                 tracks.push(track);
             }
         }
         if !remote_items.is_empty() {
+            self.remember_entities(
+                remote_items
+                    .iter()
+                    .map(timbre_client_kernel::ProviderItem::to_federated_entity),
+            );
             let host = Arc::clone(&self.host);
             cx.background_executor()
                 .spawn(async move {

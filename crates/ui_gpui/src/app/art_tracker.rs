@@ -120,6 +120,11 @@ impl ArtFetchTracker {
         self.backoff.remaining(art_id, size.slot(), Instant::now())
     }
 
+    /// Time left before the first of all cooling covers may retry.
+    pub fn next_retry_in(&self) -> Option<Duration> {
+        self.backoff.next_retry(Instant::now())
+    }
+
     /// Pop the next queued artwork request into an active slot if capacity
     /// allows, focal covers first; bulk requests drain newest first.
     pub fn pop_next_queued(&mut self) -> Option<(u64, ArtId, ArtSize)> {
@@ -210,6 +215,68 @@ impl ArtFetchTracker {
     }
 }
 
+/// The one pending wake-up that lets cooling covers retry.
+#[derive(Debug, Default)]
+pub(crate) struct ArtRetryTimer {
+    deadline: Option<Instant>,
+}
+
+impl ArtRetryTimer {
+    /// Deadline to sleep until, or `None` when an earlier wake-up is pending.
+    pub(crate) fn arm(&mut self, deadline: Instant) -> Option<Instant> {
+        if self.deadline.is_some_and(|d| d <= deadline) {
+            return None;
+        }
+        self.deadline = Some(deadline);
+        self.deadline
+    }
+
+    /// Whether the sleep until `deadline` is still the pending one. A sleep
+    /// replaced by an earlier one must not clear the newer deadline.
+    pub(crate) fn fire(&mut self, deadline: Instant) -> bool {
+        if self.deadline != Some(deadline) {
+            return false;
+        }
+        self.deadline = None;
+        true
+    }
+}
+
 fn has_bit(map: &HashMap<ArtId, u8>, art_id: &ArtId, bit: u8) -> bool {
     map.get(art_id).is_some_and(|mask| mask & bit != 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_replaced_retry_sleep_does_not_wake_for_the_newer_one() {
+        let now = Instant::now();
+        let (early, late) = (now + Duration::from_secs(15), now + Duration::from_secs(60));
+        let mut timer = ArtRetryTimer::default();
+        assert_eq!(timer.arm(late), Some(late));
+        assert_eq!(timer.arm(early), Some(early));
+        assert_eq!(timer.arm(late), None, "the early wake-up re-arms for it");
+        assert!(timer.fire(early));
+        assert_eq!(
+            timer.arm(now + Duration::from_secs(90)),
+            Some(now + Duration::from_secs(90))
+        );
+        assert!(!timer.fire(late));
+        assert!(timer.fire(now + Duration::from_secs(90)));
+    }
+
+    #[test]
+    fn covers_still_cooling_after_a_wake_up_get_the_next_one() {
+        let mut backoff = TransientBackoff::default();
+        let now = Instant::now();
+        let (a, b) = (ArtId::new("a").unwrap(), ArtId::new("b").unwrap());
+        backoff.record_failure(&a, 0, now);
+        backoff.record_failure(&b, 0, now + Duration::from_secs(10));
+        let first = backoff.next_retry(now).unwrap();
+        let woke = now + first;
+        assert_eq!(backoff.next_retry(woke), Some(Duration::from_secs(10)));
+        assert_eq!(backoff.next_retry(woke + Duration::from_secs(10)), None);
+    }
 }

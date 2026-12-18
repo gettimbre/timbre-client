@@ -204,7 +204,7 @@ pub struct TimbreApp {
     pub(crate) smooth_scrolls: SmoothScrollStates,
     pub(crate) updates: actions_updates::UpdatesUi,
     pub(crate) lyrics_offset_saves: actions_stream::LyricsOffsetSaver,
-    pub(crate) art_retry_deadline: Option<std::time::Instant>,
+    pub(crate) art_retry: art_tracker::ArtRetryTimer,
 }
 
 impl TimbreApp {

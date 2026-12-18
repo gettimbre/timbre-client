@@ -1,5 +1,6 @@
 //! State container for the `Home` ("Radio & Mixes") feed and staleness rules.
 
+use crate::host::CachedMixFeed;
 use timbre_client_kernel::{MixSection, MixSectionState};
 
 /// Refresh cached Home mix sections when older than 10 minutes.
@@ -30,6 +31,9 @@ pub struct HomeState {
     pub load: HomeLoad,
     /// Whether stored sections have been requested from SQLite at least once.
     pub loaded_stored: bool,
+    /// Grows with every account change. A reply requested under another value
+    /// may still hold the sections of an account that is gone.
+    pub feed_seq: u64,
 }
 
 impl HomeState {
@@ -40,6 +44,19 @@ impl HomeState {
             return true;
         };
         now_ms.saturating_sub(ts) >= HOME_REFRESH_STALE_MS
+    }
+
+    /// Show the stored sections read under `seq` until fresh ones arrive.
+    /// Returns whether anything changed.
+    pub fn apply_stored(&mut self, seq: u64, feed: CachedMixFeed) -> bool {
+        if self.feed_seq != seq || !self.sections.is_empty() {
+            return false;
+        }
+        self.sections = feed.sections;
+        // Once an account changed, the age of the stored feed says nothing
+        // about the sections it lacks.
+        self.oldest_fetched_at_ms = feed.oldest_fetched_at_ms.filter(|_| seq == 0);
+        true
     }
 
     /// Merge freshly fetched sections over stored ones: an `ok` section replaces
@@ -78,6 +95,8 @@ impl HomeState {
     pub fn account_changed(&mut self, provider: &str) {
         self.sections.retain(|s| s.provider != provider);
         self.oldest_fetched_at_ms = None;
+        self.load = HomeLoad::Idle;
+        self.feed_seq = self.feed_seq.wrapping_add(1);
     }
 
     /// Whether a section should be rendered at all.

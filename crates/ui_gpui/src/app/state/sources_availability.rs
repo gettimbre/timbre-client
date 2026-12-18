@@ -42,6 +42,10 @@ impl SourcesUiState {
             && status.needs_link()
         {
             Some(Unavailability::NoAccount)
+        } else if self.entities_evicted > 0
+            && let Some(status) = track_id.provider_id().and_then(|pid| self.provider(pid))
+        {
+            (status.health != ProviderHealth::Ready).then_some(Unavailability::ProviderDegraded)
         } else {
             Some(Unavailability::NotFound)
         };

@@ -166,6 +166,11 @@ impl ArtGpuCache {
         self.tracker.retry_in(art_id, size)
     }
 
+    /// Time left before the first of all cooling covers may be fetched again.
+    pub fn next_retry_in(&self) -> Option<Duration> {
+        self.tracker.next_retry_in()
+    }
+
     /// Store a decoded image and optional palette when `fetch_epoch` matches
     /// the current session epoch, dropping stale or evicted GPU textures and
     /// returning the next queued fetch if capacity freed up.

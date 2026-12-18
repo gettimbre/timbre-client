@@ -3,6 +3,7 @@
 
 use crate::app::TimbreApp;
 use crate::app::actions_playback::unix_now_ms;
+use crate::app::art_tracker::ArtRetryTimer;
 use crate::app::expand_sheet::ExpandSheetView;
 use crate::failures::STREAM_FALLBACK;
 use crate::log_events::STREAM_FALLBACK_STATE;
@@ -243,6 +244,7 @@ impl TimbreApp {
             &self.artists_scroll,
             &self.tracks_scroll,
             &self.playlist_scroll,
+            &self.remote_collection_scroll,
             &self.folders_scroll,
             &self.queue_scroll,
         ] {
@@ -255,12 +257,14 @@ impl TimbreApp {
             &self.artist_detail_scroll,
             &self.search_scroll,
             &self.sources_scroll,
+            &self.remote_scroll,
             &self.favorites_scroll,
             &self.playlists_list_scroll,
             &self.settings_devices_scroll,
         ] {
             handle.set_offset(zero);
         }
+        self.art_retry = ArtRetryTimer::default();
         self.art_cache.update(cx, |cache, cx| {
             cache.clear_and_drop_in(window.as_deref_mut(), cx);
         });

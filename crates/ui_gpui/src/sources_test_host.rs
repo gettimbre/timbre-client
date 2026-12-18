@@ -4,16 +4,19 @@ use crate::host::{
     AppHost, ArtworkAsset, ConnectParams, ConnectedSession, FavoritesSnapshot, PlayTrackOutcome,
     ProviderHost, SavedServer, SyncSummary, UiPrefs, UpdateHost,
 };
+use crate::unified_catalog_test::pitem;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use timbre_client_core::SessionState;
 use timbre_client_kernel::{
     Album, AlbumDetail, AlbumId, AlbumSort, ArtId, Artist, ArtistDetail, ArtistId, AudioDeviceInfo,
-    AudioEvent, Capabilities, ClientFailure, ConfigUpdate, FailureCode, Fallible, FavoriteKind,
-    Folder, FolderId, LibraryRoot, LinkCompletion, LinkPoll, Logger, LyricsTrack, NoopLogger,
-    PlaybackClock, Playlist, PlaylistId, PlaylistSummary, ProviderCollectionKind, ProviderConfig,
-    ProviderHealth, ProviderItem, ProviderSetup, ProviderSetupState, ProviderStatus, RecoveryKind,
-    ReplayGainMode, SavePlayQueue, ScanStatus, SearchEntry, ServerId, Track, TrackId,
+    AudioEvent, Capabilities, ClientFailure, ConfigUpdate, EntityKind, FailureCode, Fallible,
+    FavoriteKind, Folder, FolderId, LibraryRoot, LinkCompletion, LinkPoll, Logger, LyricsTrack,
+    MixSection, NoopLogger, Page, PageQuery, PlaybackClock, Playlist, PlaylistId, PlaylistSummary,
+    ProviderCollectionKind, ProviderConfig, ProviderHealth, ProviderItem, ProviderSetup,
+    ProviderSetupState, ProviderStatus, RecoveryKind, ReplayGainMode, SavePlayQueue, ScanStatus,
+    SearchEntry, ServerId, Track, TrackId,
 };
 
 pub(crate) use crate::sources_test_fixtures::sample_providers;
@@ -29,6 +32,10 @@ pub(crate) struct SourcesTestHost {
     pub(crate) library: Mutex<(u64, Vec<ProviderItem>)>,
     /// `(track id, start_ms)` of every stream the app opened.
     pub(crate) opened: Mutex<Vec<(String, u64)>>,
+    /// Failed range request reported for the next decoder error.
+    pub(crate) stream_fault: Mutex<Option<ClientFailure>>,
+    /// Home feeds returned by the server, one per refresh.
+    pub(crate) mix_replies: Mutex<VecDeque<Vec<MixSection>>>,
 }
 
 impl SourcesTestHost {
@@ -42,6 +49,8 @@ impl SourcesTestHost {
             return_empty_list: AtomicBool::new(false),
             library: Mutex::default(),
             opened: Mutex::new(Vec::new()),
+            stream_fault: Mutex::default(),
+            mix_replies: Mutex::default(),
         }
     }
 
@@ -55,9 +64,35 @@ impl SourcesTestHost {
 }
 
 impl UpdateHost for SourcesTestHost {}
-impl crate::host::DiagnosticsHost for SourcesTestHost {}
+impl crate::host::DiagnosticsHost for SourcesTestHost {
+    fn take_stream_fault(&self, _: &TrackId) -> Option<Box<ClientFailure>> {
+        self.stream_fault.lock().expect("lock").take().map(Box::new)
+    }
+}
 
 impl ProviderHost for SourcesTestHost {
+    fn refresh_mixes(&self) -> Fallible<Vec<MixSection>> {
+        let reply = self.mix_replies.lock().expect("lock").pop_front();
+        reply.ok_or_else(Self::unsupported)
+    }
+
+    /// Every collection holds 100 tracks.
+    fn provider_collection_items(
+        &self,
+        _: &str,
+        collection: &str,
+        _: &PageQuery,
+    ) -> Fallible<Page<ProviderItem>> {
+        let item = |i| pitem(&format!("{collection}-{i}"), EntityKind::Track, "Song");
+        Ok(Page {
+            items: (0..100).map(item).collect(),
+            offset: 0,
+            limit: 100,
+            has_more: false,
+            next_cursor: None,
+        })
+    }
+
     fn library_revision(&self) -> u64 {
         self.library.lock().expect("lock").0
     }

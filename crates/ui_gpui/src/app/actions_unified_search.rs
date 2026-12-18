@@ -135,7 +135,7 @@ impl TimbreApp {
         if track.id.is_remote() {
             let mut entity = item.to_federated_entity();
             entity.id.clone_from(&chosen_id);
-            self.state.sources.upsert_entity(entity);
+            self.remember_entities([entity]);
             let mut provider_item = item.to_provider_item();
             provider_item.id = chosen_id;
             let host = Arc::clone(&self.host);

@@ -8,7 +8,7 @@ use crate::app::art_cache::{
 };
 use gpui::{Context, RenderImage};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use timbre_client_kernel::ArtId;
 
 const RETRY_SLACK: Duration = Duration::from_millis(250);
@@ -99,39 +99,36 @@ impl TimbreApp {
                 && let Some(wait) =
                     cache_entity.read_with(cx, |cache, _| cache.retry_in(&retry_id, size))
             {
-                // Coalesce pending transient retries onto one timer so dozens
-                // of broken covers do not spawn separate full-window repaints.
-                let delay = wait + RETRY_SLACK;
-                let deadline = std::time::Instant::now() + delay;
-                let should_spawn = this
-                    .update(cx, |app, _| {
-                        if app.art_retry_deadline.is_some_and(|d| d <= deadline) {
-                            return false;
-                        }
-                        app.art_retry_deadline = Some(deadline);
-                        true
-                    })
-                    .unwrap_or(false);
-                if should_spawn {
-                    let timer = cx.background_executor().timer(delay);
-                    let weak = this.clone();
-                    cx.spawn(async move |cx| {
-                        timer.await;
-                        let _ = weak.update(cx, |app, cx| {
-                            app.art_retry_deadline = None;
-                            if !app.state.connection.offline_mode {
-                                cx.notify();
-                            }
-                        });
-                    })
-                    .detach();
-                }
+                let _ = this.update(cx, |app, cx| app.arm_art_retry(wait, cx));
             }
             if let Some((next_epoch, next_id, next_size)) = next {
                 let _ = this.update(cx, |app, cx| {
                     app.spawn_art_fetch(next_epoch, next_id, next_size, cx);
                 });
             }
+        })
+        .detach();
+    }
+
+    /// Repaint once `wait` is over so visible covers fetch again. One timer
+    /// serves all of them, so dozens of broken covers do not each repaint.
+    fn arm_art_retry(&mut self, wait: Duration, cx: &mut Context<Self>) {
+        let delay = wait + RETRY_SLACK;
+        let Some(deadline) = self.art_retry.arm(Instant::now() + delay) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |app, cx| {
+                if !app.art_retry.fire(deadline) || app.state.connection.offline_mode {
+                    return;
+                }
+                cx.notify();
+                let next = app.art_cache.read(cx).next_retry_in();
+                if let Some(wait) = next {
+                    app.arm_art_retry(wait, cx);
+                }
+            });
         })
         .detach();
     }

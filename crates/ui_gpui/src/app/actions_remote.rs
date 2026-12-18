@@ -7,9 +7,12 @@ use crate::app::motion::{LOADING_HINT_DELAY, SEARCH_BODY_OMEGA};
 use crate::app::state::Route;
 use crate::app::state::remote::{DiscographyTab, EntityLink, RemotePage, RemoteRef};
 use crate::scale::px;
-use gpui::{Context, Window, point};
+use gpui::{Context, ScrollStrategy, Window, point};
+use std::collections::HashSet;
 use std::sync::Arc;
-use timbre_client_kernel::{AlbumId, ArtistId, PageQuery, ProviderItem, Track};
+use timbre_client_kernel::{
+    AlbumId, ArtistId, FederatedEntity, PageQuery, ProviderItem, Track, TrackId,
+};
 
 const RELATED_PAGE: usize = 30;
 
@@ -71,6 +74,8 @@ impl TimbreApp {
             return;
         }
         self.remote_scroll.set_offset(point(px(0.0), px(0.0)));
+        self.remote_collection_scroll
+            .scroll_to_item(0, ScrollStrategy::Top);
         match page.clone() {
             RemotePage::Album(r) => self.load_remote_album(r, cx),
             RemotePage::Artist(r) => self.load_remote_artist(r, cx),
@@ -101,9 +106,9 @@ impl TimbreApp {
             move |app, res, cx| {
                 match res {
                     Ok(page) => {
-                        for track in &page.tracks {
-                            app.state.sources.upsert_entity(track.to_federated_entity());
-                        }
+                        app.remember_entities(
+                            page.tracks.iter().map(ProviderItem::to_federated_entity),
+                        );
                         app.state.sources.remote.album.resolve(&r, page);
                     }
                     Err(err) => {
@@ -238,6 +243,30 @@ impl TimbreApp {
         cx.notify();
     }
 
+    /// Remember track snapshots without losing those of the play queue.
+    pub(crate) fn remember_entities(
+        &mut self,
+        entities: impl IntoIterator<Item = FederatedEntity>,
+    ) {
+        let pinned = self.queued_entity_ids();
+        for entity in entities {
+            self.state.sources.upsert_entity_keeping(entity, &pinned);
+        }
+    }
+
+    /// Wire ids of the remote tracks in the play queue and of the active track.
+    pub(crate) fn queued_entity_ids(&self) -> HashSet<String> {
+        let active = self.playback.active_track().map(|t| t.id.clone());
+        self.playback
+            .queue()
+            .visible_tracks()
+            .into_iter()
+            .chain(active)
+            .filter(TrackId::is_remote)
+            .map(|id| id.as_str().to_owned())
+            .collect()
+    }
+
     /// Convert provider track items into queue tracks and remember their snapshots.
     pub(crate) fn adopt_remote_tracks(
         &mut self,
@@ -251,11 +280,11 @@ impl TimbreApp {
                 continue;
             }
             if let Some(track) = item.to_track() {
-                self.state.sources.upsert_entity(item.to_federated_entity());
                 tracks.push(track);
                 kept.push(item.clone());
             }
         }
+        self.remember_entities(kept.iter().map(ProviderItem::to_federated_entity));
         let host = Arc::clone(&self.host);
         cx.background_executor()
             .spawn(async move {
