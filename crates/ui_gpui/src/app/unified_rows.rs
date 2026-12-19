@@ -316,11 +316,14 @@ pub(crate) fn render_remote_playlist_list_row(
     view: &WeakEntity<TimbreApp>,
 ) -> AnyElement {
     let parsed = RemoteRef::parse(&item.id);
+    let parsed_play = parsed.clone();
     let title = item.title.clone();
     let art_id = item.art_id.clone();
     let v_click = view.clone();
+    let v_play = view.clone();
     div()
         .id(("uni-pl-row", idx))
+        .group(ROW_GROUP)
         .w_full()
         .h(px(38.0))
         .px(px(12.0))
@@ -351,6 +354,33 @@ pub(crate) fn render_remote_playlist_list_row(
                 .text_color(tokens.ink_primary)
                 .child_ellipsis(item.title.clone()),
         )
-        .child(render_source_badge(badge, tokens))
+        .child(
+            div()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(
+                    borderless_icon_button(
+                        ("uni-pl-play", idx),
+                        Icon::Play,
+                        12.0,
+                        24.0,
+                        false,
+                        tokens,
+                    )
+                    .opacity(0.0)
+                    .group_hover(ROW_GROUP, |s| s.opacity(1.0))
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        if let Some(reference) = parsed_play.clone() {
+                            let _ = v_play.update(cx, |app, cx| {
+                                app.action_play_remote_collection(reference, cx);
+                            });
+                        }
+                    }),
+                )
+                .child(render_source_badge(badge, tokens)),
+        )
         .into_any_element()
 }

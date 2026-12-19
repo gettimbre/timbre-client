@@ -206,6 +206,15 @@ impl SourcesUiState {
 
     /// Where clicking `item` in the library leads.
     pub fn library_open(&self, item: &ProviderItem) -> Option<LibraryOpen> {
+        if item.kind == EntityKind::Playlist {
+            return Some(LibraryOpen::Collection {
+                collection_id: item
+                    .id
+                    .split_once('~')
+                    .map_or_else(|| item.id.clone(), |(_, native)| native.to_owned()),
+                title: item.title.clone(),
+            });
+        }
         if let Some(page) = self.item_page(item) {
             return Some(LibraryOpen::Page(page));
         }

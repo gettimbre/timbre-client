@@ -248,7 +248,7 @@ impl SourcesUiState {
         (artist, album)
     }
 
-    /// Page an album or artist provider item opens, if its provider serves one.
+    /// Page an album, artist, or playlist provider item opens, if available.
     pub fn item_page(&self, item: &ProviderItem) -> Option<RemotePage> {
         let r = RemoteRef::parse(&item.id)?;
         match item.kind {
@@ -258,6 +258,11 @@ impl SourcesUiState {
             EntityKind::Artist if self.supports(&r.provider, capability::ARTIST) => {
                 Some(RemotePage::Artist(r))
             }
+            EntityKind::Playlist => Some(RemotePage::Collection {
+                reference: r,
+                title: item.title.clone(),
+                art_id: item.art_id.clone(),
+            }),
             _ => None,
         }
     }

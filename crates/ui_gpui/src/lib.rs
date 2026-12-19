@@ -24,6 +24,8 @@ mod lyrics_offset_test;
 pub mod lyrics_paint;
 #[cfg(test)]
 mod player_recovery_test;
+#[cfg(test)]
+mod provider_playlist_test;
 #[cfg(all(test, feature = "spike"))]
 mod rail_isolation_test;
 pub mod scale;

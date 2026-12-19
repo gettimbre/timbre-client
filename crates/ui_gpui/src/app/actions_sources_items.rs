@@ -7,12 +7,15 @@ mod unified;
 use crate::app::TimbreApp;
 use crate::app::motion::{LOADING_HINT_DELAY, SEARCH_BODY_OMEGA};
 use crate::app::state::SearchScope;
+use crate::app::state::remote::RemoteRef;
 use crate::scale::px;
 use gpui::{Context, point};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use timbre_client_core::{RecoveryAction, ToastRecovery};
-use timbre_client_kernel::{FavoriteKind, PlaylistId, ProviderItem, SphereMode, TrackId};
+use timbre_client_kernel::{
+    EntityKind, FavoriteKind, PlaylistId, ProviderItem, SphereMode, TrackId,
+};
 
 const REMOTE_SEARCH_DEBOUNCE: Duration = Duration::from_millis(250);
 const REMOTE_SEARCH_LIMIT: usize = 30;
@@ -144,8 +147,25 @@ impl TimbreApp {
         .detach();
     }
 
-    /// Play an ephemeral remote track item immediately, caching its local entity snapshot.
+    /// Play an ephemeral remote item immediately: tracks play directly (caching
+    /// their snapshot), while playlists and albums load their tracklists first.
     pub(crate) fn action_play_provider_item(&mut self, item: ProviderItem, cx: &mut Context<Self>) {
+        match item.kind {
+            EntityKind::Playlist => {
+                if let Some(reference) = RemoteRef::parse(&item.id) {
+                    self.action_play_remote_collection(reference, cx);
+                }
+                return;
+            }
+            EntityKind::Album => {
+                if let Some(reference) = RemoteRef::parse(&item.id) {
+                    self.action_play_remote_album(reference, cx);
+                }
+                return;
+            }
+            EntityKind::Artist => return,
+            EntityKind::Track => {}
+        }
         let Some(track) = item.to_track() else {
             return;
         };

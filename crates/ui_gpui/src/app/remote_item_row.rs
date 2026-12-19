@@ -56,7 +56,21 @@ impl TimbreApp {
         let actions = if is_track {
             self.render_remote_item_actions(idx, item, is_fav, removable, tokens, cx)
         } else {
-            render_kind_tail(item.kind, page.is_some(), tokens)
+            let play_btn = (matches!(item.kind, EntityKind::Playlist | EntityKind::Album)
+                && page.is_some())
+            .then(|| {
+                let play_item = item.clone();
+                borderless_icon_button(("rem-col-play", idx), Icon::Play, 13.0, 28.0, false, tokens)
+                    .tip("Play", theme)
+                    .opacity(0.0)
+                    .group_hover(REMOTE_ROW_GROUP, |s| s.opacity(1.0))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.action_play_provider_item(play_item.clone(), cx);
+                    }))
+                    .into_any_element()
+            });
+            render_kind_tail(item.kind, page.is_some(), play_btn, tokens)
         };
         let dur_ms = item.duration_ms.unwrap_or(0);
         let row_bg = if is_active {

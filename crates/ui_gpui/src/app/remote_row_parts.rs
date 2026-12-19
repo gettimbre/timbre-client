@@ -77,7 +77,12 @@ impl TimbreApp {
     }
 }
 
-pub(crate) fn render_kind_tail(kind: EntityKind, opens: bool, tokens: &ThemeTokens) -> AnyElement {
+pub(crate) fn render_kind_tail(
+    kind: EntityKind,
+    opens: bool,
+    play_btn: Option<AnyElement>,
+    tokens: &ThemeTokens,
+) -> AnyElement {
     let label = match kind {
         EntityKind::Album => "Album",
         EntityKind::Artist => "Artist",
@@ -88,7 +93,8 @@ pub(crate) fn render_kind_tail(kind: EntityKind, opens: bool, tokens: &ThemeToke
         .flex_shrink_0()
         .flex()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(6.0))
+        .when_some(play_btn, gpui::ParentElement::child)
         .child(render_meta_chip(label, false, tokens))
         .when(opens, |row| {
             row.child(

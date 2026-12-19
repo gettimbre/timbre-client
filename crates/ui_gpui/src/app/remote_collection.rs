@@ -66,6 +66,22 @@ impl TimbreApp {
         );
     }
 
+    /// Fetch a remote album's tracklist and immediately start playback.
+    pub(crate) fn action_play_remote_album(&mut self, r: RemoteRef, cx: &mut Context<Self>) {
+        self.spawn_scoped(
+            move |host| host.provider_album(&r.provider, &r.id),
+            move |app, res, cx| match res {
+                Ok(page) => {
+                    if !page.tracks.is_empty() {
+                        app.action_play_remote_items(&page.tracks, 0, false, cx);
+                    }
+                }
+                Err(err) => app.route_failure(&err, cx),
+            },
+            cx,
+        );
+    }
+
     fn fetch_collection_page(
         &mut self,
         r: RemoteRef,

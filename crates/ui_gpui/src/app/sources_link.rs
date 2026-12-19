@@ -1,10 +1,7 @@
-//! Inline OAuth, device-code, and token-paste link card plus remote collection
-//! list rows rendered inside `Route::Sources`.
+//! Inline OAuth, device-code, and token-paste link card rendered inside
+//! `Route::Sources`.
 
 use crate::app::TimbreApp;
-use crate::app::art_cache::ArtSize;
-use crate::app::cover_art::render_cover_box;
-use crate::app::ellipsis::EllipsisExt;
 use crate::app::state::ActiveLinkFlow;
 use crate::app::state::format_meta::shorten_middle;
 use crate::app::widgets::{
@@ -12,14 +9,12 @@ use crate::app::widgets::{
     secondary_icon_button, with_tnum,
 };
 use crate::app::widgets_links::{linked_text, opens_link, url_link};
-use crate::icons::{Icon, icon};
+use crate::icons::Icon;
 use crate::scale::px;
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, FontWeight, div, hsla, prelude::*};
 use std::time::Instant;
-use timbre_client_kernel::{ArtId, LinkStart, ProviderHealth, ProviderItem, ProviderStatus};
-
-const COLLECTION_ROW_GROUP: &str = "src-col-row-grp";
+use timbre_client_kernel::{LinkStart, ProviderHealth, ProviderStatus};
 
 impl TimbreApp {
     pub(crate) fn render_link_flow_card(
@@ -243,89 +238,6 @@ fn render_device_code_step(
                 .child(copy_btn.on_click(cx.listener(move |this, _, _, cx| {
                     this.action_copy_link_value(copy_code.clone(), cx);
                 }))),
-        )
-        .into_any_element()
-}
-
-pub(crate) fn render_collection_row(
-    app: &TimbreApp,
-    idx: usize,
-    provider_id: &str,
-    item: &ProviderItem,
-    tokens: &ThemeTokens,
-    cx: &mut Context<TimbreApp>,
-) -> AnyElement {
-    let pid = provider_id.to_owned();
-    let cid = item
-        .id
-        .split_once('~')
-        .map_or_else(|| item.id.clone(), |(_, native)| native.to_owned());
-    let title = item.title.clone();
-    let art_id = item.art_id.as_deref().and_then(|raw| ArtId::new(raw).ok());
-    let art = app.cover_image(art_id.as_ref(), ArtSize::Mini, cx);
-    let thumb = if art.is_some() {
-        render_cover_box(
-            art,
-            &item.id,
-            &item.title,
-            34.0,
-            5.0,
-            false,
-            app.state.theme,
-            tokens,
-        )
-    } else {
-        div()
-            .w(px(34.0))
-            .h(px(34.0))
-            .flex_shrink_0()
-            .rounded(px(5.0))
-            .bg(tokens.control_fill)
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(icon(Icon::Playlists, 15.0, tokens.ink_secondary))
-    };
-
-    div()
-        .id(("src-col", idx))
-        .group(COLLECTION_ROW_GROUP)
-        .w_full()
-        .h(px(48.0))
-        .px(px(10.0))
-        .rounded(px(8.0))
-        .hover(|s| s.bg(tokens.hover_fill))
-        .active(|s| s.bg(tokens.active_fill))
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(12.0))
-        .cursor_pointer()
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.action_open_provider_collection(pid.clone(), cid.clone(), title.clone(), cx);
-        }))
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .flex()
-                .items_center()
-                .gap(px(12.0))
-                .child(thumb)
-                .child(
-                    div()
-                        .min_w(px(0.0))
-                        .text_size(px(13.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(tokens.ink_primary)
-                        .child_ellipsis(item.title.clone()),
-                ),
-        )
-        .child(
-            div()
-                .opacity(0.45)
-                .group_hover(COLLECTION_ROW_GROUP, |s| s.opacity(1.0))
-                .child(icon(Icon::ArrowRight, 14.0, tokens.ink_secondary)),
         )
         .into_any_element()
 }
