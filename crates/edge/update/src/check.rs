@@ -40,9 +40,30 @@ pub struct LatestRelease {
     pub source: CheckSource,
 }
 
+const MAX_NOTES_BYTES: usize = 8 * 1024;
+
 #[derive(Deserialize)]
 struct ReleaseWire {
     tag_name: String,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    published_at: Option<String>,
+}
+
+fn clip_notes(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.len() <= MAX_NOTES_BYTES {
+        return Some(trimmed.to_owned());
+    }
+    let mut end = MAX_NOTES_BYTES;
+    while end > 0 && !trimmed.is_char_boundary(end) {
+        end -= 1;
+    }
+    Some(trimmed.get(..end).unwrap_or("").to_owned())
 }
 
 fn usable_etag(raw: Option<&str>) -> Option<String> {
@@ -52,11 +73,25 @@ fn usable_etag(raw: Option<&str>) -> Option<String> {
     .map(str::to_owned)
 }
 
-fn remember(cache: &mut UpdateCache, version: &Version, etag: Option<String>, now: u64) {
+fn remember(
+    cache: &mut UpdateCache,
+    version: &Version,
+    etag: Option<String>,
+    notes: Option<String>,
+    published_at: Option<String>,
+    now: u64,
+) {
+    let changed = cache.latest_version.as_deref() != Some(version.to_string().as_str());
     cache.checked_at = now;
     cache.etag = etag;
     cache.latest_version = Some(version.to_string());
     cache.release_url = Some(policy::release_page(version));
+    if notes.is_some() || changed {
+        cache.release_notes = notes;
+    }
+    if published_at.is_some() || changed {
+        cache.published_at = published_at;
+    }
 }
 
 fn via_api(
@@ -95,7 +130,14 @@ fn via_api(
             let wire: ReleaseWire = serde_json::from_slice(&response.body)
                 .map_err(|err| bad_response(err.to_string()))?;
             let version = Version::parse(&wire.tag_name)?;
-            remember(cache, &version, usable_etag(response.header("etag")), now);
+            remember(
+                cache,
+                &version,
+                usable_etag(response.header("etag")),
+                clip_notes(wire.body.as_deref()),
+                wire.published_at.filter(|s| s.len() <= 64),
+                now,
+            );
             Ok(LatestRelease {
                 release_url: policy::release_page(&version),
                 version,
@@ -115,7 +157,7 @@ fn via_redirect(
     let version = policy::tag_from_latest_redirect(&target)?;
     // The API ETag described another answer; keeping it could later turn a
     // 304 into this stale version.
-    remember(cache, &version, None, now);
+    remember(cache, &version, None, None, None, now);
     Ok(LatestRelease {
         release_url: policy::release_page(&version),
         version,

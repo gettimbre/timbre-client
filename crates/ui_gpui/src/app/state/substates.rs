@@ -236,6 +236,7 @@ pub struct RecoveryUiState {
     pub collecting_diagnostics: bool,
     /// Result line of the last diagnostics action.
     pub diagnostics_note: Option<String>,
+    pub diagnostics_issue_url: Option<String>,
 }
 
 /// Collection of smooth-scroll states owned by `TimbreApp`.

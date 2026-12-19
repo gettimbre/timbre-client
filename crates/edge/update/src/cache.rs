@@ -10,7 +10,7 @@ use std::path::Path;
 pub const CHECK_INTERVAL_SECS: u64 = 24 * 60 * 60;
 /// Environment switch that turns automatic checks off.
 pub const NO_UPDATE_CHECK_ENV: &str = "TIMBRE_NO_UPDATE_CHECK";
-const MAX_CACHE_BYTES: u64 = 16 * 1024;
+const MAX_CACHE_BYTES: u64 = 32 * 1024;
 
 const fn default_true() -> bool {
     true
@@ -34,9 +34,18 @@ pub struct UpdateCache {
     /// Release page of `latest_version`.
     #[serde(default)]
     pub release_url: Option<String>,
+    /// Truncated markdown release notes from the latest release.
+    #[serde(default)]
+    pub release_notes: Option<String>,
+    /// RFC 3339 publish timestamp of `latest_version`.
+    #[serde(default)]
+    pub published_at: Option<String>,
     /// Version the user hid the banner for.
     #[serde(default)]
     pub dismissed_version: Option<String>,
+    /// Last version whose "What's New" notes the user has already seen.
+    #[serde(default)]
+    pub last_seen_version: Option<String>,
 }
 
 impl Default for UpdateCache {
@@ -47,7 +56,10 @@ impl Default for UpdateCache {
             etag: None,
             latest_version: None,
             release_url: None,
+            release_notes: None,
+            published_at: None,
             dismissed_version: None,
+            last_seen_version: None,
         }
     }
 }

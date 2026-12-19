@@ -18,6 +18,15 @@ pub trait DiagnosticsHost: Send + Sync {
         String::new()
     }
 
+    /// Write a strictly redacted bug-report file in the logs folder and return
+    /// `(saved_path, github_issue_url)`.
+    ///
+    /// # Errors
+    /// Returns an I/O failure if the file cannot be written.
+    fn export_bug_report(&self) -> Fallible<(PathBuf, String)> {
+        Err(unsupported())
+    }
+
     /// Last log lines, for `Copy log`.
     fn recent_log(&self) -> String {
         String::new()

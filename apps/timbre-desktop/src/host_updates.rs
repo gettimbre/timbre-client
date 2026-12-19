@@ -9,8 +9,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use timbre_client_kernel::{Fallible, Level, LogValue, Logger, ServerUpdateStatus};
 use timbre_edge_http::{HttpClient, HttpClientConfig, TlsProfile};
 use timbre_edge_update::{
-    CURRENT_VERSION, InstallKind, Platform, UpdateCache, Version, apply_update, check_latest,
-    env_disabled, failures, log_events, relaunch,
+    CURRENT_VERSION, InstallKind, Platform, UpdateCache, Version, apply_update, bundled_notes_for,
+    check_latest, env_disabled, extract_bullets, failures, is_newer, log_events, relaunch,
 };
 use timbre_ui_gpui::host::{UpdateHost, UpdateStatus};
 
@@ -25,17 +25,31 @@ pub(crate) struct DesktopUpdater {
     cache: Mutex<UpdateCache>,
     http: OnceLock<Arc<HttpClient>>,
     exe: Option<PathBuf>,
+    instance_lock: Arc<Mutex<Option<std::fs::File>>>,
     logger: Arc<dyn Logger>,
 }
 
 impl DesktopUpdater {
-    pub(crate) fn new(data_dir: &Path, logger: Arc<dyn Logger>) -> Self {
+    pub(crate) fn new(
+        data_dir: &Path,
+        logger: Arc<dyn Logger>,
+        instance_lock: Arc<Mutex<Option<std::fs::File>>>,
+    ) -> Self {
         let cache_path = data_dir.join("updates.json");
+        let mut loaded = UpdateCache::load(&cache_path);
+        // On a brand-new install with no previous cache, record the current
+        // version as seen; on an upgrade from an older version, leave
+        // `last_seen_version` as the older version so "What's New" opens once.
+        if loaded.last_seen_version.is_none() && loaded.checked_at == 0 {
+            loaded.last_seen_version = Some(CURRENT_VERSION.to_owned());
+            let _ = loaded.save(&cache_path);
+        }
         Self {
-            cache: Mutex::new(UpdateCache::load(&cache_path)),
+            cache: Mutex::new(loaded),
             cache_path,
             http: OnceLock::new(),
             exe: timbre_edge_update::running_exe().ok(),
+            instance_lock,
             logger,
         }
     }
@@ -68,10 +82,34 @@ impl DesktopUpdater {
     fn status(&self) -> UpdateStatus {
         let cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
         let kind = self.install_kind();
+        let release_notes = cache
+            .release_notes
+            .as_deref()
+            .map(|md| extract_bullets(md, 5))
+            .filter(|bullets| !bullets.is_empty())
+            .or_else(|| {
+                cache
+                    .latest_version
+                    .as_deref()
+                    .map(|ver| bundled_notes_for(ver, 5))
+            })
+            .unwrap_or_default();
+        let whats_new_notes = bundled_notes_for(CURRENT_VERSION, 6);
+        let upgraded = match cache.last_seen_version.as_deref() {
+            Some(prev) => is_newer(CURRENT_VERSION, prev),
+            None => true,
+        };
+        let whats_new_version =
+            (upgraded && !whats_new_notes.is_empty()).then(|| CURRENT_VERSION.to_owned());
         UpdateStatus {
             current: CURRENT_VERSION.to_owned(),
             latest: cache.latest_version.clone(),
+            release_url: cache.release_url.clone(),
+            release_notes,
+            published_at: cache.published_at.clone(),
             dismissed_version: cache.dismissed_version.clone(),
+            whats_new_version,
+            whats_new_notes,
             auto_check: cache.auto_check,
             env_disabled: env_disabled(),
             command: kind.command().map(str::to_owned),
@@ -92,9 +130,17 @@ impl DesktopUpdater {
         let result = check_latest(http.as_ref(), &mut snapshot, now_secs());
         if let Ok(latest) = &result {
             self.with_cache(|cache| {
-                let keep = (cache.auto_check, cache.dismissed_version.clone());
+                let keep = (
+                    cache.auto_check,
+                    cache.dismissed_version.clone(),
+                    cache.last_seen_version.clone(),
+                );
                 *cache = snapshot;
-                (cache.auto_check, cache.dismissed_version) = keep;
+                (
+                    cache.auto_check,
+                    cache.dismissed_version,
+                    cache.last_seen_version,
+                ) = keep;
             });
             self.logger.emit(
                 Level::Info,
@@ -134,6 +180,11 @@ impl DesktopUpdater {
             log_events::INSTALLED,
             &[("version", latest.to_string().as_str().log_value())],
         );
+        // Release the advisory single-instance lock before spawning the new
+        // binary so it never exits early with AlreadyRunning during handoff.
+        if let Ok(mut guard) = self.instance_lock.lock() {
+            let _ = guard.take();
+        }
         relaunch(exe)
     }
 }
@@ -163,6 +214,12 @@ impl UpdateHost for DesktopHost {
     fn dismiss_update(&self, version: &str) -> UpdateStatus {
         self.updater
             .with_cache(|cache| cache.dismissed_version = Some(version.to_owned()));
+        self.updater.status()
+    }
+
+    fn dismiss_whats_new(&self, version: &str) -> UpdateStatus {
+        self.updater
+            .with_cache(|cache| cache.last_seen_version = Some(version.to_owned()));
         self.updater.status()
     }
 

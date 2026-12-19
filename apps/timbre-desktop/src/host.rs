@@ -105,6 +105,7 @@ impl DesktopHost {
         data_dir: &Path,
         context: Arc<LogContext>,
         logger: Arc<dyn Logger>,
+        instance_lock: Arc<Mutex<Option<std::fs::File>>>,
     ) -> Fallible<Self> {
         let storage = Arc::new(SqliteStorage::new(data_dir, Arc::clone(&logger))?);
         let keychain = Arc::new(OsKeychainStore::new(Arc::clone(&logger)));
@@ -176,7 +177,11 @@ impl DesktopHost {
             account_epochs: Arc::default(),
             library_syncs: Arc::default(),
             mpris,
-            updater: crate::host_updates::DesktopUpdater::new(data_dir, Arc::clone(&logger)),
+            updater: crate::host_updates::DesktopUpdater::new(
+                data_dir,
+                Arc::clone(&logger),
+                instance_lock,
+            ),
             local_server: Arc::new(LocalServerManager::new(
                 data_dir.join("local-server"),
                 context.logs_dir.join("local-server.log"),

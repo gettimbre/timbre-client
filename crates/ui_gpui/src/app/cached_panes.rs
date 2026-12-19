@@ -215,6 +215,9 @@ impl Render for OverlayHostView {
             if let Some(tls) = app.state.recovery.tls_prompt.as_ref() {
                 layer = layer.child(app.render_tls_dialog(tls, &tokens, cx));
             }
+            if app.updates.whats_new_open {
+                layer = layer.child(app.render_whats_new_modal(&tokens, cx));
+            }
             layer.into_any_element()
         })
     }

@@ -4,6 +4,7 @@ use crate::app::TimbreApp;
 use crate::app::actions_diagnostics::REPORT_CONTENTS;
 use crate::app::settings::{section_label, segment_item, segmented_track};
 use crate::app::widgets_buttons::ghost_button;
+use crate::app::widgets_links::link;
 use crate::scale::px;
 use crate::theme::ThemeTokens;
 use gpui::{AnyElement, Context, div, prelude::*};
@@ -50,6 +51,11 @@ impl TimbreApp {
         } else {
             "Copy Diagnostics"
         };
+        let export_label = if self.state.recovery.collecting_diagnostics {
+            "Exporting..."
+        } else {
+            "Export Redacted Bug Report"
+        };
         let mut switch = segmented_track(tokens);
         for (idx, (label, value)) in [("Off", false), ("On", true)].into_iter().enumerate() {
             switch = switch.child(
@@ -94,9 +100,26 @@ impl TimbreApp {
                             ),
                     ),
             )
+            .child(
+                ghost_button("set-export-bug", None, export_label, false, tokens)
+                    .h(px(30.0))
+                    .on_click(cx.listener(|this, _, _, cx| this.action_export_bug_report(cx))),
+            )
             .when_some(self.state.recovery.diagnostics_note.clone(), |el, note| {
                 el.child(small(note))
             })
+            .when_some(
+                self.state.recovery.diagnostics_issue_url.clone(),
+                |el, url| {
+                    el.child(link(
+                        "set-diag-issue-link",
+                        "Open GitHub Issue",
+                        &url,
+                        11.0,
+                        tokens,
+                    ))
+                },
+            )
             .child(
                 div()
                     .text_xs()

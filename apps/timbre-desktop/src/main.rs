@@ -33,11 +33,52 @@ mod stream_fault;
 
 use host::DesktopHost;
 use logger::{DesktopLogger, LogContext};
+use std::io::Write as _;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use timbre_client_kernel::{Level, LogValue, Logger};
 use timbre_ui_gpui::host::AppHost;
+
+fn handle_cli_flags() -> Option<ExitCode> {
+    for arg in std::env::args_os().skip(1) {
+        let Some(flag) = arg.to_str() else {
+            continue;
+        };
+        match flag {
+            "-h" | "--help" => {
+                let mut stdout = std::io::stdout().lock();
+                let ok = writeln!(
+                    stdout,
+                    "timbre-desktop {}\nUsage: timbre-desktop [--help] [--version]\n\nNative desktop client for Timbre.\nLogs: ~/.local/share/timbre/logs/desktop.log (or %LOCALAPPDATA%\\Timbre\\logs\\desktop.log)",
+                    timbre_edge_update::CURRENT_VERSION
+                )
+                .is_ok();
+                return Some(if ok {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::FAILURE
+                });
+            }
+            "-V" | "--version" => {
+                let mut stdout = std::io::stdout().lock();
+                let ok = writeln!(
+                    stdout,
+                    "timbre-desktop {}",
+                    timbre_edge_update::CURRENT_VERSION
+                )
+                .is_ok();
+                return Some(if ok {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::FAILURE
+                });
+            }
+            _ => {}
+        }
+    }
+    None
+}
 
 fn default_data_dir() -> PathBuf {
     #[cfg(target_os = "windows")]
@@ -84,6 +125,9 @@ fn remove_stale_executables(logger: &dyn Logger) {
 }
 
 fn main() -> ExitCode {
+    if let Some(code) = handle_cli_flags() {
+        return code;
+    }
     #[cfg(feature = "spike")]
     if std::env::var_os("TIMBRE_SPIKE").is_some() {
         timbre_ui_gpui::run_spike();
@@ -91,17 +135,18 @@ fn main() -> ExitCode {
     }
 
     let data_dir = default_data_dir();
-    let _instance_lock = match instance_lock::acquire(&data_dir) {
+    let relaunch_wait = std::env::var_os(timbre_edge_update::RELAUNCH_WAIT_ENV).is_some();
+    let instance_lock_file = match instance_lock::acquire_for_startup(&data_dir, relaunch_wait) {
         instance_lock::InstanceLock::Acquired(file) => Some(file),
         instance_lock::InstanceLock::AlreadyRunning => return ExitCode::SUCCESS,
         instance_lock::InstanceLock::Failed(err) => {
-            let _ = std::io::Write::write_all(
-                &mut std::io::stderr(),
+            let _ = std::io::stderr().write_all(
                 format!("timbre: warning: instance lock failed (continuing): {err}\n").as_bytes(),
             );
             None
         }
     };
+    let instance_lock = Arc::new(Mutex::new(instance_lock_file));
     let context = Arc::new(LogContext::new(&data_dir));
     let desktop_logger = Arc::new(DesktopLogger::new(Arc::clone(&context)));
     let logger: Arc<dyn Logger> = Arc::clone(&desktop_logger) as Arc<dyn Logger>;
@@ -114,12 +159,18 @@ fn main() -> ExitCode {
         .name("timbre-os-version".to_owned())
         .spawn(crash::detect_os);
     remove_stale_executables(logger.as_ref());
-    match DesktopHost::new(&data_dir, context, Arc::clone(&logger)) {
+    let exit_code = match DesktopHost::new(
+        &data_dir,
+        context,
+        Arc::clone(&logger),
+        Arc::clone(&instance_lock),
+    ) {
         Ok(desktop_host) => {
             let desktop_host = Arc::new(desktop_host);
             let app_host: Arc<dyn AppHost> = Arc::clone(&desktop_host) as Arc<dyn AppHost>;
             timbre_ui_gpui::run_app(app_host);
             desktop_host.shutdown();
+            ExitCode::SUCCESS
         }
         Err(err) => {
             logger.emit(
@@ -130,8 +181,15 @@ fn main() -> ExitCode {
                     ("message", err.public_message.as_str().log_value()),
                 ],
             );
+            let _ = writeln!(
+                std::io::stderr(),
+                "timbre-desktop: startup failed ({}): {}",
+                err.code.as_str(),
+                err.public_message
+            );
+            ExitCode::FAILURE
         }
-    }
+    };
     desktop_logger.flush();
-    ExitCode::SUCCESS
+    exit_code
 }

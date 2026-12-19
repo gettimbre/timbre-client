@@ -158,6 +158,7 @@ mod tests {
             &dir,
             Arc::new(crate::logger::LogContext::new(&dir)),
             Arc::new(NoopLogger),
+            Arc::new(std::sync::Mutex::new(None)),
         )
         .expect("init desktop host");
         let first = host

@@ -195,6 +195,10 @@ pub fn remove_stale(exe: &Path) -> usize {
     removed
 }
 
+/// Environment flag set on a relaunched self-updated process so it waits
+/// briefly for the exiting instance to release its advisory lock.
+pub const RELAUNCH_WAIT_ENV: &str = "TIMBRE_RELAUNCH_WAIT";
+
 /// Start `exe` again with this process's arguments.
 ///
 /// # Errors
@@ -202,6 +206,7 @@ pub fn remove_stale(exe: &Path) -> usize {
 pub fn relaunch(exe: &Path) -> Fallible {
     std::process::Command::new(exe)
         .args(std::env::args_os().skip(1))
+        .env(RELAUNCH_WAIT_ENV, "1")
         .spawn()
         .map(drop)
         .map_err(|err| failed("relaunch", &err))

@@ -7,8 +7,11 @@
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 const LOCK_FILE_NAME: &str = "timbre.instance.lock";
+const RELAUNCH_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
+const RELAUNCH_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 pub(crate) enum InstanceLock {
     Acquired(File),
@@ -18,6 +21,23 @@ pub(crate) enum InstanceLock {
 
 pub(crate) fn acquire(data_dir: &Path) -> InstanceLock {
     acquire_at(&lock_path(data_dir))
+}
+
+/// Acquire the instance lock, retrying briefly when relaunched after a
+/// self-update so the exiting process has time to drop its file handle.
+pub(crate) fn acquire_for_startup(data_dir: &Path, wait_on_relaunch: bool) -> InstanceLock {
+    if !wait_on_relaunch {
+        return acquire(data_dir);
+    }
+    let deadline = Instant::now() + RELAUNCH_WAIT_TIMEOUT;
+    loop {
+        match acquire(data_dir) {
+            InstanceLock::AlreadyRunning if Instant::now() < deadline => {
+                std::thread::sleep(RELAUNCH_POLL_INTERVAL);
+            }
+            outcome => return outcome,
+        }
+    }
 }
 
 fn lock_path(data_dir: &Path) -> PathBuf {

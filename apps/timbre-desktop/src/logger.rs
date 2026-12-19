@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use timbre_client_kernel::{Level, LogEvent, Logger, Redactor, Value};
 use timbre_edge_diagnostics::{LogRing, RotatingFile};
 
-pub(crate) const LOG_FILE: &str = "timbre-desktop.log";
+pub(crate) const LOG_FILE: &str = "desktop.log";
 /// Logs of builds that did not redact.
 const OLD_LOG_FILES: [&str; 2] = ["timbre.log", "timbre.log.prev"];
 pub(crate) const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;

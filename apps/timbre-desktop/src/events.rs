@@ -27,6 +27,9 @@ pub(crate) mod failures {
     /// Offline downloads are unsupported for remote or non-byte-range streams.
     pub(crate) const OFFLINE_UNSUPPORTED: FailureCode =
         FailureCode::new("desktop.offline_unsupported");
+    /// Exporting a redacted bug report file to the logs folder failed.
+    pub(crate) const DIAGNOSTICS_EXPORT_FAILED: FailureCode =
+        FailureCode::new("desktop.diagnostics_export_failed");
 
     pub(crate) fn not_connected() -> Box<ClientFailure> {
         Box::new(ClientFailure::new(

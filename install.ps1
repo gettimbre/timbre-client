@@ -118,8 +118,15 @@ param([switch]$NoShortcut)
         $dir = $env:TIMBRE_INSTALL_DIR
         if (-not $dir) { $dir = Join-Path $env:LOCALAPPDATA 'timbre\bin' }
         New-Item -ItemType Directory -Force -Path $dir | Out-Null
-        Copy-Item -Force -Path $exe -Destination (Join-Path $dir 'timbre-desktop.exe')
-        Write-Host "Installed $(Join-Path $dir 'timbre-desktop.exe')"
+        $dest = Join-Path $dir 'timbre-desktop.exe'
+        $staged = "$dest.new"
+        $backup = "$dest.old"
+        Copy-Item -Force -Path $exe -Destination $staged
+        if (Test-Path $backup) { Remove-Item -Force -Path $backup -ErrorAction SilentlyContinue }
+        if (Test-Path $dest) { Move-Item -Force -Path $dest -Destination $backup }
+        Move-Item -Force -Path $staged -Destination $dest
+        Remove-Item -Force -Path $backup -ErrorAction SilentlyContinue
+        Write-Host "Installed $dest"
     } finally {
         Remove-Item -Recurse -Force -Path $tmp -ErrorAction SilentlyContinue
     }

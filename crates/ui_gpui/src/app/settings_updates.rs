@@ -4,6 +4,7 @@
 
 use crate::app::TimbreApp;
 use crate::app::settings::{section_label, segment_item, segmented_track};
+use crate::app::whats_new::changelog_bullets;
 use crate::app::widgets_buttons::{ghost_button, primary_button};
 use crate::app::widgets_links::link;
 use crate::icons::Icon;
@@ -153,13 +154,7 @@ impl TimbreApp {
             .into_any_element()
     }
 
-    pub(crate) fn render_updates_section(
-        &self,
-        tokens: &ThemeTokens,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let version_row = self.render_update_version_row(tokens);
-        let auto_row = self.render_update_auto_row(tokens, cx);
+    fn render_update_actions(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> gpui::Div {
         let ui = &self.updates;
         let status = &ui.status;
         let check_label = if ui.checking {
@@ -167,17 +162,27 @@ impl TimbreApp {
         } else {
             "Check now"
         };
-        let mut actions = div().w_full().flex().items_center().gap(px(6.0)).child(
-            ghost_button(
-                "set-upd-check",
-                Some(Icon::Refresh),
-                check_label,
-                false,
-                tokens,
+        let mut actions = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                ghost_button(
+                    "set-upd-check",
+                    Some(Icon::Refresh),
+                    check_label,
+                    false,
+                    tokens,
+                )
+                .h(px(30.0))
+                .on_click(cx.listener(|this, _, _, cx| this.action_update_check_now(cx))),
             )
-            .h(px(30.0))
-            .on_click(cx.listener(|this, _, _, cx| this.action_update_check_now(cx))),
-        );
+            .child(
+                ghost_button("set-upd-whats-new", None, "What's New", false, tokens)
+                    .h(px(30.0))
+                    .on_click(cx.listener(|this, _, _, cx| this.action_open_whats_new(cx))),
+            );
         if status.available() && status.can_self_update() {
             let label = if ui.installing {
                 "Updating..."
@@ -192,6 +197,19 @@ impl TimbreApp {
                     .on_click(cx.listener(|this, _, _, cx| this.action_update_install(cx))),
             );
         }
+        actions
+    }
+
+    pub(crate) fn render_updates_section(
+        &self,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let version_row = self.render_update_version_row(tokens);
+        let auto_row = self.render_update_auto_row(tokens, cx);
+        let actions = self.render_update_actions(tokens, cx);
+        let ui = &self.updates;
+        let status = &ui.status;
 
         let mut section = div()
             .flex()
@@ -201,6 +219,18 @@ impl TimbreApp {
             .child(version_row)
             .child(auto_row)
             .child(actions);
+        if status.available() && !status.release_notes.is_empty() {
+            let notes_url = status.release_url.clone().unwrap_or_else(releases_page);
+            section = section
+                .child(changelog_bullets(&status.release_notes, 4, tokens))
+                .child(link(
+                    "set-upd-notes-link",
+                    "Full release notes",
+                    &notes_url,
+                    11.0,
+                    tokens,
+                ));
+        }
         if status.available()
             && let (Some(command), Some(manager)) = (&status.command, &status.manager)
         {

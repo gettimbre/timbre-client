@@ -8,6 +8,7 @@ const ALLOWED: &[&str] = &[
     ".githooks",
     ".gitignore",
     "AGENTS.md",
+    "CHANGELOG.md",
     "Cargo.lock",
     "Cargo.toml",
     "LICENSE",

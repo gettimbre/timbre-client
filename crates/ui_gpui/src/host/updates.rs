@@ -16,8 +16,18 @@ pub struct UpdateStatus {
     pub current: String,
     /// Newest published version from the last check.
     pub latest: Option<String>,
+    /// Release page URL for `latest`.
+    pub release_url: Option<String>,
+    /// Parsed plain-text changelog highlights for `latest`.
+    pub release_notes: Vec<String>,
+    /// Publish timestamp for `latest`, when known.
+    pub published_at: Option<String>,
     /// Version the banner was hidden for.
     pub dismissed_version: Option<String>,
+    /// Non-empty right after an upgrade until the user dismisses "What's New".
+    pub whats_new_version: Option<String>,
+    /// Bullet points for the current build's "What's New" modal.
+    pub whats_new_notes: Vec<String>,
     /// Whether the client checks by itself once a day.
     pub auto_check: bool,
     /// `TIMBRE_NO_UPDATE_CHECK` turned automatic checks off.
@@ -130,6 +140,11 @@ pub trait UpdateHost: Send + Sync {
 
     /// Hide the banner for `version`.
     fn dismiss_update(&self, _version: &str) -> UpdateStatus {
+        self.update_status()
+    }
+
+    /// Record that the user dismissed the post-upgrade "What's New" modal.
+    fn dismiss_whats_new(&self, _version: &str) -> UpdateStatus {
         self.update_status()
     }
 

@@ -10,6 +10,7 @@ mod check;
 mod events;
 mod install;
 mod install_kind;
+mod notes;
 mod owner;
 pub mod policy;
 mod sums;
@@ -26,9 +27,10 @@ pub use check::{CheckSource, LatestRelease, check_latest, latest_version_for_rep
 pub use events::{failures, log_events};
 pub use install::Platform;
 pub use install_kind::{HOMEBREW_PREFIX_ENV, InstallKind, running_exe};
+pub use notes::{bundled_notes_for, extract_bullets};
 pub use policy::ReleaseRepo;
 pub use sums::{Sums, digests_match};
-pub use swap::{relaunch, remove_stale, swap_executable};
+pub use swap::{RELAUNCH_WAIT_ENV, relaunch, remove_stale, swap_executable};
 pub use transport::UpdateTransport;
 pub use version::{Version, is_newer};
 

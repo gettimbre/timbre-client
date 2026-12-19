@@ -14,6 +14,7 @@ pub(crate) struct UpdatesUi {
     pub(crate) server_lines: Vec<ServerUpdateLine>,
     pub(crate) checking: bool,
     pub(crate) installing: bool,
+    pub(crate) whats_new_open: bool,
     /// Result line under the buttons (`Up to date`, or a failure).
     pub(crate) note: Option<String>,
     /// Command most recently copied, for the `Copied` label.
@@ -22,8 +23,10 @@ pub(crate) struct UpdatesUi {
 
 impl UpdatesUi {
     pub(crate) fn new(status: UpdateStatus) -> Self {
+        let whats_new_open = status.whats_new_version.is_some();
         Self {
             status,
+            whats_new_open,
             ..Self::default()
         }
     }
@@ -130,6 +133,24 @@ impl TimbreApp {
             self.updates.status = self.host.dismiss_update(&latest);
         }
         self.updates.server_lines.clear();
+        cx.notify();
+    }
+
+    pub(crate) fn action_open_whats_new(&mut self, cx: &mut Context<Self>) {
+        self.state.settings_open = false;
+        self.updates.whats_new_open = true;
+        cx.notify();
+    }
+
+    pub(crate) fn action_dismiss_whats_new(&mut self, cx: &mut Context<Self>) {
+        self.updates.whats_new_open = false;
+        let version = self
+            .updates
+            .status
+            .whats_new_version
+            .clone()
+            .unwrap_or_else(|| self.updates.status.current.clone());
+        self.updates.status = self.host.dismiss_whats_new(&version);
         cx.notify();
     }
 

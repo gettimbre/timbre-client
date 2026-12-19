@@ -118,6 +118,7 @@ mod unified_rows;
 mod unified_views;
 mod update_banner;
 pub(crate) mod volume_slider;
+mod whats_new;
 pub mod widgets;
 mod widgets_buttons;
 mod widgets_links;

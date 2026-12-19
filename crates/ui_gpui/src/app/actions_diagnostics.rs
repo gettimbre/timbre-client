@@ -234,6 +234,7 @@ impl TimbreApp {
         }
         self.state.recovery.collecting_diagnostics = true;
         self.state.recovery.diagnostics_note = None;
+        self.state.recovery.diagnostics_issue_url = None;
         self.spawn_scoped(
             |host| host.diagnostics_text(),
             |app, text, cx| {
@@ -241,6 +242,40 @@ impl TimbreApp {
                 app.state.recovery.collecting_diagnostics = false;
                 app.state.recovery.diagnostics_note =
                     Some("Diagnostics copied to the clipboard.".to_owned());
+                cx.notify();
+            },
+            cx,
+        );
+        cx.notify();
+    }
+
+    pub(crate) fn action_export_bug_report(&mut self, cx: &mut Context<Self>) {
+        if self.state.recovery.collecting_diagnostics {
+            return;
+        }
+        self.state.recovery.collecting_diagnostics = true;
+        self.state.recovery.diagnostics_note = None;
+        self.state.recovery.diagnostics_issue_url = None;
+        self.spawn_scoped(
+            |host| host.export_bug_report(),
+            |app, res, cx| {
+                app.state.recovery.collecting_diagnostics = false;
+                match res {
+                    Ok((path, issue_url)) => {
+                        cx.write_to_clipboard(ClipboardItem::new_string(issue_url.clone()));
+                        let name = path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("timbre-bugreport.txt");
+                        app.state.recovery.diagnostics_note = Some(format!(
+                            "Saved redacted {name} in logs folder; GitHub Issue link copied."
+                        ));
+                        app.state.recovery.diagnostics_issue_url = Some(issue_url);
+                    }
+                    Err(err) => {
+                        app.state.recovery.diagnostics_note = Some(err.public_message);
+                    }
+                }
                 cx.notify();
             },
             cx,

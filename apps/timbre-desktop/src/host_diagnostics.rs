@@ -200,8 +200,25 @@ impl DiagnosticsHost for DesktopHost {
 
     fn diagnostics_text(&self) -> String {
         crash::detect_os();
+        let audio_line = self
+            .active_device
+            .read()
+            .ok()
+            .and_then(|g| g.clone())
+            .map_or_else(
+                || "none".to_owned(),
+                |d| {
+                    format!(
+                        "{} ({}Hz, default={})",
+                        d.name, d.default_sample_rate, d.is_default
+                    )
+                },
+            );
+        let session = std::env::var("XDG_SESSION_TYPE").unwrap_or_else(|_| "unknown".to_owned());
+        let has_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+        let has_x11 = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty());
         let head = format!(
-            "Timbre client {CURRENT_VERSION}\nSystem: {} ({})\nScreen: {}\nCrash files: {}\n",
+            "Timbre client {CURRENT_VERSION}\nSystem: {} ({})\nDisplay: session={session} wayland={has_wayland} x11={has_x11}\nAudio: {audio_line}\nScreen: {}\nCrash files: {}\n",
             crash::os_name(),
             std::env::consts::ARCH,
             crash::current_screen(),
@@ -216,6 +233,48 @@ impl DiagnosticsHost for DesktopHost {
             .join("\n");
         let text = format!("{head}{}\n== Client log ==\n{log}\n", self.server_section());
         self.diagnostics.context.redactor.apply(&text)
+    }
+
+    fn export_bug_report(&self) -> Fallible<(PathBuf, String)> {
+        use std::io::Write as _;
+        let dir = &self.diagnostics.context.logs_dir;
+        fs::create_dir_all(dir).map_err(|err| {
+            Box::new(ClientFailure::new(
+                crate::events::failures::DIAGNOSTICS_EXPORT_FAILED,
+                timbre_client_kernel::RecoveryKind::Internal,
+                format!("Could not create logs directory: {err}"),
+            ))
+        })?;
+        let ts = crash::unix_secs_now();
+        let path = dir.join(format!("timbre-bugreport-{ts}.txt"));
+        let report = self.diagnostics_text();
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            opts.mode(0o600);
+        }
+        let mut file = opts.open(&path).map_err(|err| {
+            Box::new(ClientFailure::new(
+                crate::events::failures::DIAGNOSTICS_EXPORT_FAILED,
+                timbre_client_kernel::RecoveryKind::Internal,
+                format!("Could not save bug report: {err}"),
+            ))
+        })?;
+        file.write_all(report.as_bytes())
+            .and_then(|()| file.sync_all())
+            .map_err(|err| {
+                Box::new(ClientFailure::new(
+                    crate::events::failures::DIAGNOSTICS_EXPORT_FAILED,
+                    timbre_client_kernel::RecoveryKind::Internal,
+                    format!("Could not write bug report: {err}"),
+                ))
+            })?;
+        let issue_url = format!(
+            "https://github.com/gettimbre/timbre-client/issues/new?title=Bug%20report%20(Timbre%20v{CURRENT_VERSION})&body=Attach%20the%20exported%20redacted%20timbre-bugreport-{ts}.txt%20file%20from%20your%20Timbre%20logs%20folder."
+        );
+        Ok((path, issue_url))
     }
 
     fn recent_log(&self) -> String {

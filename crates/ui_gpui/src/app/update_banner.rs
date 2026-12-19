@@ -3,13 +3,51 @@
 
 use crate::app::TimbreApp;
 use crate::app::settings_updates::{command_row, hint_block};
+use crate::app::whats_new::changelog_bullets;
 use crate::app::widgets::popover_shadow;
 use crate::app::widgets_buttons::{ghost_button, primary_button};
+use crate::app::widgets_links::link;
 use crate::scale::px;
 use crate::theme::ThemeTokens;
 use gpui::{Context, FontWeight, MouseButton, div, prelude::*};
+use timbre_edge_update::policy::releases_page;
 
 impl TimbreApp {
+    fn render_update_banner_actions(
+        &self,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let ui = &self.updates;
+        let status = &ui.status;
+        let mut actions = div().flex_shrink_0().flex().items_center().gap(px(6.0));
+        if status.banner_visible() && status.can_self_update() {
+            let label = if ui.installing {
+                "Updating..."
+            } else {
+                "Update & Restart"
+            };
+            actions = actions.child(
+                primary_button("upd-banner-install", label, tokens)
+                    .h(px(30.0))
+                    .px(px(12.0))
+                    .text_xs()
+                    .on_click(cx.listener(|this, _, _, cx| this.action_update_install(cx))),
+            );
+        }
+        actions.child(
+            ghost_button(
+                "upd-banner-hide",
+                None,
+                "Hide for this version",
+                false,
+                tokens,
+            )
+            .h(px(30.0))
+            .on_click(cx.listener(|this, _, _, cx| this.action_update_dismiss(cx))),
+        )
+    }
+
     pub(crate) fn render_update_banner(
         &self,
         tokens: &ThemeTokens,
@@ -23,12 +61,29 @@ impl TimbreApp {
         {
             body = body.child(
                 div()
-                    .text_size(px(12.5))
-                    .whitespace_nowrap()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(tokens.ink_primary)
-                    .child(format!("Timbre {latest} is available")),
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .whitespace_nowrap()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(tokens.ink_primary)
+                            .child(format!("Timbre {latest} is available")),
+                    )
+                    .child(link(
+                        "upd-banner-notes-link",
+                        "Release notes",
+                        status.release_url.as_deref().unwrap_or(&releases_page()),
+                        11.0,
+                        tokens,
+                    )),
             );
+            if !status.release_notes.is_empty() {
+                body = body.child(changelog_bullets(&status.release_notes, 3, tokens));
+            }
             if let Some(command) = &status.command {
                 body = body.child(command_row(
                     "upd-banner-copy",
@@ -68,32 +123,7 @@ impl TimbreApp {
                 ));
         }
 
-        let mut actions = div().flex_shrink_0().flex().items_center().gap(px(6.0));
-        if status.banner_visible() && status.can_self_update() {
-            let label = if ui.installing {
-                "Updating..."
-            } else {
-                "Update & Restart"
-            };
-            actions = actions.child(
-                primary_button("upd-banner-install", label, tokens)
-                    .h(px(30.0))
-                    .px(px(12.0))
-                    .text_xs()
-                    .on_click(cx.listener(|this, _, _, cx| this.action_update_install(cx))),
-            );
-        }
-        actions = actions.child(
-            ghost_button(
-                "upd-banner-hide",
-                None,
-                "Hide for this version",
-                false,
-                tokens,
-            )
-            .h(px(30.0))
-            .on_click(cx.listener(|this, _, _, cx| this.action_update_dismiss(cx))),
-        );
+        let actions = self.render_update_banner_actions(tokens, cx);
 
         div()
             .id("update-banner")

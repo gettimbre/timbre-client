@@ -64,9 +64,10 @@ fn parse_res(bytes: &[u8]) -> Result<Vec<ResEntry<'_>>, String> {
 
 #[test]
 fn build_manifest_declares_per_monitor_v2_long_paths_and_win10_11() {
-    let xml = build_script::build_manifest("0.1.9");
+    let ver = env!("CARGO_PKG_VERSION");
+    let xml = build_script::build_manifest(ver);
     assert!(!xml.starts_with('\u{feff}'), "manifest must not have a BOM");
-    assert!(xml.contains("version=\"0.1.9.0\""));
+    assert!(xml.contains(&format!("version=\"{ver}.0\"")));
     assert!(xml.contains(
         "<dpiAware xmlns=\"http://schemas.microsoft.com/SMI/2005/WindowsSettings\">true/pm</dpiAware>"
     ));
@@ -81,7 +82,8 @@ fn build_manifest_declares_per_monitor_v2_long_paths_and_win10_11() {
 
 #[test]
 fn build_res_contains_aligned_group_icon_version_and_manifest_records() -> Result<(), String> {
-    let res = build_script::build_res(ICO, "0.1.9")?;
+    let ver = env!("CARGO_PKG_VERSION");
+    let res = build_script::build_res(ICO, ver)?;
     assert_eq!(res.len() % 4, 0, "res output must be 4-byte aligned");
     let entries = parse_res(&res)?;
 
@@ -95,6 +97,6 @@ fn build_res_contains_aligned_group_icon_version_and_manifest_records() -> Resul
         .ok_or("RT_MANIFEST #1 missing")?;
     let xml = std::str::from_utf8(manifest.data).map_err(|e| e.to_string())?;
     assert!(xml.contains("PerMonitorV2"));
-    assert!(xml.contains("version=\"0.1.9.0\""));
+    assert!(xml.contains(&format!("version=\"{ver}.0\"")));
     Ok(())
 }

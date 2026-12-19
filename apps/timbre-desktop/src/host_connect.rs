@@ -329,12 +329,9 @@ mod tests {
         let corrupt_payload = b"{not-valid-json-preserve-me";
         fs::write(&prefs_path, corrupt_payload).expect("seed corrupt prefs");
 
-        let host = DesktopHost::new(
-            &dir,
-            Arc::new(crate::logger::LogContext::new(&dir)),
-            Arc::new(NoopLogger),
-        )
-        .expect("init host");
+        let log_ctx = Arc::new(crate::logger::LogContext::new(&dir));
+        let lock = Arc::new(std::sync::Mutex::new(None));
+        let host = DesktopHost::new(&dir, log_ctx, Arc::new(NoopLogger), lock).expect("init host");
         // Corrupt file was quarantined under a timestamped backup and session saves are blocked.
         let backups: Vec<_> = fs::read_dir(&dir)
             .expect("read dir")
