@@ -179,3 +179,91 @@ fn dot_colors_and_optical_soften_scale_properly() {
     assert!(crate::theme::lyric_dot_color(ThemeMode::Light, None, 1.0).l < 0.3);
     assert!(crate::theme::lyric_dot_color(ThemeMode::Mono, None, 1.0).l > 0.8);
 }
+
+#[test]
+fn long_paint_gap_snaps_wave_focus_clarity_and_playhead() {
+    use crate::lyrics_shape::ShapedLyricLine;
+    use crate::lyrics_state::{PAINT_GAP_SNAP_THRESHOLD, should_snap_after_gap};
+    use std::time::{Duration, Instant};
+
+    let t0 = Instant::now();
+    assert!(should_snap_after_gap(None, t0));
+    assert!(!should_snap_after_gap(
+        Some(t0),
+        t0 + Duration::from_millis(16)
+    ));
+    assert!(!should_snap_after_gap(
+        Some(t0),
+        t0 + Duration::from_millis(250)
+    ));
+    assert!(!should_snap_after_gap(
+        Some(t0),
+        t0 + PAINT_GAP_SNAP_THRESHOLD
+    ));
+    assert!(should_snap_after_gap(
+        Some(t0),
+        t0 + PAINT_GAP_SNAP_THRESHOLD + Duration::from_millis(1)
+    ));
+
+    let mut state = LyricsPaintState::empty();
+    for idx in 0u8..8 {
+        state.lines.push(ShapedLyricLine {
+            start_ms: Some(u64::from(idx) * 2_000),
+            top_y: f32::from(idx) * 48.0,
+            height_px: 48.0,
+            row_height_px: 48.0,
+            max_ascent: 20.0,
+            max_descent: 6.0,
+            is_background: false,
+            interlude_before: None,
+            words: Vec::new(),
+        });
+    }
+
+    // First paint snaps cleanly to line 0.
+    let (scroll0, _, moving0) = state.step_motion(
+        0.0,
+        (0, 8),
+        48.0,
+        Some(0),
+        false,
+        LyricsMotionPreset::Flow,
+        false,
+        t0,
+    );
+    assert_eq!(scroll0, 0.0);
+    assert!(!moving0);
+    assert_eq!(state.focus[0], 1.0);
+
+    // Prime playhead extrapolation on a normal 16ms frame.
+    let t1 = t0 + Duration::from_millis(16);
+    assert_eq!(state.sample_playhead(1_000, 1, true, 120_000, t0), 1_000);
+    let extrap = state.sample_playhead(1_000, 1, true, 120_000, t1);
+    assert!(extrap > 1_000, "normal frame should extrapolate playhead");
+
+    // Simulate a 12s off-workspace Wayland pause where frame callbacks stopped.
+    let t_resume = t1 + Duration::from_secs(12);
+    assert_eq!(
+        state.sample_playhead(1_000, 1, true, 120_000, t_resume),
+        1_000,
+        "long paint gap must clear stale playhead extrapolation"
+    );
+    let (scroll_after, _, moving_after) = state.step_motion(
+        288.0,
+        (4, 8),
+        48.0,
+        Some(6),
+        true,
+        LyricsMotionPreset::Flow,
+        false,
+        t_resume,
+    );
+    assert_eq!(
+        scroll_after, 288.0,
+        "long paint gap must snap straight to live scroll target without crawling"
+    );
+    assert!(!moving_after, "snapped resume must report settled motion");
+    assert_eq!(state.focus[0], 0.0);
+    assert_eq!(state.focus[6], 1.0);
+    assert_eq!(state.clarity, 1.0);
+}

@@ -54,6 +54,7 @@ pub struct LyricsView {
     motion_preset: LyricsMotionPreset,
     reduce_motion: bool,
     hidden: bool,
+    playing: bool,
     on_seek: Option<SeekCallback>,
     on_offset_change: Option<LyricsOffsetCallback>,
     #[cfg(all(test, feature = "spike"))]
@@ -113,6 +114,7 @@ impl LyricsView {
             motion_preset: LyricsMotionPreset::default(),
             reduce_motion: false,
             hidden: false,
+            playing: false,
             on_seek,
             on_offset_change: None,
             #[cfg(all(test, feature = "spike"))]
@@ -218,6 +220,18 @@ impl LyricsView {
         }
         self.hidden = hidden;
         cx.notify();
+    }
+
+    /// Track playback state so transitions into `Playing` always wake this
+    /// cached leaf even when theme, accent, and lyrics did not change.
+    pub fn set_playing(&mut self, playing: bool, cx: &mut Context<Self>) {
+        if self.playing == playing {
+            return;
+        }
+        self.playing = playing;
+        if playing && !self.hidden {
+            cx.notify();
+        }
     }
 
     /// Start the 180 ms Expand paint-time glyph fade-in (no-op under reduced motion).

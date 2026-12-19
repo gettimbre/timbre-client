@@ -12,9 +12,9 @@ use crate::views::{
     AmbientView, ClockLabelView, LyricsOffsetCallback, LyricsView, ScrubberView, SphereView,
     VolumeSliderView, empty_lyrics_engine,
 };
-use gpui::{Context, Entity, prelude::*};
+use gpui::{Context, Entity, Subscription, Window, prelude::*};
 use std::sync::Arc;
-use timbre_client_core::LyricsMotionPreset;
+use timbre_client_core::{LyricsMotionPreset, RightTab};
 use timbre_client_kernel::{PlaybackClock, PlaybackState, SphereMode, ThemeMode};
 
 /// Returns `true` only when the ambient background should continuously drift.
@@ -133,6 +133,17 @@ pub(crate) fn create_leaf_views(
     }
 }
 
+pub(crate) fn observe_lyrics_activation(
+    window: &mut Window,
+    cx: &mut Context<TimbreApp>,
+) -> Subscription {
+    cx.observe_window_activation(window, |this, window, cx| {
+        if window.is_window_active() && this.host.clock().state() == PlaybackState::Playing {
+            this.notify_visible_lyrics_leaves(cx);
+        }
+    })
+}
+
 fn create_lyrics_leaves(
     clock: &Arc<PlaybackClock>,
     theme: ThemeMode,
@@ -228,12 +239,14 @@ impl TimbreApp {
             v.set_motion_preset(lyrics_motion, cx);
             v.set_reduce_motion(reduce, cx);
             v.set_hidden(workspace_covered, cx);
+            v.set_playing(playing, cx);
         });
         self.expand_lyrics.update(cx, |v, cx| {
             v.set_theme(expand_theme, cx);
             v.set_accent(expand_accent, cx);
             v.set_motion_preset(lyrics_motion, cx);
             v.set_reduce_motion(reduce, cx);
+            v.set_playing(playing, cx);
         });
         self.lyrics_preview.update(cx, |v, cx| {
             v.set_appearance(theme, drawer_accent, cx);
@@ -263,6 +276,22 @@ impl TimbreApp {
             });
         }
         self.sync_mpris_state();
+    }
+
+    pub(crate) fn notify_visible_lyrics_leaves(&self, cx: &mut Context<Self>) {
+        if !self.state.playback.has_lyrics {
+            return;
+        }
+        let workspace_covered = self.state.expand_open && self.state.expand_controls_dark;
+        if self.state.right_drawer_open
+            && self.state.right_tab == RightTab::Lyrics
+            && !workspace_covered
+        {
+            self.drawer_lyrics.update(cx, |_, cx| cx.notify());
+        }
+        if self.state.expand_mounted {
+            self.expand_lyrics.update(cx, |_, cx| cx.notify());
+        }
     }
 
     fn sync_sphere_leaves(

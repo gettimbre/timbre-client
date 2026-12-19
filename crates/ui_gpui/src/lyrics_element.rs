@@ -278,16 +278,13 @@ impl SpringLyricsElement {
         let lead_ms = u64::from(self.clock.output_latency_ms());
         let raw_audible_ms = snap.position_ms.saturating_sub(lead_ms);
         let now = Instant::now();
-        let est_dt = state.last_frame.map_or(0.0, |prev| {
-            now.saturating_duration_since(prev).as_secs_f32()
-        });
         let playing = snap.state == PlaybackState::Playing;
-        let smooth_pos_ms = state.playhead.sample(
+        let smooth_pos_ms = state.sample_playhead(
             raw_audible_ms,
             snap.generation_id,
             playing,
-            est_dt,
             snap.duration_ms,
+            now,
         );
         let synced = self.engine.track().synced;
         let active_line = synced

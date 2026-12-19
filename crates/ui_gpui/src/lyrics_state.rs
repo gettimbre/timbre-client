@@ -4,10 +4,21 @@ use crate::frame_clock::RepaintSlot;
 use crate::lyrics_input::ManualScrollState;
 use crate::lyrics_shape::ShapedLyricLine;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use timbre_client_core::{
     CascadeWave, LyricsEngine, LyricsMotionPreset, SmoothPlayhead, step_clarity,
 };
+
+/// Paint gap after which scroll springs, focus weights, clarity, and playhead
+/// extrapolation snap straight to the live playback clock instead of crawling
+/// from stale pre-pause state (for example after returning from another Wayland
+/// workspace or after uncovering the drawer beneath Expand).
+pub(crate) const PAINT_GAP_SNAP_THRESHOLD: Duration = Duration::from_millis(600);
+
+/// Returns `true` on first paint or after a gap longer than [`PAINT_GAP_SNAP_THRESHOLD`].
+pub(crate) fn should_snap_after_gap(last_frame: Option<Instant>, now: Instant) -> bool {
+    last_frame.is_none_or(|prev| now.saturating_duration_since(prev) > PAINT_GAP_SNAP_THRESHOLD)
+}
 
 pub(crate) struct LyricsPaintState {
     pub(crate) track_id: Option<u64>,
@@ -52,6 +63,30 @@ impl LyricsPaintState {
         }
     }
 
+    /// Sample the smoothed playhead, resetting stale extrapolation after a long paint gap.
+    pub(crate) fn sample_playhead(
+        &mut self,
+        raw_audible_ms: u64,
+        generation_id: u64,
+        playing: bool,
+        duration_ms: u64,
+        now: Instant,
+    ) -> u64 {
+        let gap_snap = should_snap_after_gap(self.last_frame, now);
+        if gap_snap {
+            self.playhead.reset();
+        }
+        let est_dt = if gap_snap {
+            0.0
+        } else {
+            self.last_frame.map_or(0.0, |prev| {
+                now.saturating_duration_since(prev).as_secs_f32()
+            })
+        };
+        self.playhead
+            .sample(raw_audible_ms, generation_id, playing, est_dt, duration_ms)
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "advances cascade springs, focus crossfade, and hover/scroll clarity together"
@@ -67,10 +102,11 @@ impl LyricsPaintState {
         reduce_motion: bool,
         now: Instant,
     ) -> (f32, f32, bool) {
+        let gap_snap = should_snap_after_gap(self.last_frame, now);
         let dt_secs = self.last_frame.map_or(0.0, |prev| {
             now.saturating_duration_since(prev).as_secs_f32()
         });
-        let snap_anim = self.last_frame.is_none() || reduce_motion;
+        let snap_anim = gap_snap || reduce_motion;
         let (scroll_y, wave_moving) = self.wave.step(
             self.lines.len(),
             target_scroll,
@@ -89,12 +125,8 @@ impl LyricsPaintState {
             dt_secs,
             snap_anim,
         );
-        let (next_clarity, clarity_moving) = step_clarity(
-            self.clarity,
-            clarity_reveal,
-            dt_secs,
-            self.last_frame.is_none(),
-        );
+        let (next_clarity, clarity_moving) =
+            step_clarity(self.clarity, clarity_reveal, dt_secs, gap_snap);
         self.clarity = next_clarity;
         self.last_frame = Some(now);
         (

@@ -29,6 +29,8 @@ pub mod lyrics_preview;
 mod lyrics_shape;
 mod lyrics_state;
 mod lyrics_sweep;
+#[cfg(all(test, feature = "spike"))]
+mod lyrics_sync_test;
 #[cfg(test)]
 mod player_recovery_test;
 #[cfg(test)]

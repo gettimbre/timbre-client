@@ -67,10 +67,14 @@ impl TimbreApp {
                 // Repaint ONLY tiny cached ClockLabelView leaves -- never rebuild TimbreApp at 1Hz.
                 self.sync_clock_labels(next_secs, dur_ms, cx);
             }
-            if clock_changed && snap.state != PlaybackState::Playing {
-                self.scrubber.update(cx, |_, cx| cx.notify());
-                self.drawer_lyrics.update(cx, |_, cx| cx.notify());
-                self.expand_lyrics.update(cx, |_, cx| cx.notify());
+            if clock_changed {
+                if snap.state != PlaybackState::Playing {
+                    self.scrubber.update(cx, |_, cx| cx.notify());
+                }
+                // Keep visible lyrics leaves live if a Wayland frame callback
+                // or state transition dropped the rAF chain; paused with an
+                // unchanged clock triggers zero wakeups.
+                self.notify_visible_lyrics_leaves(cx);
             }
             if self.sync_playback_state_from_clock(snap.state) {
                 dirty = true;

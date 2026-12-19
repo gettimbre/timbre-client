@@ -8,10 +8,9 @@ use crate::app::cached_panes::{DrawerPaneView, OverlayHostView, SidebarPaneView,
 use crate::app::expand_sheet::ExpandSheetView;
 use crate::app::hero_flight::{DetailCoverProbe, HeroFlightView, StageOriginProbe};
 use crate::app::init_inputs::{InputEntities, create_inputs};
-use crate::app::init_leaves::create_leaf_views;
-use crate::app::state::SmoothScrollStates;
+use crate::app::init_leaves::{create_leaf_views, observe_lyrics_activation};
 use crate::app::state::{
-    AppViewState, CatalogState, ConnectionState, PlaybackUiState, SearchScope,
+    AppViewState, CatalogState, ConnectionState, PlaybackUiState, SearchScope, SmoothScrollStates,
 };
 use crate::app::text_input::EscapeCallback;
 use crate::host::{AppHost, UiPrefs};
@@ -322,6 +321,7 @@ fn wire_inputs_and_focus(
     vec![
         cx.on_focus(&search_handle, window, |_, _, cx| cx.notify()),
         cx.on_blur(&search_handle, window, |_, _, cx| cx.notify()),
+        observe_lyrics_activation(window, cx),
     ]
 }
 
