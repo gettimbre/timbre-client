@@ -5,57 +5,27 @@
 //! reduced motion), supports a paint-time 180 ms glyph intro, and delegates
 //! click-to-seek and wheel scrolling to `lyrics_input`.
 
-use crate::frame_clock::{RepaintSlot, schedule_repaint};
+use crate::frame_clock::schedule_repaint;
 pub use crate::lyrics_input::lyrics_intro_alpha;
 use crate::lyrics_input::{
     ManualScrollState, is_manual_scroll_active, manual_scroll_remaining_ms,
     register_lyrics_listeners,
 };
 use crate::lyrics_paint::{
-    ShapedLyricLine, lyrics_content_height, paint_visible_lines, shape_lyrics_once,
+    LyricsPaintState, lyrics_content_height, paint_visible_lines, shape_lyrics_once,
     target_scroll_for_line,
 };
 use crate::scrubber_element::SeekCallback;
 use gpui::{
-    App, Bounds, ContentMask, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior,
+    App, Bounds, ContentMask, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, Hsla,
     InspectorElementId, LayoutId, Length, Pixels, Style, Window,
 };
 use std::panic::Location;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
-use timbre_client_core::{LyricsEngine, SpringScroll, clamp_lyrics_offset_ms};
+use timbre_client_core::{LyricsEngine, clamp_lyrics_offset_ms};
 use timbre_client_kernel::{PlaybackClock, PlaybackState, ThemeMode};
-
-struct LyricsPaintState {
-    track_id: Option<u64>,
-    engine: Option<Arc<LyricsEngine>>,
-    font_size_bits: u32,
-    last_width: f32,
-    last_offset_ms: i32,
-    lines: Vec<ShapedLyricLine>,
-    spring: SpringScroll,
-    last_frame: Option<Instant>,
-    manual: Arc<ManualScrollState>,
-    repaint_slot: RepaintSlot,
-}
-
-impl LyricsPaintState {
-    fn empty() -> Self {
-        Self {
-            track_id: None,
-            engine: None,
-            font_size_bits: 0,
-            last_width: 0.0,
-            last_offset_ms: 0,
-            lines: Vec::new(),
-            spring: SpringScroll::new(0.0),
-            last_frame: None,
-            manual: Arc::new(ManualScrollState::new()),
-            repaint_slot: RepaintSlot::default(),
-        }
-    }
-}
 
 /// Custom GPUI element rendering spring-scrolled, word-illuminated lyrics.
 pub struct SpringLyricsElement {
@@ -64,6 +34,7 @@ pub struct SpringLyricsElement {
     engine: Arc<LyricsEngine>,
     clock: Arc<PlaybackClock>,
     theme: ThemeMode,
+    accent: Option<Hsla>,
     font_size_px: f32,
     line_height_px: f32,
     offset_ms: i32,
@@ -90,7 +61,8 @@ impl SpringLyricsElement {
             engine,
             clock,
             theme,
-            font_size_px: 26.0,
+            accent: None,
+            font_size_px: 28.0,
             line_height_px: 48.0,
             offset_ms: 0,
             intro_started: None,
@@ -105,6 +77,13 @@ impl SpringLyricsElement {
     #[cfg(test)]
     pub(crate) fn probe(mut self, probe: std::rc::Rc<crate::lyrics_input::LyricsProbe>) -> Self {
         self.probe = Some(probe);
+        self
+    }
+
+    /// Supply an optional Aura accent tint for subtle dark-mode active word glow.
+    #[must_use]
+    pub const fn accent(mut self, accent: Option<Hsla>) -> Self {
+        self.accent = accent;
         self
     }
 
@@ -262,6 +241,7 @@ impl SpringLyricsElement {
             state.font_size_bits = font_bits;
             state.last_offset_ms = self.offset_ms;
             state.last_frame = None;
+            state.focus.clear();
             state.manual.reset();
         } else if state.last_offset_ms != self.offset_ms {
             state.last_offset_ms = self.offset_ms;
@@ -280,10 +260,8 @@ impl SpringLyricsElement {
         let viewport_height = crate::scale::design(bounds.size.height);
         let viewport_width = crate::scale::design(bounds.size.width);
         self.sync_shaped_state(state, viewport_width, window);
-
         let max_scroll = (lyrics_content_height(&state.lines) - viewport_height).max(0.0);
         ManualScrollState::store_f32(&state.manual.max_scroll_bits, max_scroll);
-
         let snap = self.clock.snapshot();
         let synced = self.engine.track().synced;
         let active_line = synced
@@ -304,36 +282,23 @@ impl SpringLyricsElement {
             )
         };
         let now = Instant::now();
-        let scroll_y = match state.last_frame {
-            None => {
-                state.spring.snap(target_scroll);
-                state.spring.position()
-            }
-            Some(_) if self.reduce_motion => {
-                state.spring.snap(target_scroll);
-                state.spring.position()
-            }
-            Some(prev_at) => state.spring.step(
-                target_scroll,
-                now.saturating_duration_since(prev_at).as_secs_f32(),
-            ),
-        };
+        let (scroll_y, focus_moving) =
+            state.step_motion(target_scroll, active_line, self.reduce_motion, now);
         if !manual_active {
             ManualScrollState::store_f32(
                 &state.manual.offset_bits,
                 scroll_y.clamp(0.0, max_scroll),
             );
         }
-        state.last_frame = Some(now);
         #[cfg(test)]
         crate::lyrics_input::LyricsProbe::record(self.probe.as_deref(), bounds, scroll_y);
-
         let (intro_alpha, intro_active) =
             lyrics_intro_alpha(self.intro_started, self.reduce_motion, now);
         let mut targets = Vec::new();
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             paint_visible_lines(
                 &state.lines,
+                &state.focus,
                 &self.engine,
                 snap.position_ms,
                 self.offset_ms,
@@ -341,17 +306,19 @@ impl SpringLyricsElement {
                 active_line,
                 bounds,
                 scroll_y,
+                self.font_size_px,
                 intro_alpha,
                 self.theme,
+                self.accent,
                 &mut targets,
                 window,
             );
         });
-
+        let moving = focus_moving || intro_active;
         self.schedule_next_frame(
             state,
             target_scroll,
-            intro_active,
+            moving,
             synced,
             snap.state,
             now,

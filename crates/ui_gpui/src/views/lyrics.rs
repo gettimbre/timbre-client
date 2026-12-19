@@ -6,7 +6,7 @@ use crate::lyrics_element::SpringLyricsElement;
 use crate::scale::px;
 use crate::scrubber_element::SeekCallback;
 use crate::views::lyrics_offset_bar::render_offset_bar;
-use gpui::{App, Context, Render, SharedString, Window, div, prelude::*};
+use gpui::{App, Context, Hsla, Render, SharedString, Window, div, prelude::*};
 use std::sync::Arc;
 #[cfg(all(test, feature = "spike"))]
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -45,6 +45,7 @@ pub struct LyricsView {
     engine: Arc<LyricsEngine>,
     clock: Arc<PlaybackClock>,
     theme: ThemeMode,
+    accent: Option<Hsla>,
     font_size_px: f32,
     line_height_px: f32,
     zoom: f32,
@@ -75,7 +76,7 @@ impl LyricsView {
             engine,
             clock,
             theme,
-            26.0,
+            28.0,
             48.0,
             None,
         )
@@ -102,6 +103,7 @@ impl LyricsView {
             engine,
             clock,
             theme,
+            accent: None,
             font_size_px,
             line_height_px,
             zoom: 1.0,
@@ -177,6 +179,15 @@ impl LyricsView {
         cx.notify();
     }
 
+    /// Update the optional Aura accent used for subtle active-word halo tinting.
+    pub fn set_accent(&mut self, accent: Option<Hsla>, cx: &mut Context<Self>) {
+        if self.accent == accent {
+            return;
+        }
+        self.accent = accent;
+        cx.notify();
+    }
+
     /// Update reduced-motion preference and notify only this leaf view.
     pub fn set_reduce_motion(&mut self, reduce_motion: bool, cx: &mut Context<Self>) {
         if self.reduce_motion == reduce_motion {
@@ -235,6 +246,7 @@ impl Render for LyricsView {
             self.font_size_px * self.zoom,
             self.line_height_px * self.zoom,
         )
+        .accent(self.accent)
         .offset_ms(self.offset_ms)
         .intro_started(self.intro_started)
         .reduce_motion(self.reduce_motion)

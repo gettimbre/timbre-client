@@ -142,13 +142,37 @@ pub fn lyric_word_color(
     let alpha = (line_alpha * edge_alpha).clamp(0.0, 1.0);
     match theme {
         ThemeMode::Mono | ThemeMode::Song => {
-            let lightness = 0.68 + 0.28 * t;
-            hsla(0.0, 0.0, lightness, alpha * (0.38 + 0.62 * t))
+            let lightness = 0.72 + 0.26 * t;
+            hsla(0.0, 0.0, lightness, alpha * (0.44 + 0.56 * t))
         }
         ThemeMode::Light => {
-            let lightness = 0.36 - 0.26 * t;
-            hsla(0.0, 0.0, lightness, alpha * (0.42 + 0.58 * t))
+            let lightness = 0.34 - 0.26 * t;
+            hsla(0.0, 0.0, lightness, alpha * (0.46 + 0.54 * t))
         }
+    }
+}
+
+/// Subtle optical halo color painted beneath illuminated active lyric words
+/// on dark themes. Returns `None` in Light mode so paper-glass stays crisp.
+pub fn lyric_word_glow_color(
+    theme: ThemeMode,
+    accent: Option<Hsla>,
+    glow_strength: f32,
+    edge_alpha: f32,
+) -> Option<Hsla> {
+    let s = (glow_strength * edge_alpha).clamp(0.0, 1.0);
+    if s <= 0.02 {
+        return None;
+    }
+    match theme {
+        ThemeMode::Mono => Some(hsla(0.0, 0.0, 0.96, 0.055 * s)),
+        ThemeMode::Song => {
+            let tint = accent.unwrap_or_else(|| hsla(0.0, 0.0, 0.96, 1.0));
+            // Blend lightly toward neutral white so the glow stays luminous
+            // rather than tinting the text like neon.
+            Some(hsla(tint.h, tint.s * 0.45, tint.l.max(0.76), 0.072 * s))
+        }
+        ThemeMode::Light => None,
     }
 }
 

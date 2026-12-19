@@ -136,7 +136,7 @@ fn create_lyrics_leaves(
             Arc::clone(&empty_lyrics),
             Arc::clone(clock),
             theme,
-            16.0,
+            18.0,
             32.0,
             Some(Arc::clone(seek_cb)),
         );
@@ -151,7 +151,7 @@ fn create_lyrics_leaves(
             empty_lyrics,
             Arc::clone(clock),
             theme,
-            28.0,
+            31.0,
             52.0,
             Some(Arc::clone(seek_cb)),
         );
@@ -197,17 +197,22 @@ impl TimbreApp {
         });
         self.sync_sphere_leaves(theme, accent_pal, reduce || workspace_covered, cx);
         let accent_color = self.theme_tokens(cx).accent;
+        let drawer_accent = (theme == ThemeMode::Song).then_some(accent_color);
+        let expand_accent =
+            (expand_theme == ThemeMode::Song).then(|| self.expand_tokens(cx).accent);
         self.sidebar_rail
             .update(cx, |r, cx| r.set_style(accent_color, reduce, cx));
         self.drawer_rail
             .update(cx, |r, cx| r.set_style(accent_color, reduce, cx));
         self.drawer_lyrics.update(cx, |v, cx| {
             v.set_theme(theme, cx);
+            v.set_accent(drawer_accent, cx);
             v.set_reduce_motion(reduce, cx);
             v.set_hidden(workspace_covered, cx);
         });
         self.expand_lyrics.update(cx, |v, cx| {
             v.set_theme(expand_theme, cx);
+            v.set_accent(expand_accent, cx);
             v.set_reduce_motion(reduce, cx);
         });
         self.scrubber

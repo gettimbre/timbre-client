@@ -29,6 +29,7 @@ const POLL_INTERVAL: Duration = Duration::from_millis(180);
 impl TimbreApp {
     /// Construct the desktop application view wired to `host`.
     pub fn new(host: Arc<dyn AppHost>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        crate::lyrics_font::ensure_lyrics_fonts(cx);
         let ui_prefs = host.load_ui_prefs();
         let theme = ui_prefs.session.theme;
         let mut playback = PlaybackSession::new();

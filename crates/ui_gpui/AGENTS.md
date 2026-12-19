@@ -28,8 +28,11 @@ the backend-decoupled `AppHost` port, and the desktop application shell
 - `ArtGpuCache` maintains three bounded GPU texture LRUs (`384` minis, `128`
   thumbnails, `16` hero images) plus a bounded palette LRU (`528`) and calls
   `cx.drop_image(...)` on every eviction and entity release.
-- `SpringLyricsElement` shapes each word's `ShapedLine` once per track load and
-  paints dynamic luminance and vertical lift via cached glyphs.
+- `SpringLyricsElement` bundles `Spectral` (SIL OFL 1.1) static faces
+  (`Regular`, `Medium`, `SemiBold`) with serif-first CJK system fallbacks,
+  shapes each word's `ShapedLine` pair once per track load, and paints
+  zero-reshape weight crossfades, subtle dark-mode optical glow, dynamic
+  luminance, and vertical lift via cached glyphs.
 - Global single-key shortcuts (`Space`, `F`, `Left`, `Right`) are suppressed
   whenever any `TextInput` holds focus.
 - Layout code uses `crate::scale::px` and design units; measured `Pixels` come

@@ -1,177 +1,133 @@
-//! Pre-shaping and zero-reshape glyph painting helpers for `SpringLyricsElement`.
+//! Zero-reshape dual-weight glyph painting and focus easing helpers for
+//! `SpringLyricsElement`.
 
+use crate::frame_clock::RepaintSlot;
+use crate::lyrics_input::ManualScrollState;
+pub use crate::lyrics_shape::line_word_tokens;
+pub use crate::lyrics_shape::target_scroll_offset;
+pub(crate) use crate::lyrics_shape::{
+    ShapedLyricLine, ShapedWord, lyrics_content_height, shape_lyrics_once, target_scroll_for_line,
+};
 use crate::scale::px;
-use crate::theme::lyric_word_color;
-use gpui::{Bounds, FontWeight, Hsla, Pixels, ShapedLine, SharedString, TextRun, Window, point};
-use timbre_client_core::{LyricsEngine, seek_position_for_lyric, viewport_edge_alpha};
-use timbre_client_kernel::{LyricsLine, ThemeMode};
+use crate::theme::{lyric_word_color, lyric_word_glow_color};
+use gpui::{Bounds, Hsla, Pixels, ShapedLine, Window, point};
+use std::sync::Arc;
+use std::time::Instant;
+use timbre_client_core::{
+    LyricsEngine, SpringScroll, seek_position_for_lyric, viewport_edge_alpha,
+};
+use timbre_client_kernel::ThemeMode;
 
-/// Maximum vertical micro-lift applied to an illuminated word on the active line.
-pub const ACTIVE_WORD_LIFT_PX: f32 = 2.2;
-const VIEWPORT_FOCUS_FRACTION: f32 = 0.36;
-const EDGE_FADE_MARGIN_PX: f32 = 76.0;
-
-pub(crate) struct ShapedWord {
-    pub(crate) shaped: ShapedLine,
-    pub(crate) x_offset: f32,
-    pub(crate) y_offset: f32,
+pub(crate) struct LyricsPaintState {
+    pub(crate) track_id: Option<u64>,
+    pub(crate) engine: Option<Arc<LyricsEngine>>,
+    pub(crate) font_size_bits: u32,
+    pub(crate) last_width: f32,
+    pub(crate) last_offset_ms: i32,
+    pub(crate) lines: Vec<ShapedLyricLine>,
+    pub(crate) focus: Vec<f32>,
+    pub(crate) spring: SpringScroll,
+    pub(crate) last_frame: Option<Instant>,
+    pub(crate) manual: Arc<ManualScrollState>,
+    pub(crate) repaint_slot: RepaintSlot,
 }
 
-pub(crate) struct ShapedLyricLine {
-    pub(crate) start_ms: Option<u64>,
-    pub(crate) top_y: f32,
-    pub(crate) height_px: f32,
-    pub(crate) row_height_px: f32,
-    pub(crate) max_ascent: f32,
-    pub(crate) max_descent: f32,
-    pub(crate) words: Vec<ShapedWord>,
-}
-
-/// Extract display tokens and whether synthetic inter-word spaces should be
-/// inserted during layout.
-///
-/// Timbre server's Enhanced LRC parser emits verbatim spans whose concatenation
-/// equals `line.text` (including syllable fragments like `["Hold ", "on", "to "]`
-/// and leading-space fragments like `["Hold", " onto"]`). Verbatim spans are
-/// laid out back-to-back with zero synthetic spaces; pre-trimmed word tokens
-/// and plain synced lines receive space gaps between adjacent tokens.
-pub fn line_word_tokens(line: &LyricsLine) -> (Vec<&str>, bool) {
-    if line.words.is_empty() {
-        return (line.text.split_whitespace().collect(), true);
-    }
-    let tokens: Vec<&str> = line.words.iter().map(|cue| cue.text.as_str()).collect();
-    let has_whitespace = tokens
-        .iter()
-        .any(|token| token.chars().any(char::is_whitespace));
-    let total_len: usize = tokens.iter().map(|token| token.len()).sum();
-    let matches_line = total_len == line.text.len() && {
-        let mut cursor = 0;
-        tokens.iter().all(|token| {
-            let ok = line
-                .text
-                .get(cursor..cursor + token.len())
-                .is_some_and(|slice| slice == *token);
-            cursor += token.len();
-            ok
-        })
-    };
-    let insert_spaces = !has_whitespace && !matches_line;
-    (tokens, insert_spaces)
-}
-
-/// Pre-shape every word of `engine` once per track load, font size, or width change,
-/// wrapping long lines into visual sub-rows inside `max_width_px`.
-pub(crate) fn shape_lyrics_once(
-    engine: &LyricsEngine,
-    font_size_px: f32,
-    line_height_px: f32,
-    max_width_px: f32,
-    window: &Window,
-) -> Vec<ShapedLyricLine> {
-    let mut font = window.text_style().font();
-    font.weight = FontWeight::SEMIBOLD;
-    let font_size = px(font_size_px);
-    let make_run = |len: usize| TextRun {
-        len,
-        font: font.clone(),
-        color: Hsla::white(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    let space_width = crate::scale::design(
-        window
-            .text_system()
-            .shape_line(
-                SharedString::new_static(" "),
-                font_size,
-                &[make_run(1)],
-                None,
-            )
-            .width,
-    );
-    let wrap_limit = if max_width_px.is_finite() && max_width_px > 48.0 {
-        max_width_px
-    } else {
-        f32::INFINITY
-    };
-    let sub_row_h = (font_size_px * 1.34).clamp(18.0, line_height_px);
-    let line_gap = (line_height_px - sub_row_h).max(6.0);
-
-    let mut shaped_lines = Vec::with_capacity(engine.line_count());
-    let mut total_y = 0.0_f32;
-    for line in &engine.track().lines {
-        let (tokens, insert_spaces) = line_word_tokens(line);
-        let mut cursor_x = 0.0_f32;
-        let mut cursor_y = 0.0_f32;
-        let mut max_ascent = 0.0_f32;
-        let mut max_descent = 0.0_f32;
-        let mut shaped_words = Vec::with_capacity(tokens.len());
-
-        for (idx, token) in tokens.iter().enumerate() {
-            let text = SharedString::from((*token).to_owned());
-            let run = make_run(text.len());
-            let shaped = window
-                .text_system()
-                .shape_line(text, font_size, &[run], None);
-            max_ascent = max_ascent.max(crate::scale::design(shaped.ascent));
-            max_descent = max_descent.max(crate::scale::design(shaped.descent));
-            let width = crate::scale::design(shaped.width);
-            if cursor_x > 0.0 && cursor_x + width > wrap_limit {
-                cursor_x = 0.0;
-                cursor_y += sub_row_h;
-            }
-            shaped_words.push(ShapedWord {
-                shaped,
-                x_offset: cursor_x,
-                y_offset: cursor_y,
-            });
-            cursor_x += width;
-            if insert_spaces && idx + 1 < tokens.len() {
-                cursor_x += space_width;
-            }
+impl LyricsPaintState {
+    pub(crate) fn empty() -> Self {
+        Self {
+            track_id: None,
+            engine: None,
+            font_size_bits: 0,
+            last_width: 0.0,
+            last_offset_ms: 0,
+            lines: Vec::new(),
+            focus: Vec::new(),
+            spring: SpringScroll::new(0.0),
+            last_frame: None,
+            manual: Arc::new(ManualScrollState::new()),
+            repaint_slot: RepaintSlot::default(),
         }
-        let height_px = (cursor_y + sub_row_h + line_gap).max(line_height_px);
-        shaped_lines.push(ShapedLyricLine {
-            start_ms: line.start_ms,
-            top_y: total_y,
-            height_px,
-            row_height_px: sub_row_h,
-            max_ascent,
-            max_descent,
-            words: shaped_words,
-        });
-        total_y += height_px;
     }
-    shaped_lines
+
+    pub(crate) fn step_motion(
+        &mut self,
+        target_scroll: f32,
+        active_line: Option<usize>,
+        reduce_motion: bool,
+        now: Instant,
+    ) -> (f32, bool) {
+        let dt_secs = self.last_frame.map_or(0.0, |prev| {
+            now.saturating_duration_since(prev).as_secs_f32()
+        });
+        let snap_anim = self.last_frame.is_none() || reduce_motion;
+        let scroll_y = if snap_anim {
+            self.spring.snap(target_scroll);
+            self.spring.position()
+        } else {
+            self.spring.step(target_scroll, dt_secs)
+        };
+        let focus_moving = step_focus_levels(
+            &mut self.focus,
+            self.lines.len(),
+            active_line,
+            dt_secs,
+            snap_anim,
+        );
+        self.last_frame = Some(now);
+        (scroll_y, focus_moving)
+    }
 }
 
-/// Total vertical content height across all wrapped lyric lines.
-pub(crate) fn lyrics_content_height(shaped_lines: &[ShapedLyricLine]) -> f32 {
-    shaped_lines
-        .last()
-        .map_or(0.0, |line| line.top_y + line.height_px)
-}
+/// Maximum vertical micro-lift applied to an illuminated word at base stage size.
+pub const ACTIVE_WORD_LIFT_PX: f32 = 2.2;
+const EDGE_FADE_MARGIN_PX: f32 = 76.0;
+const FOCUS_SETTLE_RATE: f32 = 14.0;
+const HALO_DIAGONALS: &[(f32, f32)] = &[(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)];
 
-/// Target vertical scroll offset keeping wrapped `active_line` centered around 36% of viewport.
-pub(crate) fn target_scroll_for_line(
-    shaped_lines: &[ShapedLyricLine],
-    active_line: usize,
-    line_height_px: f32,
-    viewport_height: f32,
-) -> f32 {
-    shaped_lines.get(active_line).map_or_else(
-        || target_scroll_offset(active_line, line_height_px, viewport_height),
-        |line| line.top_y - viewport_height * VIEWPORT_FOCUS_FRACTION,
-    )
+/// Smoothly ease per-line optical weight focus toward `active_line`.
+/// Returns `true` while any line is still transitioning.
+pub(crate) fn step_focus_levels(
+    focus: &mut Vec<f32>,
+    line_count: usize,
+    active_line: Option<usize>,
+    dt_secs: f32,
+    snap: bool,
+) -> bool {
+    if focus.len() != line_count {
+        focus.resize(line_count, 0.0);
+        for (idx, slot) in focus.iter_mut().enumerate() {
+            *slot = if active_line == Some(idx) { 1.0 } else { 0.0 };
+        }
+        return false;
+    }
+    if snap {
+        for (idx, slot) in focus.iter_mut().enumerate() {
+            *slot = if active_line == Some(idx) { 1.0 } else { 0.0 };
+        }
+        return false;
+    }
+    let alpha = 1.0 - (-dt_secs.clamp(0.0, 0.05) * FOCUS_SETTLE_RATE).exp();
+    let mut moving = false;
+    for (idx, slot) in focus.iter_mut().enumerate() {
+        let target = if active_line == Some(idx) { 1.0 } else { 0.0 };
+        let diff = target - *slot;
+        if diff.abs() < 0.008 {
+            *slot = target;
+        } else {
+            *slot += diff * alpha;
+            moving = true;
+        }
+    }
+    moving
 }
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "painting visible lyric lines requires viewport geometry, timing, and theme directly"
+    reason = "painting visible lyric lines requires viewport geometry, timing, focus levels, and theme directly"
 )]
 pub(crate) fn paint_visible_lines(
     shaped_lines: &[ShapedLyricLine],
+    focus_levels: &[f32],
     engine: &LyricsEngine,
     position_ms: u64,
     offset_ms: i32,
@@ -179,8 +135,10 @@ pub(crate) fn paint_visible_lines(
     active_line: Option<usize>,
     bounds: Bounds<Pixels>,
     scroll_y: f32,
+    font_size_px: f32,
     intro_alpha: f32,
     theme: ThemeMode,
+    accent: Option<Hsla>,
     targets: &mut Vec<(u64, f32, f32)>,
     window: &mut Window,
 ) {
@@ -188,6 +146,8 @@ pub(crate) fn paint_visible_lines(
     let vp_top = crate::scale::design(bounds.origin.y);
     let vp_height = crate::scale::design(bounds.size.height);
     let vp_bottom = vp_top + vp_height;
+    let lift_scale = (font_size_px * 0.085).clamp(1.4, 3.0);
+    let halo_offset = (font_size_px * 0.030).clamp(0.55, 1.15);
 
     for (line_idx, shaped_line) in shaped_lines.iter().enumerate() {
         let line_top = vp_top + shaped_line.top_y - scroll_y;
@@ -213,11 +173,16 @@ pub(crate) fn paint_visible_lines(
         }
 
         let is_active = active_line == Some(line_idx);
+        let focus = focus_levels
+            .get(line_idx)
+            .copied()
+            .unwrap_or(if is_active { 1.0 } else { 0.0 })
+            .clamp(0.0, 1.0);
         let line_alpha = line_distance_alpha(line_idx, active_line);
         let active_words = is_active.then(|| {
             engine.word_progress_with_offset(line_idx, position_ms, offset_ms, duration_ms)
         });
-        let past_line = active_line.is_some_and(|act| line_idx < act);
+        let rest_progress = resting_line_progress(line_idx, active_line);
         let padding_top =
             (shaped_line.row_height_px - shaped_line.max_ascent - shaped_line.max_descent) * 0.5;
         let uniform_baseline = padding_top + shaped_line.max_ascent;
@@ -225,23 +190,90 @@ pub(crate) fn paint_visible_lines(
         for (word_idx, word) in shaped_line.words.iter().enumerate() {
             let progress = match &active_words {
                 Some(words) => words.get(word_idx).map_or(0.0, |w| w.progress),
-                None if past_line => 1.0,
-                None => 0.0,
+                None => rest_progress,
             };
             let lift = if is_active {
-                -ACTIVE_WORD_LIFT_PX * progress
+                -lift_scale * progress * focus
             } else {
                 0.0
             };
             let color = lyric_word_color(theme, progress, line_alpha, glyph_alpha);
-            paint_shaped_word(
-                &word.shaped,
+            let glow = is_active
+                .then(|| lyric_word_glow_color(theme, accent, progress * focus, glyph_alpha))
+                .flatten();
+            paint_word_blended(
+                word,
                 vp_left + word.x_offset,
                 line_top + word.y_offset + uniform_baseline + lift,
+                focus,
                 color,
+                glow,
+                halo_offset,
                 window,
             );
         }
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "blends cached resting and active glyphs with optional dark-mode optical halo"
+)]
+fn paint_word_blended(
+    word: &ShapedWord,
+    origin_x: f32,
+    baseline_y: f32,
+    focus: f32,
+    color: Hsla,
+    glow: Option<Hsla>,
+    halo_offset: f32,
+    window: &mut Window,
+) {
+    let Some(active) = word.active.as_ref() else {
+        paint_shaped_word(
+            &word.resting,
+            origin_x + word.resting_x_shift,
+            baseline_y,
+            color,
+            window,
+        );
+        return;
+    };
+    let smooth = focus * focus * (3.0 - 2.0 * focus);
+    if let Some(glow_color) = glow {
+        for &(dx, dy) in HALO_DIAGONALS {
+            paint_shaped_word(
+                active,
+                origin_x + dx * halo_offset,
+                baseline_y + dy * halo_offset,
+                glow_color,
+                window,
+            );
+        }
+    }
+    if smooth <= 0.01 {
+        paint_shaped_word(
+            &word.resting,
+            origin_x + word.resting_x_shift,
+            baseline_y,
+            color,
+            window,
+        );
+    } else if smooth >= 0.99 {
+        paint_shaped_word(active, origin_x, baseline_y, color, window);
+    } else {
+        // Compensate alpha during overlap so mid-transition weight crossfade
+        // never flashes denser than either endpoint.
+        let rest_color = color.opacity((1.0 - smooth) * (1.0 - 0.32 * smooth));
+        let act_color = color.opacity(smooth);
+        paint_shaped_word(
+            &word.resting,
+            origin_x + word.resting_x_shift,
+            baseline_y,
+            rest_color,
+            window,
+        );
+        paint_shaped_word(active, origin_x, baseline_y, act_color, window);
     }
 }
 
@@ -273,20 +305,26 @@ fn paint_shaped_word(
     }
 }
 
-/// Target vertical scroll offset keeping `active_line` centered around 36% of
-/// the viewport height.
-pub fn target_scroll_offset(active_line: usize, line_height_px: f32, viewport_height: f32) -> f32 {
-    let row = f32::from(u16::try_from(active_line).unwrap_or(u16::MAX));
-    row * line_height_px - viewport_height * VIEWPORT_FOCUS_FRACTION
+fn resting_line_progress(line_idx: usize, active_line: Option<usize>) -> f32 {
+    match active_line {
+        Some(active) if line_idx < active => 0.30,
+        Some(_) => 0.14,
+        None => 0.58,
+    }
 }
 
-/// Visual opacity attenuation based on distance from the active lyric line.
+/// Visual opacity attenuation based on role and distance from the active line.
+///
+/// Past lines recede softer than upcoming lines so the active line reads as
+/// the clear focal anchor while upcoming phrasing invites the eye ahead.
 pub fn line_distance_alpha(line_idx: usize, active_line: Option<usize>) -> f32 {
     match active_line {
         Some(active) if active == line_idx => 1.0,
-        Some(active) if active.abs_diff(line_idx) == 1 => 0.62,
+        Some(active) if line_idx < active && active - line_idx == 1 => 0.44,
+        Some(active) if line_idx < active => 0.27,
+        Some(active) if line_idx - active == 1 => 0.58,
         Some(_) => 0.34,
-        None => 0.52,
+        None => 0.86,
     }
 }
 
@@ -299,89 +337,5 @@ pub fn resolve_clicked_timestamp(targets: &[(u64, f32, f32)], click_y: f32) -> O
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use timbre_client_kernel::WordCue;
-
-    #[test]
-    fn computes_scroll_target_line_attenuation_and_click_to_seek_hit_testing() {
-        let target = target_scroll_offset(4, 48.0, 400.0);
-        assert!((target - (192.0 - 144.0)).abs() < 1e-4);
-
-        assert_eq!(line_distance_alpha(3, Some(3)), 1.0);
-        assert!(line_distance_alpha(2, Some(3)) > line_distance_alpha(0, Some(3)));
-
-        let targets = vec![(1_000, 100.0, 148.0), (4_200, 148.0, 196.0)];
-        assert_eq!(resolve_clicked_timestamp(&targets, 120.0), Some(1_000));
-        assert_eq!(resolve_clicked_timestamp(&targets, 175.0), Some(4_200));
-        assert_eq!(resolve_clicked_timestamp(&targets, 250.0), None);
-    }
-
-    #[test]
-    fn preserves_verbatim_enhanced_lrc_syllables_and_leading_spaces() {
-        let syllables = LyricsLine {
-            start_ms: Some(1_000),
-            text: "Hold onto ".to_owned(),
-            words: vec![
-                WordCue {
-                    start_ms: 1_000,
-                    text: "Hold ".to_owned(),
-                },
-                WordCue {
-                    start_ms: 1_300,
-                    text: "on".to_owned(),
-                },
-                WordCue {
-                    start_ms: 1_600,
-                    text: "to ".to_owned(),
-                },
-            ],
-        };
-        let (toks, insert_spaces) = line_word_tokens(&syllables);
-        assert_eq!(toks, vec!["Hold ", "on", "to "]);
-        assert!(
-            !insert_spaces,
-            "verbatim syllable splits must not gain synthetic spaces"
-        );
-
-        let leading_space = LyricsLine {
-            start_ms: Some(2_000),
-            text: "Hold onto".to_owned(),
-            words: vec![
-                WordCue {
-                    start_ms: 2_000,
-                    text: "Hold".to_owned(),
-                },
-                WordCue {
-                    start_ms: 2_400,
-                    text: " onto".to_owned(),
-                },
-            ],
-        };
-        let (toks2, insert_spaces2) = line_word_tokens(&leading_space);
-        assert_eq!(toks2, vec!["Hold", " onto"]);
-        assert!(!insert_spaces2, "leading-space cues must not double-space");
-
-        let trimmed_words = LyricsLine {
-            start_ms: Some(3_000),
-            text: "Eternal blue machine".to_owned(),
-            words: vec![
-                WordCue {
-                    start_ms: 3_000,
-                    text: "Eternal".to_owned(),
-                },
-                WordCue {
-                    start_ms: 3_600,
-                    text: "blue".to_owned(),
-                },
-                WordCue {
-                    start_ms: 4_200,
-                    text: "machine".to_owned(),
-                },
-            ],
-        };
-        let (toks3, insert_spaces3) = line_word_tokens(&trimmed_words);
-        assert_eq!(toks3, vec!["Eternal", "blue", "machine"]);
-        assert!(insert_spaces3, "pre-trimmed word tokens require space gaps");
-    }
-}
+#[path = "lyrics_paint_tests.rs"]
+mod tests;

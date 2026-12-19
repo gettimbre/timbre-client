@@ -16,12 +16,14 @@ mod lyrics_container_test;
 pub mod lyrics_element;
 #[cfg(all(test, feature = "spike"))]
 mod lyrics_fixtures;
+pub mod lyrics_font;
 #[cfg(all(test, feature = "spike", windows))]
 mod lyrics_hwnd_test;
 mod lyrics_input;
 #[cfg(all(test, feature = "spike"))]
 mod lyrics_offset_test;
 pub mod lyrics_paint;
+mod lyrics_shape;
 #[cfg(test)]
 mod player_recovery_test;
 #[cfg(test)]
@@ -64,12 +66,15 @@ pub use app::TimbreApp;
 pub use host::AppHost;
 pub use icons::EmbeddedIcons;
 pub use lyrics_element::SpringLyricsElement;
+pub use lyrics_font::{LYRICS_FONT_FAMILY, ensure_lyrics_fonts};
 pub use lyrics_paint::{ACTIVE_WORD_LIFT_PX, line_word_tokens};
 pub use scrubber_element::{ScrubberElement, SeekCallback};
 pub use sphere_element::MatrixSphereElement;
 #[cfg(feature = "spike")]
 pub use spike_data::{PALETTE_PRESETS, PalettePreset, sample_enhanced_lyrics};
-pub use theme::{ThemeTokens, lyric_word_color, tokens_for, tokens_for_with_palette};
+pub use theme::{
+    ThemeTokens, lyric_word_color, lyric_word_glow_color, tokens_for, tokens_for_with_palette,
+};
 pub use views::{AmbientView, ClockLabelView, LyricsView, ScrubberView, SphereView};
 
 use crate::failures::WINDOW_OPEN_FAILED;
@@ -105,6 +110,7 @@ pub fn run_app(host: Arc<dyn AppHost>) {
     gpui_platform::application()
         .with_assets(EmbeddedIcons)
         .run(move |cx: &mut App| {
+            ensure_lyrics_fonts(cx);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();
@@ -202,6 +208,7 @@ pub fn run_spike() {
     gpui_platform::application()
         .with_assets(EmbeddedIcons)
         .run(move |cx: &mut App| {
+            ensure_lyrics_fonts(cx);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();
