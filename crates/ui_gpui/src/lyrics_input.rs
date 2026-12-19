@@ -5,7 +5,10 @@ use crate::app::motion::{LYRICS_INTRO, ease_out_cubic};
 use crate::lyrics_paint::resolve_clicked_timestamp;
 use crate::scale::px;
 use crate::scrubber_element::SeekCallback;
-use gpui::{DispatchPhase, EntityId, Hitbox, MouseButton, MouseDownEvent, ScrollEvent, Window};
+use gpui::{
+    DispatchPhase, EntityId, Hitbox, MouseButton, MouseDownEvent, MouseMoveEvent, ScrollEvent,
+    Window,
+};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -38,6 +41,7 @@ pub(crate) struct ManualScrollState {
     pub(crate) active: AtomicBool,
     pub(crate) last_scroll_ms: AtomicU64,
     pub(crate) max_scroll_bits: AtomicU32,
+    pub(crate) hovered: AtomicBool,
 }
 
 impl ManualScrollState {
@@ -47,6 +51,7 @@ impl ManualScrollState {
             active: AtomicBool::new(false),
             last_scroll_ms: AtomicU64::new(0),
             max_scroll_bits: AtomicU32::new(0),
+            hovered: AtomicBool::new(false),
         }
     }
 
@@ -127,6 +132,19 @@ pub(crate) fn register_lyrics_listeners(
             .store(unix_now_ms(), Ordering::Release);
         cx.stop_propagation();
         cx.notify(view_id);
+    });
+
+    let hover_hitbox = hitbox.clone();
+    let hover_state = Arc::clone(&manual_scroll);
+    window.on_mouse_event(move |_event: &MouseMoveEvent, phase, window, cx| {
+        if phase != DispatchPhase::Bubble {
+            return;
+        }
+        let now_hovered = hover_hitbox.is_hovered(window);
+        let prev = hover_state.hovered.swap(now_hovered, Ordering::AcqRel);
+        if prev != now_hovered {
+            cx.notify(view_id);
+        }
     });
 
     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {

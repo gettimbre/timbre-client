@@ -1,7 +1,7 @@
 //! Conversion between persisted `edge/storage` preference records and `ui_gpui` prefs.
 
 use std::time::{SystemTime, UNIX_EPOCH};
-use timbre_client_core::{RepeatMode, RightTab, SessionState, UiScale};
+use timbre_client_core::{LyricsMotionPreset, RepeatMode, RightTab, SessionState, UiScale};
 use timbre_client_kernel::{ReplayGainMode, ServerId, ThemeMode, TrackId};
 use timbre_edge_storage::{ClientPrefsRecord, SavedServerRecord};
 use timbre_ui_gpui::host::{SavedServer, UiPrefs};
@@ -51,6 +51,7 @@ pub(crate) fn from_storage(record: ClientPrefsRecord) -> UiPrefs {
         replay_gain_mode: ReplayGainMode::parse(&record.replay_gain_mode)
             .unwrap_or(ReplayGainMode::Track),
         reduce_motion: record.reduce_motion,
+        lyrics_motion: LyricsMotionPreset::parse(&record.lyrics_motion).unwrap_or_default(),
         autoplay_enabled: record.autoplay_enabled,
         ui_scale: UiScale::from_percent(record.ui_scale_percent),
         auto_report: record.auto_report,
@@ -99,6 +100,7 @@ pub(crate) fn to_storage(prefs: &UiPrefs) -> ClientPrefsRecord {
         queue_original_order: prefs.session.original_order.clone(),
         repeat: prefs.session.repeat.as_str().to_owned(),
         reduce_motion: prefs.session.reduce_motion,
+        lyrics_motion: prefs.session.lyrics_motion.as_str().to_owned(),
         autoplay_enabled: prefs.session.autoplay_enabled,
         ui_scale_percent: prefs.session.ui_scale.percent(),
         auto_report: prefs.session.auto_report,
@@ -157,5 +159,26 @@ mod tests {
         let restored = from_storage(to_storage(&prefs));
         assert_eq!(restored.session.ui_scale.percent(), 125);
         assert_eq!(restored.session.auto_report, Some(true));
+    }
+
+    #[test]
+    fn lyrics_motion_preset_defaults_to_apple_wave_and_round_trips() {
+        use timbre_client_core::LyricsMotionPreset;
+        let fresh = from_storage(timbre_edge_storage::ClientPrefsRecord::default());
+        assert_eq!(fresh.session.lyrics_motion, LyricsMotionPreset::AppleWave);
+        let legacy = timbre_edge_storage::ClientPrefsRecord {
+            lyrics_motion: "unknown".to_owned(),
+            ..Default::default()
+        };
+        assert_eq!(
+            from_storage(legacy).session.lyrics_motion,
+            LyricsMotionPreset::AppleWave
+        );
+        for preset in LyricsMotionPreset::ALL {
+            let mut prefs = from_storage(timbre_edge_storage::ClientPrefsRecord::default());
+            prefs.session.lyrics_motion = preset;
+            let restored = from_storage(to_storage(&prefs));
+            assert_eq!(restored.session.lyrics_motion, preset);
+        }
     }
 }

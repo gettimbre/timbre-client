@@ -36,7 +36,7 @@ pub use substates::{ConnectionState, PendingTlsPrompt, PlaybackUiState, Recovery
 
 use crate::app::hero_flight::HeroFlightState;
 use crate::app::motion::{MotionSlot, STAGE_ALBUM_BACK_OMEGA};
-use timbre_client_core::{RightTab, ToastRecovery, UiScale};
+use timbre_client_core::{LyricsMotionPreset, RightTab, ToastRecovery, UiScale};
 use timbre_client_kernel::{
     AlbumDetail, AlbumId, ArtistDetail, ArtistId, Folder, FolderId, PlaybackState, Playlist,
     PlaylistId, SphereMode, ThemeMode, Track,
@@ -55,6 +55,10 @@ pub struct AppViewState {
     pub theme: ThemeMode,
     /// Whether reduced-motion mode is enabled (snaps rails, freezes ambient/sphere drift).
     pub reduce_motion: bool,
+    /// Selected choreography preset for synced lyrics.
+    pub lyrics_motion: LyricsMotionPreset,
+    /// Transient hover preview preset inside Settings (never persisted).
+    pub preview_lyrics_motion: Option<LyricsMotionPreset>,
     /// Interface scale.
     pub ui_scale: UiScale,
     /// Consent to automatic problem reports; `None` until the user answered.
@@ -125,6 +129,8 @@ impl Default for AppViewState {
             session_epoch: 0,
             theme: ThemeMode::Mono,
             reduce_motion: false,
+            lyrics_motion: LyricsMotionPreset::default(),
+            preview_lyrics_motion: None,
             ui_scale: UiScale::default(),
             auto_report: None,
             route: Route::default(),
@@ -303,6 +309,7 @@ impl AppViewState {
         let next_epoch = self.session_epoch.wrapping_add(1);
         let theme = self.theme;
         let reduce_motion = self.reduce_motion;
+        let lyrics_motion = self.lyrics_motion;
         let autoplay_enabled = self.sources.remote.autoplay.enabled;
         let suggested_seed = self.catalog.suggested_seed.wrapping_add(1).max(1);
         let saved_servers = std::mem::take(&mut self.connection.saved_servers);
@@ -312,6 +319,7 @@ impl AppViewState {
             session_epoch: next_epoch,
             theme,
             reduce_motion,
+            lyrics_motion,
             ui_scale: self.ui_scale,
             auto_report: self.auto_report,
             catalog: CatalogState {

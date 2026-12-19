@@ -1,5 +1,6 @@
 //! Persisted playback session snapshot types (`SessionState`, `RightTab`).
 
+use crate::lyrics_motion::LyricsMotionPreset;
 use crate::queue::RepeatMode;
 use crate::ui_scale::UiScale;
 use timbre_client_kernel::{ReplayGainMode, ServerId, ThemeMode, TrackId};
@@ -108,6 +109,8 @@ pub struct SessionState {
     pub replay_gain_mode: ReplayGainMode,
     /// Suppress optional motion (rails snap, ambient/sphere freeze, lyrics jump).
     pub reduce_motion: bool,
+    /// Choreography preset for synced lyrics rendering.
+    pub lyrics_motion: LyricsMotionPreset,
     /// Automatically queue similar tracks when the queue runs low.
     pub autoplay_enabled: bool,
     /// Interface scale.
@@ -134,6 +137,7 @@ impl Default for SessionState {
             output_device_id: None,
             replay_gain_mode: ReplayGainMode::Track,
             reduce_motion: false,
+            lyrics_motion: LyricsMotionPreset::default(),
             autoplay_enabled: true,
             ui_scale: UiScale::default(),
             auto_report: None,

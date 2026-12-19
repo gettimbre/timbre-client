@@ -109,6 +109,7 @@ impl TimbreApp {
         let appearance_row = self.render_appearance_row(tokens, cx);
         let rg_row = self.render_replay_gain_row(tokens, cx);
         let motion_row = self.render_motion_row(tokens, cx);
+        let lyrics_motion = self.render_lyrics_motion_section(tokens, cx);
         let autoplay = self.render_autoplay_section(tokens, cx);
         let dev_list = self.render_output_device_list(tokens, cx);
         let updates = self.render_updates_section(tokens, cx);
@@ -123,6 +124,7 @@ impl TimbreApp {
             .child(scale)
             .child(labeled("ReplayGain", rg_row, tokens))
             .child(labeled("Motion", motion_row, tokens))
+            .child(lyrics_motion)
             .child(autoplay)
             .child(labeled("Output device", dev_list, tokens))
             .child(updates)

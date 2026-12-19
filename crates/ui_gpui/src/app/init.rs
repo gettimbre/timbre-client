@@ -55,6 +55,7 @@ impl TimbreApp {
             ui_prefs.session.position_ms / 1_000,
             playback.volume(),
             state.reduce_motion,
+            state.lyrics_motion,
             cx,
         );
         let (overlay_host, expand_sheet, hero_flight_view) = create_overlay_views(
@@ -93,6 +94,7 @@ impl TimbreApp {
             recovery_toast_sphere: leaves.recovery_toast_sphere,
             drawer_lyrics: leaves.drawer_lyrics,
             expand_lyrics: leaves.expand_lyrics,
+            lyrics_preview: leaves.lyrics_preview,
             scrubber: leaves.scrubber,
             volume_slider: leaves.volume_slider,
             bar_elapsed_label: leaves.bar_elapsed_label,
@@ -165,6 +167,7 @@ fn build_initial_state(ui_prefs: &UiPrefs) -> AppViewState {
     let mut state = AppViewState {
         theme: ui_prefs.session.theme,
         reduce_motion: ui_prefs.session.reduce_motion,
+        lyrics_motion: ui_prefs.session.lyrics_motion,
         ui_scale: ui_prefs.session.ui_scale,
         auto_report: ui_prefs.session.auto_report,
         sidebar_open: ui_prefs.session.sidebar_open,

@@ -89,6 +89,7 @@ mod search_suggest;
 mod settings;
 mod settings_autoplay;
 mod settings_diagnostics;
+mod settings_lyrics;
 mod settings_parts;
 mod settings_updates;
 mod shortcuts;
@@ -175,6 +176,7 @@ pub struct TimbreApp {
     pub(crate) recovery_toast_sphere: Entity<SphereView>,
     pub(crate) drawer_lyrics: Entity<LyricsView>,
     pub(crate) expand_lyrics: Entity<LyricsView>,
+    pub(crate) lyrics_preview: Entity<crate::lyrics_preview::LyricsPreviewView>,
     pub(crate) scrubber: Entity<ScrubberView>,
     pub(crate) volume_slider: Entity<VolumeSliderView>,
     pub(crate) bar_elapsed_label: Entity<ClockLabelView>,

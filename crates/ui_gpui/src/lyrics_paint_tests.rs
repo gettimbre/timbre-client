@@ -125,3 +125,29 @@ fn focus_levels_snap_on_init_and_ease_smoothly_between_lines() {
     assert!(!step_focus_levels(&mut focus, 4, Some(0), 0.016, true));
     assert_eq!(focus, vec![1.0, 0.0, 0.0, 0.0]);
 }
+
+#[test]
+fn bloom_and_dot_colors_respect_theme_polarity_and_optical_soften_scales() {
+    let mono_bloom = lyric_line_bloom_color(ThemeMode::Mono, None, 1.0, 1.0);
+    assert!(mono_bloom.is_some_and(|c| c.a > 0.0 && c.a < 0.08));
+
+    let aura_bloom = lyric_line_bloom_color(
+        ThemeMode::Song,
+        Some(gpui::hsla(0.55, 0.60, 0.62, 1.0)),
+        1.0,
+        1.0,
+    );
+    assert!(aura_bloom.is_some_and(|c| c.a > 0.05 && c.s > 0.0));
+    assert!(lyric_line_bloom_color(ThemeMode::Light, None, 1.0, 1.0).is_none());
+
+    assert_eq!(optical_soften_spread(3, Some(3)), 0.0);
+    assert_eq!(optical_soften_spread(2, Some(3)), 0.0);
+    assert_eq!(optical_soften_spread(1, Some(3)), 0.45);
+    assert_eq!(optical_soften_spread(0, Some(3)), 0.75);
+    assert_eq!(optical_soften_spread(0, None), 0.0);
+
+    assert_eq!(active_glow_peak(&[0.0, 1.0]), 0.0);
+    assert!(active_glow_peak(&[0.0, 0.5, 1.0]) > 0.95);
+    assert!(crate::theme::lyric_dot_color(ThemeMode::Light, None, 1.0).l < 0.3);
+    assert!(crate::theme::lyric_dot_color(ThemeMode::Mono, None, 1.0).l > 0.8);
+}

@@ -176,6 +176,41 @@ pub fn lyric_word_glow_color(
     }
 }
 
+/// Wide Gaussian drop-shadow bloom pad painted beneath the active lyric line
+/// on dark themes. Returns `None` in Light mode so paper-glass stays crisp.
+pub fn lyric_line_bloom_color(
+    theme: ThemeMode,
+    accent: Option<Hsla>,
+    glow_strength: f32,
+    edge_alpha: f32,
+) -> Option<Hsla> {
+    let s = (glow_strength * edge_alpha).clamp(0.0, 1.0);
+    if s <= 0.02 {
+        return None;
+    }
+    match theme {
+        ThemeMode::Mono => Some(hsla(0.0, 0.0, 0.96, 0.048 * s)),
+        ThemeMode::Song => {
+            let tint = accent.unwrap_or_else(|| hsla(0.0, 0.0, 0.96, 1.0));
+            Some(hsla(tint.h, tint.s * 0.50, tint.l.max(0.72), 0.090 * s))
+        }
+        ThemeMode::Light => None,
+    }
+}
+
+/// Foreground ink color for interlude breathing dots (`...`).
+pub fn lyric_dot_color(theme: ThemeMode, accent: Option<Hsla>, alpha: f32) -> Hsla {
+    let a = alpha.clamp(0.0, 1.0);
+    match theme {
+        ThemeMode::Mono => hsla(0.0, 0.0, 0.94, a),
+        ThemeMode::Song => {
+            let tint = accent.unwrap_or_else(|| hsla(0.0, 0.0, 0.94, 1.0));
+            hsla(tint.h, tint.s * 0.30, tint.l.max(0.84), a)
+        }
+        ThemeMode::Light => hsla(0.0, 0.0, 0.14, a * 0.85),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

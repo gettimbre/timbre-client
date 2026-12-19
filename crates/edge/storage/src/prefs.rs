@@ -85,6 +85,8 @@ pub struct ClientPrefsRecord {
     pub repeat: String,
     /// Suppress optional UI motion when enabled.
     pub reduce_motion: bool,
+    /// Synced lyrics animation preset (`"wave"`, `"gentle"`, `"minimal"`).
+    pub lyrics_motion: String,
     /// Automatically queue similar tracks when the queue runs low.
     pub autoplay_enabled: bool,
     /// Interface scale in percent.
@@ -112,6 +114,7 @@ impl Default for ClientPrefsRecord {
             queue_original_order: Vec::new(),
             repeat: "off".to_owned(),
             reduce_motion: false,
+            lyrics_motion: "wave".to_owned(),
             autoplay_enabled: true,
             ui_scale_percent: 100,
             auto_report: None,

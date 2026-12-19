@@ -8,7 +8,9 @@
 use crate::lyrics_font::lyrics_font;
 use crate::scale::px;
 use gpui::{Font, FontWeight, Hsla, ShapedLine, SharedString, TextRun, Window};
-use timbre_client_core::LyricsEngine;
+use timbre_client_core::{
+    BACKGROUND_VOCAL_SCALE, InterludeGap, LyricsEngine, detect_interludes, is_background_vocal_line,
+};
 use timbre_client_kernel::LyricsLine;
 
 const VIEWPORT_FOCUS_FRACTION: f32 = 0.36;
@@ -19,6 +21,7 @@ pub(crate) struct ShapedWord {
     pub(crate) x_offset: f32,
     pub(crate) resting_x_shift: f32,
     pub(crate) y_offset: f32,
+    pub(crate) width_px: f32,
 }
 
 pub(crate) struct ShapedLyricLine {
@@ -26,8 +29,11 @@ pub(crate) struct ShapedLyricLine {
     pub(crate) top_y: f32,
     pub(crate) height_px: f32,
     pub(crate) row_height_px: f32,
+    pub(crate) max_width_px: f32,
     pub(crate) max_ascent: f32,
     pub(crate) max_descent: f32,
+    pub(crate) is_background: bool,
+    pub(crate) interlude_before: Option<(InterludeGap, f32)>,
     pub(crate) words: Vec<ShapedWord>,
 }
 
@@ -91,7 +97,74 @@ pub(crate) fn shape_lyrics_once(
     });
     let active_font = synced.then(|| lyrics_font(FontWeight::SEMIBOLD));
     let layout_font = active_font.as_ref().unwrap_or(&resting_font);
-    let font_size = px(font_size_px);
+    let wrap_limit = if max_width_px.is_finite() && max_width_px > 48.0 {
+        max_width_px
+    } else {
+        f32::INFINITY
+    };
+    let interludes = detect_interludes(engine);
+    let interlude_slot_h = (line_height_px * 0.85).clamp(28.0, 46.0);
+
+    let mut shaped_lines = Vec::with_capacity(engine.line_count());
+    let mut total_y = 0.0_f32;
+    for (line_idx, line) in engine.track().lines.iter().enumerate() {
+        let interlude_before = interludes
+            .iter()
+            .find(|g| g.before_line == line_idx)
+            .copied()
+            .map(|gap| {
+                let top = total_y;
+                total_y += interlude_slot_h;
+                (gap, top)
+            });
+        let is_background = synced && is_background_vocal_line(&line.text);
+        let shaped = shape_single_line(
+            line,
+            total_y,
+            interlude_before,
+            is_background,
+            &resting_font,
+            active_font.as_ref(),
+            layout_font,
+            font_size_px,
+            line_height_px,
+            wrap_limit,
+            window,
+        );
+        total_y += shaped.height_px;
+        shaped_lines.push(shaped);
+    }
+    shaped_lines
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "single-line shaper wraps pre-shaped resting/active word runs into sub-rows"
+)]
+fn shape_single_line(
+    line: &LyricsLine,
+    top_y: f32,
+    interlude_before: Option<(InterludeGap, f32)>,
+    is_background: bool,
+    resting_font: &Font,
+    active_font: Option<&Font>,
+    layout_font: &Font,
+    font_size_px: f32,
+    line_height_px: f32,
+    wrap_limit: f32,
+    window: &Window,
+) -> ShapedLyricLine {
+    let eff_font_size = if is_background {
+        (font_size_px * BACKGROUND_VOCAL_SCALE).max(11.0)
+    } else {
+        font_size_px
+    };
+    let eff_lh = if is_background {
+        (line_height_px * BACKGROUND_VOCAL_SCALE).max(eff_font_size * 1.25)
+    } else {
+        line_height_px
+    };
+    let font_size = px(eff_font_size);
     let space_width = crate::scale::design(
         window
             .text_system()
@@ -103,80 +176,75 @@ pub(crate) fn shape_lyrics_once(
             )
             .width,
     );
-    let wrap_limit = if max_width_px.is_finite() && max_width_px > 48.0 {
-        max_width_px
+    let sub_row_h = (eff_font_size * 1.28).clamp(16.0, eff_lh);
+    let line_gap = if is_background {
+        ((line_height_px - sub_row_h) * 0.45).max(4.0)
     } else {
-        f32::INFINITY
+        (eff_lh - sub_row_h).max(6.0)
     };
-    // Keep wrapped sub-rows tighter than the inter-line gap so multi-line
-    // lyric phrases read clearly as a single visual unit.
-    let sub_row_h = (font_size_px * 1.28).clamp(18.0, line_height_px);
-    let line_gap = (line_height_px - sub_row_h).max(6.0);
+    let (tokens, insert_spaces) = line_word_tokens(line);
+    let mut cursor_x = 0.0_f32;
+    let mut cursor_y = 0.0_f32;
+    let mut line_max_w = 0.0_f32;
+    let mut max_ascent = 0.0_f32;
+    let mut max_descent = 0.0_f32;
+    let mut shaped_words = Vec::with_capacity(tokens.len());
 
-    let mut shaped_lines = Vec::with_capacity(engine.line_count());
-    let mut total_y = 0.0_f32;
-    for line in &engine.track().lines {
-        let (tokens, insert_spaces) = line_word_tokens(line);
-        let mut cursor_x = 0.0_f32;
-        let mut cursor_y = 0.0_f32;
-        let mut max_ascent = 0.0_f32;
-        let mut max_descent = 0.0_f32;
-        let mut shaped_words = Vec::with_capacity(tokens.len());
-
-        for (idx, token) in tokens.iter().enumerate() {
-            let text = SharedString::from((*token).to_owned());
-            let resting = window.text_system().shape_line(
+    for (idx, token) in tokens.iter().enumerate() {
+        let text = SharedString::from((*token).to_owned());
+        let resting = window.text_system().shape_line(
+            text.clone(),
+            font_size,
+            &[make_text_run(text.len(), resting_font)],
+            None,
+        );
+        let active = active_font.map(|font| {
+            window.text_system().shape_line(
                 text.clone(),
                 font_size,
-                &[make_text_run(text.len(), &resting_font)],
+                &[make_text_run(text.len(), font)],
                 None,
-            );
-            let active = active_font.as_ref().map(|font| {
-                window.text_system().shape_line(
-                    text.clone(),
-                    font_size,
-                    &[make_text_run(text.len(), font)],
-                    None,
-                )
-            });
-            let primary = active.as_ref().unwrap_or(&resting);
-            let layout_width = crate::scale::design(primary.width);
-            let resting_width = crate::scale::design(resting.width);
-            max_ascent = max_ascent
-                .max(crate::scale::design(resting.ascent))
-                .max(crate::scale::design(primary.ascent));
-            max_descent = max_descent
-                .max(crate::scale::design(resting.descent))
-                .max(crate::scale::design(primary.descent));
-            if cursor_x > 0.0 && cursor_x + layout_width > wrap_limit {
-                cursor_x = 0.0;
-                cursor_y += sub_row_h;
-            }
-            shaped_words.push(ShapedWord {
-                resting,
-                active,
-                x_offset: cursor_x,
-                resting_x_shift: (layout_width - resting_width) * 0.5,
-                y_offset: cursor_y,
-            });
-            cursor_x += layout_width;
-            if insert_spaces && idx + 1 < tokens.len() {
-                cursor_x += space_width;
-            }
-        }
-        let height_px = (cursor_y + sub_row_h + line_gap).max(line_height_px);
-        shaped_lines.push(ShapedLyricLine {
-            start_ms: line.start_ms,
-            top_y: total_y,
-            height_px,
-            row_height_px: sub_row_h,
-            max_ascent,
-            max_descent,
-            words: shaped_words,
+            )
         });
-        total_y += height_px;
+        let primary = active.as_ref().unwrap_or(&resting);
+        let layout_width = crate::scale::design(primary.width);
+        let resting_width = crate::scale::design(resting.width);
+        max_ascent = max_ascent
+            .max(crate::scale::design(resting.ascent))
+            .max(crate::scale::design(primary.ascent));
+        max_descent = max_descent
+            .max(crate::scale::design(resting.descent))
+            .max(crate::scale::design(primary.descent));
+        if cursor_x > 0.0 && cursor_x + layout_width > wrap_limit {
+            cursor_x = 0.0;
+            cursor_y += sub_row_h;
+        }
+        shaped_words.push(ShapedWord {
+            resting,
+            active,
+            x_offset: cursor_x,
+            resting_x_shift: (layout_width - resting_width) * 0.5,
+            y_offset: cursor_y,
+            width_px: layout_width,
+        });
+        cursor_x += layout_width;
+        line_max_w = line_max_w.max(cursor_x);
+        if insert_spaces && idx + 1 < tokens.len() {
+            cursor_x += space_width;
+        }
     }
-    shaped_lines
+    ShapedLyricLine {
+        start_ms: line.start_ms,
+        top_y,
+        height_px: (cursor_y + sub_row_h + line_gap).max(eff_lh),
+        row_height_px: sub_row_h,
+        max_width_px: line_max_w,
+        max_ascent,
+        max_descent,
+        is_background,
+        interlude_before,
+        words: shaped_words,
+    }
 }
 
 /// Total vertical content height across all wrapped lyric lines.

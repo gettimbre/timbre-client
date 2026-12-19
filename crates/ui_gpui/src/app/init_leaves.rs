@@ -6,6 +6,7 @@ use crate::app::TimbreApp;
 use crate::app::volume_slider::VolumeCallback;
 use crate::frame_clock::software_render;
 use crate::host::AppHost;
+use crate::lyrics_preview::LyricsPreviewView;
 use crate::scrubber_element::SeekCallback;
 use crate::views::{
     AmbientView, ClockLabelView, LyricsOffsetCallback, LyricsView, ScrubberView, SphereView,
@@ -13,6 +14,7 @@ use crate::views::{
 };
 use gpui::{Context, Entity, prelude::*};
 use std::sync::Arc;
+use timbre_client_core::LyricsMotionPreset;
 use timbre_client_kernel::{PlaybackClock, PlaybackState, SphereMode, ThemeMode};
 
 /// Returns `true` only when the ambient background should continuously drift.
@@ -42,6 +44,7 @@ pub(crate) struct LeafViews {
     pub(crate) recovery_toast_sphere: Entity<SphereView>,
     pub(crate) drawer_lyrics: Entity<LyricsView>,
     pub(crate) expand_lyrics: Entity<LyricsView>,
+    pub(crate) lyrics_preview: Entity<LyricsPreviewView>,
     pub(crate) scrubber: Entity<ScrubberView>,
     pub(crate) volume_slider: Entity<VolumeSliderView>,
     pub(crate) bar_elapsed_label: Entity<ClockLabelView>,
@@ -54,6 +57,7 @@ pub(crate) fn create_leaf_views(
     initial_elapsed_secs: u64,
     initial_volume: f32,
     reduce_motion: bool,
+    lyrics_motion: LyricsMotionPreset,
     cx: &mut Context<TimbreApp>,
 ) -> LeafViews {
     let clock = host.clock();
@@ -73,8 +77,16 @@ pub(crate) fn create_leaf_views(
     let offset_cb: LyricsOffsetCallback = Arc::new(move |offset_ms, cx| {
         let _ = weak_offset.update(cx, |app, cx| app.action_set_lyrics_offset(offset_ms, cx));
     });
-    let (drawer_lyrics, expand_lyrics) =
-        create_lyrics_leaves(&clock, theme, reduce_motion, &seek_cb, &offset_cb, cx);
+    let (drawer_lyrics, expand_lyrics) = create_lyrics_leaves(
+        &clock,
+        theme,
+        reduce_motion,
+        lyrics_motion,
+        &seek_cb,
+        &offset_cb,
+        cx,
+    );
+    let lyrics_preview = cx.new(|_| LyricsPreviewView::new(theme, lyrics_motion, reduce_motion));
     let bar_elapsed_label = cx.new(|cx| {
         let mut v = ClockLabelView::new(theme, false);
         v.set_secs(initial_elapsed_secs, cx);
@@ -113,6 +125,7 @@ pub(crate) fn create_leaf_views(
         ),
         drawer_lyrics,
         expand_lyrics,
+        lyrics_preview,
         scrubber: cx.new(|_| ScrubberView::with_on_seek("bar-scrubber", clock, theme, seek_cb)),
         volume_slider,
         bar_elapsed_label,
@@ -124,6 +137,7 @@ fn create_lyrics_leaves(
     clock: &Arc<PlaybackClock>,
     theme: ThemeMode,
     reduce_motion: bool,
+    lyrics_motion: LyricsMotionPreset,
     seek_cb: &SeekCallback,
     offset_cb: &LyricsOffsetCallback,
     cx: &mut Context<TimbreApp>,
@@ -141,6 +155,7 @@ fn create_lyrics_leaves(
             Some(Arc::clone(seek_cb)),
         );
         v.set_on_offset_change(Some(Arc::clone(offset_cb)));
+        v.set_motion_preset(lyrics_motion, cx);
         v.set_reduce_motion(reduce_motion, cx);
         v
     });
@@ -156,6 +171,7 @@ fn create_lyrics_leaves(
             Some(Arc::clone(seek_cb)),
         );
         v.set_on_offset_change(Some(Arc::clone(offset_cb)));
+        v.set_motion_preset(lyrics_motion, cx);
         v.set_reduce_motion(reduce_motion, cx);
         v
     });
@@ -204,15 +220,24 @@ impl TimbreApp {
             .update(cx, |r, cx| r.set_style(accent_color, reduce, cx));
         self.drawer_rail
             .update(cx, |r, cx| r.set_style(accent_color, reduce, cx));
+        let lyrics_motion = self.state.lyrics_motion;
+        let preview_motion = self.state.preview_lyrics_motion.unwrap_or(lyrics_motion);
         self.drawer_lyrics.update(cx, |v, cx| {
             v.set_theme(theme, cx);
             v.set_accent(drawer_accent, cx);
+            v.set_motion_preset(lyrics_motion, cx);
             v.set_reduce_motion(reduce, cx);
             v.set_hidden(workspace_covered, cx);
         });
         self.expand_lyrics.update(cx, |v, cx| {
             v.set_theme(expand_theme, cx);
             v.set_accent(expand_accent, cx);
+            v.set_motion_preset(lyrics_motion, cx);
+            v.set_reduce_motion(reduce, cx);
+        });
+        self.lyrics_preview.update(cx, |v, cx| {
+            v.set_appearance(theme, drawer_accent, cx);
+            v.set_preset(preview_motion, cx);
             v.set_reduce_motion(reduce, cx);
         });
         self.scrubber

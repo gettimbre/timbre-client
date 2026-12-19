@@ -1,9 +1,10 @@
 //! Zero-rebuild word-synced lyrics element (`SpringLyricsElement`).
 //!
 //! Reads `Arc<PlaybackClock>` inside `paint`, caches pre-shaped `ShapedLine`
-//! words across frames, drives scroll via `SpringScroll` (or snaps under
-//! reduced motion), supports a paint-time 180 ms glyph intro, and delegates
-//! click-to-seek and wheel scrolling to `lyrics_input`.
+//! words across frames, drives scroll via direction-ordered `CascadeWave`
+//! springs (or snaps under reduced motion), compensates OS audio-sink output
+//! latency, interpolates between callback steps for smooth 60/120 Hz sweep,
+//! and delegates click-to-seek, wheel scrolling, and hover wake-up to `lyrics_input`.
 
 use crate::frame_clock::schedule_repaint;
 pub use crate::lyrics_input::lyrics_intro_alpha;
@@ -13,7 +14,7 @@ use crate::lyrics_input::{
 };
 use crate::lyrics_paint::{
     LyricsPaintState, lyrics_content_height, paint_visible_lines, shape_lyrics_once,
-    target_scroll_for_line,
+    target_scroll_for_line, visible_line_band,
 };
 use crate::scrubber_element::SeekCallback;
 use gpui::{
@@ -24,7 +25,7 @@ use std::panic::Location;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
-use timbre_client_core::{LyricsEngine, clamp_lyrics_offset_ms};
+use timbre_client_core::{LyricsEngine, LyricsMotionPreset, clamp_lyrics_offset_ms};
 use timbre_client_kernel::{PlaybackClock, PlaybackState, ThemeMode};
 
 /// Custom GPUI element rendering spring-scrolled, word-illuminated lyrics.
@@ -39,6 +40,7 @@ pub struct SpringLyricsElement {
     line_height_px: f32,
     offset_ms: i32,
     intro_started: Option<Instant>,
+    motion_preset: LyricsMotionPreset,
     reduce_motion: bool,
     hidden: bool,
     on_seek: Option<SeekCallback>,
@@ -66,6 +68,7 @@ impl SpringLyricsElement {
             line_height_px: 48.0,
             offset_ms: 0,
             intro_started: None,
+            motion_preset: LyricsMotionPreset::default(),
             reduce_motion: false,
             hidden: false,
             on_seek: None,
@@ -99,6 +102,13 @@ impl SpringLyricsElement {
     #[must_use]
     pub fn intro_started(mut self, started: Option<Instant>) -> Self {
         self.intro_started = started;
+        self
+    }
+
+    /// Select the choreography preset (`AppleWave`, `Gentle`, or `Minimal`).
+    #[must_use]
+    pub const fn motion_preset(mut self, preset: LyricsMotionPreset) -> Self {
+        self.motion_preset = preset;
         self
     }
 
@@ -181,19 +191,20 @@ impl Element for SpringLyricsElement {
         let Some(global_id) = id else {
             return;
         };
+        let is_hovered = hitbox.is_hovered(window);
         let (hit_targets, manual_scroll) = window
             .with_element_state::<LyricsPaintState, (Vec<(u64, f32, f32)>, Arc<ManualScrollState>)>(
                 global_id,
                 |prev, window| {
                     let mut state = prev.unwrap_or_else(LyricsPaintState::empty);
-                    let targets = self.paint_frame(&mut state, bounds, window, cx);
+                    state.manual.hovered.store(is_hovered, Ordering::Release);
+                    state.last_hovered = is_hovered;
+                    let targets = self.paint_frame(&mut state, bounds, is_hovered, window, cx);
                     let manual_ref = Arc::clone(&state.manual);
                     ((targets, manual_ref), state)
                 },
             );
 
-        // Capture the owning leaf view during paint because `Window::current_view()`
-        // is only valid during layout/paint, never inside mouse dispatch callbacks.
         let view_id = window.current_view();
         register_lyrics_listeners(
             window,
@@ -215,7 +226,6 @@ impl SpringLyricsElement {
         viewport_width: f32,
         window: &mut Window,
     ) {
-        // Window pixels: shaped runs of another interface scale do not fit.
         let font_bits = f32::from(crate::scale::px(self.font_size_px)).to_bits();
         let engine_changed = !state
             .engine
@@ -233,6 +243,7 @@ impl SpringLyricsElement {
                 viewport_width,
                 window,
             );
+            state.interlude_slot_h = (self.line_height_px * 0.85).clamp(28.0, 46.0);
             state.last_width = viewport_width;
         }
         if track_changed {
@@ -242,10 +253,10 @@ impl SpringLyricsElement {
             state.last_offset_ms = self.offset_ms;
             state.last_frame = None;
             state.focus.clear();
+            state.playhead.reset();
             state.manual.reset();
         } else if state.last_offset_ms != self.offset_ms {
             state.last_offset_ms = self.offset_ms;
-            // Changing sync calibration immediately re-engages auto-follow to show the shift.
             state.manual.active.store(false, Ordering::Release);
         }
     }
@@ -254,6 +265,7 @@ impl SpringLyricsElement {
         &self,
         state: &mut LyricsPaintState,
         bounds: Bounds<Pixels>,
+        is_hovered: bool,
         window: &mut Window,
         cx: &mut App,
     ) -> Vec<(u64, f32, f32)> {
@@ -263,11 +275,25 @@ impl SpringLyricsElement {
         let max_scroll = (lyrics_content_height(&state.lines) - viewport_height).max(0.0);
         ManualScrollState::store_f32(&state.manual.max_scroll_bits, max_scroll);
         let snap = self.clock.snapshot();
+        let lead_ms = u64::from(self.clock.output_latency_ms());
+        let raw_audible_ms = snap.position_ms.saturating_sub(lead_ms);
+        let now = Instant::now();
+        let est_dt = state.last_frame.map_or(0.0, |prev| {
+            now.saturating_duration_since(prev).as_secs_f32()
+        });
+        let playing = snap.state == PlaybackState::Playing;
+        let smooth_pos_ms = state.playhead.sample(
+            raw_audible_ms,
+            snap.generation_id,
+            playing,
+            est_dt,
+            snap.duration_ms,
+        );
         let synced = self.engine.track().synced;
         let active_line = synced
             .then(|| {
                 self.engine
-                    .active_line_with_offset(snap.position_ms, self.offset_ms)
+                    .active_line_with_offset(smooth_pos_ms, self.offset_ms)
             })
             .flatten();
         let manual_active = is_manual_scroll_active(&state.manual, synced);
@@ -281,9 +307,17 @@ impl SpringLyricsElement {
                 viewport_height,
             )
         };
-        let now = Instant::now();
-        let (scroll_y, focus_moving) =
-            state.step_motion(target_scroll, active_line, self.reduce_motion, now);
+        let band = visible_line_band(&state.lines, state.wave.position(), viewport_height);
+        let (scroll_y, _dt, motion_active) = state.step_motion(
+            target_scroll,
+            band,
+            self.line_height_px,
+            active_line,
+            is_hovered || manual_active,
+            self.motion_preset,
+            self.reduce_motion,
+            now,
+        );
         if !manual_active {
             ManualScrollState::store_f32(
                 &state.manual.offset_bits,
@@ -294,13 +328,11 @@ impl SpringLyricsElement {
         crate::lyrics_input::LyricsProbe::record(self.probe.as_deref(), bounds, scroll_y);
         let (intro_alpha, intro_active) =
             lyrics_intro_alpha(self.intro_started, self.reduce_motion, now);
-        let mut targets = Vec::new();
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             paint_visible_lines(
-                &state.lines,
-                &state.focus,
+                state,
                 &self.engine,
-                snap.position_ms,
+                smooth_pos_ms,
                 self.offset_ms,
                 snap.duration_ms,
                 active_line,
@@ -310,11 +342,13 @@ impl SpringLyricsElement {
                 intro_alpha,
                 self.theme,
                 self.accent,
-                &mut targets,
+                self.motion_preset,
+                playing,
+                self.reduce_motion,
                 window,
             );
         });
-        let moving = focus_moving || intro_active;
+        let moving = motion_active || intro_active;
         self.schedule_next_frame(
             state,
             target_scroll,
@@ -325,7 +359,7 @@ impl SpringLyricsElement {
             window,
             cx,
         );
-        targets
+        state.targets_buf.clone()
     }
 
     #[expect(
@@ -336,7 +370,7 @@ impl SpringLyricsElement {
         &self,
         state: &LyricsPaintState,
         target_scroll: f32,
-        intro_active: bool,
+        motion_active: bool,
         synced: bool,
         playback_state: PlaybackState,
         now: Instant,
@@ -347,9 +381,9 @@ impl SpringLyricsElement {
             return;
         }
         let spring_moving = !self.reduce_motion
-            && (state.spring.velocity().abs() > 0.01
-                || (target_scroll - state.spring.position()).abs() > 0.05);
-        if spring_moving || intro_active || (synced && playback_state == PlaybackState::Playing) {
+            && (state.wave.velocity().abs() > 0.01
+                || (target_scroll - state.wave.position()).abs() > 0.05);
+        if spring_moving || motion_active || (synced && playback_state == PlaybackState::Playing) {
             schedule_repaint(window, cx, &state.repaint_slot, now);
         } else if let Some(rem_ms) = manual_scroll_remaining_ms(&state.manual, synced) {
             schedule_repaint(

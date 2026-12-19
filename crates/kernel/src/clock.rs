@@ -6,84 +6,10 @@
 
 use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering, fence};
 
-/// Default sample rate assumed before a track is loaded.
-pub const DEFAULT_SAMPLE_RATE: u32 = 48_000;
-
-/// Maximum volume in milliscale (`1000` == 100%).
-pub const MAX_VOLUME_MILLI: u16 = 1_000;
-
-/// Discrete transport state mirrored inside [`PlaybackClock`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u8)]
-pub enum PlaybackState {
-    /// No active playback.
-    Stopped = 0,
-    /// Audio frames are actively advancing.
-    Playing = 1,
-    /// Output is paused at the current playhead.
-    Paused = 2,
-    /// Waiting on network or decoder frames before resuming.
-    Buffering = 3,
-}
-
-impl PlaybackState {
-    const fn from_u8(raw: u8) -> Self {
-        match raw {
-            1 => Self::Playing,
-            2 => Self::Paused,
-            3 => Self::Buffering,
-            _ => Self::Stopped,
-        }
-    }
-}
-
-/// Outcome of a wait-free generation-scoped playhead advance.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ClockAdvance {
-    /// Sample delta was applied to the active track generation.
-    Applied,
-    /// Active track generation had already moved past `expected_generation`.
-    Stale,
-    /// Another writer currently holds the seqlock; caller should carry frames forward.
-    Contended,
-}
-
-/// Consistent point-in-time view read from [`PlaybackClock`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ClockSnapshot {
-    /// Consumed sample frames in the current track.
-    pub position_samples: u64,
-    /// Playback position in milliseconds derived from `position_samples`.
-    pub position_ms: u64,
-    /// Current stream sample rate in Hz.
-    pub sample_rate: u32,
-    /// Current track duration in milliseconds.
-    pub duration_ms: u64,
-    /// Monotonic generation bumped on seek, track switch, or queue mutation.
-    pub generation_id: u64,
-    /// Current transport state.
-    pub state: PlaybackState,
-    /// Volume in `0..=1000`.
-    pub volume_milli: u16,
-}
-
-impl ClockSnapshot {
-    /// Normalized playback fraction in `0.0..=1.0`.
-    pub fn progress(self) -> f32 {
-        if self.duration_ms == 0 {
-            return 0.0;
-        }
-        let ratio = (u128::from(self.position_ms).min(u128::from(self.duration_ms)) * 1_000_000)
-            / u128::from(self.duration_ms);
-        let scaled = u32::try_from(ratio).unwrap_or(1_000_000);
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "scaled is bounded to 0..=1_000_000 which fits exactly in f32 mantissa"
-        )]
-        let value = (scaled as f32) / 1_000_000.0;
-        value.clamp(0.0, 1.0)
-    }
-}
+pub use crate::clock_types::{
+    ClockAdvance, ClockSnapshot, DEFAULT_SAMPLE_RATE, MAX_OUTPUT_LATENCY_MS, MAX_VOLUME_MILLI,
+    PlaybackState,
+};
 
 /// Lock-free seqlock-guarded atomic playback clock.
 ///
@@ -99,6 +25,7 @@ pub struct PlaybackClock {
     generation_id: AtomicU64,
     playback_state: AtomicU8,
     volume_milli: AtomicU16,
+    output_latency_ms: AtomicU32,
 }
 
 impl Default for PlaybackClock {
@@ -118,6 +45,7 @@ impl PlaybackClock {
             generation_id: AtomicU64::new(1),
             playback_state: AtomicU8::new(PlaybackState::Stopped as u8),
             volume_milli: AtomicU16::new(MAX_VOLUME_MILLI),
+            output_latency_ms: AtomicU32::new(0),
         }
     }
 
@@ -291,6 +219,21 @@ impl PlaybackClock {
     /// Current volume on `0..=1000` milliscale.
     pub fn volume_milli(&self) -> u16 {
         self.volume_milli.load(Ordering::Acquire)
+    }
+
+    /// Record OS audio-sink output lead (clamped to `0..=500` ms), wait-free.
+    pub fn set_output_latency_ms(&self, latency_ms: u32) {
+        self.output_latency_ms
+            .store(latency_ms.min(MAX_OUTPUT_LATENCY_MS), Ordering::Release);
+    }
+    /// Latest reported OS audio-sink output lead in milliseconds.
+    pub fn output_latency_ms(&self) -> u32 {
+        self.output_latency_ms.load(Ordering::Acquire)
+    }
+    /// Audible playback position compensated for OS audio-sink buffering lead.
+    pub fn audible_position_ms(&self) -> u64 {
+        self.position_ms()
+            .saturating_sub(u64::from(self.output_latency_ms()))
     }
 
     /// Current monotonic generation identifier.

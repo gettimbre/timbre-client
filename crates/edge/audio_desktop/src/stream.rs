@@ -133,9 +133,10 @@ pub(crate) fn build_typed_stream(
     let result = match format {
         SampleFormat::F32 => device.build_output_stream(
             config,
-            move |data: &mut [f32], _| {
+            move |data: &mut [f32], info: &cpal::OutputCallbackInfo| {
                 if let Some(sink) = callback_sink.sink.as_mut() {
                     render_interleaved_f32(sink, channels, data);
+                    record_output_latency(sink, info, data.len(), channels);
                 }
             },
             err_fn,
@@ -143,9 +144,10 @@ pub(crate) fn build_typed_stream(
         ),
         SampleFormat::I16 => device.build_output_stream(
             config,
-            move |data: &mut [i16], _| {
+            move |data: &mut [i16], info: &cpal::OutputCallbackInfo| {
                 if let Some(sink) = callback_sink.sink.as_mut() {
                     render_interleaved_i16(sink, channels, data);
+                    record_output_latency(sink, info, data.len(), channels);
                 }
             },
             err_fn,
@@ -153,9 +155,10 @@ pub(crate) fn build_typed_stream(
         ),
         SampleFormat::U16 => device.build_output_stream(
             config,
-            move |data: &mut [u16], _| {
+            move |data: &mut [u16], info: &cpal::OutputCallbackInfo| {
                 if let Some(sink) = callback_sink.sink.as_mut() {
                     render_interleaved_u16(sink, channels, data);
+                    record_output_latency(sink, info, data.len(), channels);
                 }
             },
             err_fn,
@@ -169,6 +172,24 @@ pub(crate) fn build_typed_stream(
     };
 
     result.map_err(|e| failures::stream_build_failed(format!("cpal build_output_stream: {e}")))
+}
+
+/// Wait-free, allocation-free capture of OS audio-sink output lead so synced
+/// lyrics match the audible DAC output instead of rushing ahead by buffer size.
+fn record_output_latency(
+    sink: &AudioSink,
+    info: &cpal::OutputCallbackInfo,
+    sample_count: usize,
+    channels: usize,
+) {
+    let ts = info.timestamp();
+    let delay_ms =
+        u32::try_from(ts.playback.duration_since(ts.callback).as_millis()).unwrap_or(u32::MAX);
+    let rate = u64::from(sink.output_sample_rate().max(1));
+    let frames = u64::try_from(sample_count / channels.max(1)).unwrap_or(0);
+    let buf_ms = u32::try_from((frames.saturating_mul(1_000)) / rate).unwrap_or(0);
+    sink.clock()
+        .set_output_latency_ms(delay_ms.saturating_add(buf_ms));
 }
 
 #[cfg(test)]

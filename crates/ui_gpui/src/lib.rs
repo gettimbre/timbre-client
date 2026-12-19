@@ -13,6 +13,7 @@ pub mod icons;
 pub mod log_events;
 #[cfg(all(test, feature = "spike"))]
 mod lyrics_container_test;
+mod lyrics_effects;
 pub mod lyrics_element;
 #[cfg(all(test, feature = "spike"))]
 mod lyrics_fixtures;
@@ -20,10 +21,14 @@ pub mod lyrics_font;
 #[cfg(all(test, feature = "spike", windows))]
 mod lyrics_hwnd_test;
 mod lyrics_input;
+mod lyrics_interlude;
 #[cfg(all(test, feature = "spike"))]
 mod lyrics_offset_test;
 pub mod lyrics_paint;
+pub mod lyrics_preview;
 mod lyrics_shape;
+mod lyrics_state;
+mod lyrics_sweep;
 #[cfg(test)]
 mod player_recovery_test;
 #[cfg(test)]
@@ -73,7 +78,8 @@ pub use sphere_element::MatrixSphereElement;
 #[cfg(feature = "spike")]
 pub use spike_data::{PALETTE_PRESETS, PalettePreset, sample_enhanced_lyrics};
 pub use theme::{
-    ThemeTokens, lyric_word_color, lyric_word_glow_color, tokens_for, tokens_for_with_palette,
+    ThemeTokens, lyric_dot_color, lyric_line_bloom_color, lyric_word_color, lyric_word_glow_color,
+    tokens_for, tokens_for_with_palette,
 };
 pub use views::{AmbientView, ClockLabelView, LyricsView, ScrubberView, SphereView};
 

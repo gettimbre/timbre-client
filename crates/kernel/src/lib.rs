@@ -4,6 +4,7 @@
 //! `timbre-client-kernel` depends strictly on the Rust standard library.
 
 pub mod clock;
+mod clock_types;
 pub mod failure;
 pub mod ids;
 pub mod log;

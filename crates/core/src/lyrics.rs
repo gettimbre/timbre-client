@@ -8,10 +8,10 @@ pub use crate::lyrics_offset::{
     step_lyrics_offset_ms,
 };
 
-/// Default scroll spring stiffness for synced lyrics tracking.
-pub const DEFAULT_SPRING_STIFFNESS: f32 = 36.0;
-/// Default scroll spring damping for synced lyrics tracking.
-pub const DEFAULT_SPRING_DAMPING: f32 = 12.2;
+/// Default scroll spring stiffness for synced lyrics tracking (`AppleWave`).
+pub const DEFAULT_SPRING_STIFFNESS: f32 = 110.0;
+/// Default scroll spring damping for synced lyrics tracking (`AppleWave`).
+pub const DEFAULT_SPRING_DAMPING: f32 = 21.0;
 /// Maximum integration step to keep spring math stable across frame stalls.
 pub const MAX_SPRING_DT: f32 = 0.05;
 /// Fallback display duration for the final line when track duration is shorter.
@@ -157,6 +157,51 @@ impl LyricsEngine {
         let effective_ms = effective_lyrics_position_ms(position_ms, offset_ms).unwrap_or(0);
         self.word_progress(line_idx, effective_ms, track_duration_ms)
     }
+
+    /// Fill `out` with per-word illumination progress fractions (`0.0..=1.0`)
+    /// without allocating during animation frames.
+    pub fn word_progress_into(
+        &self,
+        line_idx: usize,
+        position_ms: u64,
+        offset_ms: i32,
+        track_duration_ms: u64,
+        out: &mut Vec<f32>,
+    ) {
+        out.clear();
+        let Some(line) = self.track.lines.get(line_idx) else {
+            return;
+        };
+        let Some((line_start, line_end)) = self.line_window(line_idx, track_duration_ms) else {
+            out.resize(line.text.split_whitespace().count(), 0.0);
+            return;
+        };
+        let effective_ms = effective_lyrics_position_ms(position_ms, offset_ms).unwrap_or(0);
+        if !line.words.is_empty() {
+            out.reserve(line.words.len());
+            for (idx, cue) in line.words.iter().enumerate() {
+                let raw_end = line.words.get(idx + 1).map_or(line_end, |n| n.start_ms);
+                let end_ms = raw_end.max(cue.start_ms.saturating_add(MIN_WORD_SPAN_MS));
+                out.push(fraction_in_window(effective_ms, cue.start_ms, end_ms));
+            }
+            return;
+        }
+        let count_usize = line.text.split_whitespace().count();
+        if count_usize == 0 {
+            return;
+        }
+        let count = u64::try_from(count_usize).unwrap_or(1);
+        let span = line_end.saturating_sub(line_start).max(MIN_WORD_SPAN_MS);
+        out.reserve(count_usize);
+        for idx in 0..count_usize {
+            let i = u64::try_from(idx).unwrap_or(0);
+            let w_start = line_start.saturating_add((span * i) / count);
+            let w_end = line_start
+                .saturating_add((span * (i + 1)) / count)
+                .max(w_start.saturating_add(MIN_WORD_SPAN_MS));
+            out.push(fraction_in_window(effective_ms, w_start, w_end));
+        }
+    }
 }
 
 fn enhanced_word_progress(line: &LyricsLine, line_end: u64, position_ms: u64) -> Vec<WordProgress> {
@@ -253,11 +298,34 @@ impl Default for SpringScroll {
 impl SpringScroll {
     /// Construct a spring resting at `initial` with the default tuning parameters.
     pub const fn new(initial: f32) -> Self {
+        Self::new_with_params(initial, DEFAULT_SPRING_STIFFNESS, DEFAULT_SPRING_DAMPING)
+    }
+
+    /// Construct a spring resting at `initial` with custom stiffness and damping.
+    pub const fn new_with_params(initial: f32, stiffness: f32, damping: f32) -> Self {
         Self {
             position: initial,
             velocity: 0.0,
-            stiffness: DEFAULT_SPRING_STIFFNESS,
-            damping: DEFAULT_SPRING_DAMPING,
+            stiffness,
+            damping,
+        }
+    }
+
+    /// Update stiffness and damping in place without disturbing live motion.
+    pub fn set_tuning(&mut self, stiffness: f32, damping: f32) {
+        if stiffness.is_finite() && stiffness > 0.0 {
+            self.stiffness = stiffness;
+        }
+        if damping.is_finite() && damping >= 0.0 {
+            self.damping = damping;
+        }
+    }
+
+    /// Clamp position to `pos` while keeping velocity bounded (used by cascade guards).
+    pub fn snap_pos_keep_vel(&mut self, pos: f32) {
+        if pos.is_finite() {
+            self.position = pos;
+            self.velocity = self.velocity.clamp(-200.0, 200.0);
         }
     }
 

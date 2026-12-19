@@ -11,7 +11,7 @@ use std::sync::Arc;
 #[cfg(all(test, feature = "spike"))]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
-use timbre_client_core::{LyricsEngine, clamp_lyrics_offset_ms};
+use timbre_client_core::{LyricsEngine, LyricsMotionPreset, clamp_lyrics_offset_ms};
 use timbre_client_kernel::{LyricsTrack, PlaybackClock, ThemeMode};
 
 /// Callback fired when the user adjusts or resets the synced lyrics timing offset.
@@ -51,6 +51,7 @@ pub struct LyricsView {
     zoom: f32,
     offset_ms: i32,
     intro_started: Option<Instant>,
+    motion_preset: LyricsMotionPreset,
     reduce_motion: bool,
     hidden: bool,
     on_seek: Option<SeekCallback>,
@@ -109,6 +110,7 @@ impl LyricsView {
             zoom: 1.0,
             offset_ms: 0,
             intro_started: None,
+            motion_preset: LyricsMotionPreset::default(),
             reduce_motion: false,
             hidden: false,
             on_seek,
@@ -188,6 +190,15 @@ impl LyricsView {
         cx.notify();
     }
 
+    /// Update the synced lyrics choreography preset and notify only this leaf view.
+    pub fn set_motion_preset(&mut self, preset: LyricsMotionPreset, cx: &mut Context<Self>) {
+        if self.motion_preset == preset {
+            return;
+        }
+        self.motion_preset = preset;
+        cx.notify();
+    }
+
     /// Update reduced-motion preference and notify only this leaf view.
     pub fn set_reduce_motion(&mut self, reduce_motion: bool, cx: &mut Context<Self>) {
         if self.reduce_motion == reduce_motion {
@@ -249,6 +260,7 @@ impl Render for LyricsView {
         .accent(self.accent)
         .offset_ms(self.offset_ms)
         .intro_started(self.intro_started)
+        .motion_preset(self.motion_preset)
         .reduce_motion(self.reduce_motion)
         .hidden(self.hidden);
         if let Some(cb) = &self.on_seek {
