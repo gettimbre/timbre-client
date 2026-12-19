@@ -1,23 +1,24 @@
 //! Live animated mini-lyrics preview embedded inside the Settings popover.
 //!
 //! Renders the real [`SpringLyricsElement`] against a self-contained looping
-//! sample track so switching or hovering a [`LyricsMotionPreset`] shows the
-//! exact cascade wave, Aura bloom, feathered word sweep, lift-and-settle arc,
-//! backing-vocal sizing, optical depth, and interlude breathing dots live.
+//! sample track so hovering or selecting any of the four [`LyricsMotionPreset`]
+//! options immediately demonstrates its scroll physics, word illumination,
+//! lift/pop envelope, accent highlight, and depth hierarchy.
 
 use crate::lyrics_element::SpringLyricsElement;
 use crate::scale::px;
 use gpui::{Context, Hsla, Render, Window, canvas, div, hsla, prelude::*};
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use timbre_client_core::{LyricsEngine, LyricsMotionPreset};
 use timbre_client_kernel::{
     LyricsLine, LyricsTrack, PlaybackClock, PlaybackState, ThemeMode, WordCue,
 };
 
-const PREVIEW_LOOP_MS: u64 = 16_000;
-const PREVIEW_TRACK_KEY: u64 = 0x5052_4556_4945_5731;
+const PREVIEW_LOOP_MS: u64 = 13_800;
+const PREVIEW_SHOWCASE_START_MS: u64 = 1_650;
+const PREVIEW_TRACK_KEY: u64 = 0x5052_4556_4945_5732;
 
 fn cue_line(start_ms: u64, words: &[(u64, &str)]) -> LyricsLine {
     let text = words.iter().map(|(_, s)| *s).collect::<String>();
@@ -36,7 +37,8 @@ fn cue_line(start_ms: u64, words: &[(u64, &str)]) -> LyricsLine {
 }
 
 /// Build the looping 4-line sample lyrics engine demonstrating word sweep,
-/// backing-vocal sizing, cascade wave, and a real 4.6 s interlude dot pause.
+/// kinetic pop, whole-line spotlight crossfade, backing-vocal sizing, and
+/// a real 4.8 s interlude dot pause.
 pub fn sample_preview_lyrics_engine() -> Arc<LyricsEngine> {
     Arc::new(LyricsEngine::new(LyricsTrack {
         language: Some("en".to_owned()),
@@ -47,39 +49,39 @@ pub fn sample_preview_lyrics_engine() -> Arc<LyricsEngine> {
                 0,
                 &[
                     (0, "Hold "),
-                    (480, "onto "),
-                    (980, "the "),
-                    (1_360, "quiet "),
-                    (1_900, "glow"),
+                    (360, "onto "),
+                    (740, "the "),
+                    (1_040, "quiet "),
+                    (1_480, "glow"),
                 ],
             ),
             cue_line(
-                2_750,
+                2_200,
                 &[
-                    (2_750, "Light "),
-                    (3_250, "moves "),
-                    (3_780, "across "),
-                    (4_350, "the "),
-                    (4_750, "glass"),
+                    (2_200, "Light "),
+                    (2_580, "moves "),
+                    (2_980, "across "),
+                    (3_420, "the "),
+                    (3_760, "glass"),
                 ],
             ),
             cue_line(
-                5_600,
+                4_400,
                 &[
-                    (5_600, "(breathing "),
-                    (6_180, "in "),
-                    (6_520, "the "),
-                    (6_850, "space)"),
+                    (4_400, "(breathing "),
+                    (4_860, "in "),
+                    (5_140, "the "),
+                    (5_400, "space)"),
                 ],
             ),
             cue_line(
-                12_500,
+                11_200,
                 &[
-                    (12_500, "Every "),
-                    (13_050, "word "),
-                    (13_600, "finds "),
-                    (14_150, "its "),
-                    (14_550, "pulse"),
+                    (11_200, "Every "),
+                    (11_680, "word "),
+                    (12_160, "finds "),
+                    (12_620, "its "),
+                    (12_980, "pulse"),
                 ],
             ),
         ],
@@ -143,20 +145,20 @@ impl LyricsPreviewView {
         cx.notify();
     }
 
-    /// Switch the previewed preset immediately; if the loop is currently sitting
-    /// in the interlude pause, jump back to line 0 so singing motion is visible at once.
+    /// Switch the previewed preset and jump just ahead of the line 0 -> line 1
+    /// transition so its motion signature plays unmistakably right away.
     pub fn set_preset(&mut self, preset: LyricsMotionPreset, cx: &mut Context<Self>) {
         if self.preset == preset {
             return;
         }
         self.preset = preset;
-        let cur = self.clock.position_ms();
-        if (7_600..12_300).contains(&cur) && !preset.uses_interlude_dots() {
-            if let Ok(mut guard) = self.started_at.lock() {
-                *guard = Instant::now();
-            }
-            self.clock.seek_ms(0);
+        if let Ok(mut guard) = self.started_at.lock() {
+            let offset = Duration::from_millis(PREVIEW_SHOWCASE_START_MS);
+            *guard = Instant::now()
+                .checked_sub(offset)
+                .unwrap_or_else(Instant::now);
         }
+        self.clock.seek_ms(PREVIEW_SHOWCASE_START_MS);
         cx.notify();
     }
 }
@@ -206,12 +208,12 @@ impl Render for LyricsPreviewView {
         div()
             .relative()
             .w_full()
-            .h(px(132.0))
+            .h(px(136.0))
             .rounded(px(10.0))
             .border_1()
             .border_color(border)
             .bg(bg)
-            .px(px(14.0))
+            .px(px(16.0))
             .py(px(6.0))
             .overflow_hidden()
             .child(driver)

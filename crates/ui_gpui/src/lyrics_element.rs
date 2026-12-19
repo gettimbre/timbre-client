@@ -105,7 +105,7 @@ impl SpringLyricsElement {
         self
     }
 
-    /// Select the choreography preset (`AppleWave`, `Gentle`, or `Minimal`).
+    /// Select the choreography preset (`Flow`, `Spotlight`, `Kinetic`, or `Minimal`).
     #[must_use]
     pub const fn motion_preset(mut self, preset: LyricsMotionPreset) -> Self {
         self.motion_preset = preset;

@@ -6,6 +6,7 @@ pub mod ambient;
 pub mod auth_flows;
 pub mod lyrics;
 mod lyrics_cascade;
+mod lyrics_interlude;
 pub mod lyrics_motion;
 mod lyrics_offset;
 pub mod outbox;
@@ -29,12 +30,14 @@ pub use lyrics::{
     step_lyrics_offset_ms, viewport_edge_alpha,
 };
 pub use lyrics_motion::{
-    APPLE_SPRING_DAMPING, APPLE_SPRING_STIFFNESS, BACKGROUND_VOCAL_ALPHA, BACKGROUND_VOCAL_SCALE,
-    CASCADE_MAX_RANK, CASCADE_STAGGER_SECS, CLARITY_REVEAL_SECS, CLARITY_SETTLE_SECS, CascadeWave,
-    DelayedSpring, INTERLUDE_BREATH_HZ, INTERLUDE_EXIT_FADE_MS, INTERLUDE_MIN_GAP_MS, InterludeDot,
-    InterludeGap, LyricsMotionPreset, SEEK_JUMP_LINE_FACTOR, SmoothPlayhead, detect_interludes,
-    eased_sweep_progress, interlude_dot_states, is_background_vocal_line, step_clarity,
-    word_lift_envelope,
+    BACKGROUND_VOCAL_ALPHA, BACKGROUND_VOCAL_SCALE, CASCADE_MAX_RANK, CASCADE_STAGGER_SECS,
+    CLARITY_REVEAL_SECS, CLARITY_SETTLE_SECS, CascadeWave, DelayedSpring, FLOW_SPRING_DAMPING,
+    FLOW_SPRING_STIFFNESS, INTERLUDE_BREATH_HZ, INTERLUDE_EXIT_FADE_MS, INTERLUDE_MIN_GAP_MS,
+    InterludeDot, InterludeGap, KINETIC_SPRING_DAMPING, KINETIC_SPRING_STIFFNESS,
+    LyricsMotionPreset, MINIMAL_SPRING_DAMPING, MINIMAL_SPRING_STIFFNESS, SEEK_JUMP_LINE_FACTOR,
+    SPOTLIGHT_SPRING_DAMPING, SPOTLIGHT_SPRING_STIFFNESS, SmoothPlayhead, detect_interludes,
+    eased_sweep_progress, interlude_dot_states, is_background_vocal_line, is_instrumental_marker,
+    step_clarity, word_lift_envelope, word_pop_envelope,
 };
 pub use outbox::{
     DeadLetterEntry, DeliveryOutcome, OutboxOp, OutboxOpKind, OutboxQueue, OutboxSnapshot,

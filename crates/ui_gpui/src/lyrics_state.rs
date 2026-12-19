@@ -9,8 +9,6 @@ use timbre_client_core::{
     CascadeWave, LyricsEngine, LyricsMotionPreset, SmoothPlayhead, step_clarity,
 };
 
-const FOCUS_SETTLE_RATE: f32 = 14.0;
-
 pub(crate) struct LyricsPaintState {
     pub(crate) track_id: Option<u64>,
     pub(crate) engine: Option<Arc<LyricsEngine>>,
@@ -87,6 +85,7 @@ impl LyricsPaintState {
             &mut self.focus,
             self.lines.len(),
             active_line,
+            preset.focus_settle_rate(),
             dt_secs,
             snap_anim,
         );
@@ -111,6 +110,7 @@ pub(crate) fn step_focus_levels(
     focus: &mut Vec<f32>,
     line_count: usize,
     active_line: Option<usize>,
+    settle_rate: f32,
     dt_secs: f32,
     snap: bool,
 ) -> bool {
@@ -121,7 +121,7 @@ pub(crate) fn step_focus_levels(
         }
         return false;
     }
-    let alpha = 1.0 - (-dt_secs.clamp(0.0, 0.05) * FOCUS_SETTLE_RATE).exp();
+    let alpha = 1.0 - (-dt_secs.clamp(0.0, 0.05) * settle_rate.max(1.0)).exp();
     let mut moving = false;
     for (idx, slot) in focus.iter_mut().enumerate() {
         let target = if active_line == Some(idx) { 1.0 } else { 0.0 };

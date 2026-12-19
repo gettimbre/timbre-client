@@ -8,9 +8,9 @@ pub use crate::lyrics_offset::{
     step_lyrics_offset_ms,
 };
 
-/// Default scroll spring stiffness for synced lyrics tracking (`AppleWave`).
+/// Default scroll spring stiffness for synced lyrics tracking (`Flow`).
 pub const DEFAULT_SPRING_STIFFNESS: f32 = 110.0;
-/// Default scroll spring damping for synced lyrics tracking (`AppleWave`).
+/// Default scroll spring damping for synced lyrics tracking (`Flow`).
 pub const DEFAULT_SPRING_DAMPING: f32 = 21.0;
 /// Maximum integration step to keep spring math stable across frame stalls.
 pub const MAX_SPRING_DT: f32 = 0.05;

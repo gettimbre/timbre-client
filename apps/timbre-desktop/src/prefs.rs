@@ -162,17 +162,33 @@ mod tests {
     }
 
     #[test]
-    fn lyrics_motion_preset_defaults_to_apple_wave_and_round_trips() {
+    fn lyrics_motion_preset_defaults_to_flow_supports_legacy_and_round_trips() {
         use timbre_client_core::LyricsMotionPreset;
         let fresh = from_storage(timbre_edge_storage::ClientPrefsRecord::default());
-        assert_eq!(fresh.session.lyrics_motion, LyricsMotionPreset::AppleWave);
-        let legacy = timbre_edge_storage::ClientPrefsRecord {
+        assert_eq!(fresh.session.lyrics_motion, LyricsMotionPreset::Flow);
+        let legacy_wave = timbre_edge_storage::ClientPrefsRecord {
+            lyrics_motion: "apple_wave".to_owned(),
+            ..Default::default()
+        };
+        assert_eq!(
+            from_storage(legacy_wave).session.lyrics_motion,
+            LyricsMotionPreset::Flow
+        );
+        let legacy_gentle = timbre_edge_storage::ClientPrefsRecord {
+            lyrics_motion: "gentle".to_owned(),
+            ..Default::default()
+        };
+        assert_eq!(
+            from_storage(legacy_gentle).session.lyrics_motion,
+            LyricsMotionPreset::Spotlight
+        );
+        let unknown = timbre_edge_storage::ClientPrefsRecord {
             lyrics_motion: "unknown".to_owned(),
             ..Default::default()
         };
         assert_eq!(
-            from_storage(legacy).session.lyrics_motion,
-            LyricsMotionPreset::AppleWave
+            from_storage(unknown).session.lyrics_motion,
+            LyricsMotionPreset::Flow
         );
         for preset in LyricsMotionPreset::ALL {
             let mut prefs = from_storage(timbre_edge_storage::ClientPrefsRecord::default());

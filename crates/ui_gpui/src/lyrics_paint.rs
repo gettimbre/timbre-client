@@ -1,9 +1,7 @@
 //! Zero-reshape visible-line layout pass, distance opacity hierarchy, and
 //! click-to-seek timestamp resolution for `SpringLyricsElement`.
 
-use crate::lyrics_effects::{
-    LinePaintOpts, active_glow_peak, optical_soften_spread, paint_active_bloom, paint_line_words,
-};
+use crate::lyrics_effects::{LinePaintOpts, optical_soften_spread, paint_line_words};
 use crate::lyrics_interlude::paint_interlude_dots;
 pub use crate::lyrics_shape::line_word_tokens;
 pub use crate::lyrics_shape::target_scroll_offset;
@@ -14,7 +12,7 @@ pub(crate) use crate::lyrics_shape::{
 pub(crate) use crate::lyrics_state::step_focus_levels;
 pub(crate) use crate::lyrics_state::{LyricsPaintState, visible_line_band};
 #[cfg(test)]
-use crate::theme::{lyric_line_bloom_color, lyric_word_glow_color};
+use crate::theme::{lyric_word_color_styled, lyric_word_glow_color};
 use gpui::{Bounds, Hsla, Pixels, Window};
 use timbre_client_core::{
     BACKGROUND_VOCAL_ALPHA, LyricsEngine, LyricsMotionPreset, seek_position_for_lyric,
@@ -71,8 +69,9 @@ pub(crate) fn paint_visible_lines(
 ) {
     let vp_top = crate::scale::design(bounds.origin.y);
     let vp_height = crate::scale::design(bounds.size.height);
+    let vp_left = crate::scale::design(bounds.origin.x);
     let pass = FramePass {
-        vp_left: crate::scale::design(bounds.origin.x),
+        vp_left,
         vp_top,
         vp_height,
         vp_bottom: vp_top + vp_height,
@@ -90,14 +89,13 @@ pub(crate) fn paint_visible_lines(
         reduce_motion,
         preset,
         word_opts: LinePaintOpts {
-            vp_left: crate::scale::design(bounds.origin.x),
+            vp_left,
             font_size_px,
-            lift_scale: (font_size_px * 0.085).clamp(1.4, 3.0),
-            halo_offset: (font_size_px * 0.030).clamp(0.55, 1.15),
+            halo_offset: (font_size_px * 0.028).clamp(0.50, 1.05),
             theme,
             accent,
-            use_sweep: preset.uses_sweep() && !reduce_motion,
-            use_lift: preset.uses_lift() && !reduce_motion,
+            preset,
+            reduce_motion,
         },
     };
     state.targets_buf.clear();
@@ -151,7 +149,7 @@ fn paint_single_line(
         .copied()
         .unwrap_or(if is_active { 1.0 } else { 0.0 })
         .clamp(0.0, 1.0);
-    let base_alpha = line_distance_alpha(line_idx, pass.active_line);
+    let base_alpha = line_distance_alpha_for_preset(line_idx, pass.active_line, pass.preset);
     let bg_mul = if shaped_line.is_background {
         BACKGROUND_VOCAL_ALPHA
     } else {
@@ -167,7 +165,7 @@ fn paint_single_line(
     } else {
         0.0
     };
-    if is_active {
+    if is_active && pass.preset.uses_word_progress() {
         engine.word_progress_into(
             line_idx,
             pass.position_ms,
@@ -175,24 +173,6 @@ fn paint_single_line(
             pass.duration_ms,
             &mut state.word_progress_buf,
         );
-        if pass.preset.uses_bloom() {
-            let bloom_s = if pass.reduce_motion {
-                0.70 * focus
-            } else {
-                (0.55 + 0.45 * active_glow_peak(&state.word_progress_buf)) * focus
-            };
-            paint_active_bloom(
-                shaped_line,
-                pass.vp_left,
-                line_top,
-                pass.font_size_px,
-                bloom_s,
-                glyph_alpha,
-                pass.theme,
-                pass.accent,
-                window,
-            );
-        }
     }
     paint_line_words(
         shaped_line,
@@ -227,7 +207,7 @@ fn maybe_paint_interlude(
         &gap,
         pass.position_ms,
         pass.offset_ms,
-        pass.vp_left + 2.0,
+        pass.vp_left + 4.0,
         dot_cy,
         pass.font_size_px,
         (dot_edge * pass.intro_alpha).clamp(0.0, 1.0),
@@ -244,6 +224,38 @@ fn resting_line_progress(line_idx: usize, active_line: Option<usize>) -> f32 {
         Some(active) if line_idx < active => 0.30,
         Some(_) => 0.14,
         None => 0.58,
+    }
+}
+
+/// Visual opacity attenuation based on role, distance from the active line,
+/// and motion preset depth profile.
+pub fn line_distance_alpha_for_preset(
+    line_idx: usize,
+    active_line: Option<usize>,
+    preset: LyricsMotionPreset,
+) -> f32 {
+    match preset {
+        LyricsMotionPreset::Spotlight => match active_line {
+            Some(active) if active == line_idx => 1.0,
+            Some(active) if line_idx < active && active - line_idx == 1 => 0.26,
+            Some(active) if line_idx < active => 0.13,
+            Some(active) if line_idx - active == 1 => 0.38,
+            Some(active) if line_idx - active == 2 => 0.20,
+            Some(_) => 0.12,
+            None => 0.86,
+        },
+        LyricsMotionPreset::Minimal => match active_line {
+            Some(active) if active == line_idx => 1.0,
+            Some(active) if line_idx < active && active - line_idx == 1 => 0.48,
+            Some(active) if line_idx < active => 0.30,
+            Some(active) if line_idx - active == 1 => 0.56,
+            Some(active) if line_idx - active == 2 => 0.38,
+            Some(_) => 0.28,
+            None => 0.86,
+        },
+        LyricsMotionPreset::Flow | LyricsMotionPreset::Kinetic => {
+            line_distance_alpha(line_idx, active_line)
+        }
     }
 }
 

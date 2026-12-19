@@ -7,7 +7,7 @@
 
 use crate::lyrics_shape::ShapedWord;
 use crate::scale::px;
-use crate::theme::lyric_word_color;
+use crate::theme::lyric_word_color_styled;
 use gpui::{Bounds, ContentMask, Hsla, Pixels, Window, point, size};
 use timbre_client_core::eased_sweep_progress;
 use timbre_client_kernel::ThemeMode;
@@ -17,7 +17,7 @@ const FEATHER_BANDS: [f32; 3] = [0.75, 0.50, 0.25];
 /// Paint a single glyph word using a 3-step feathered horizontal wipe mask.
 #[expect(
     clippy::too_many_arguments,
-    reason = "sweep mask requires word geometry, theme colors, active focus, font size, and glyph painter"
+    reason = "sweep mask requires word geometry, theme colors, accent tint, focus, font size, and glyph painter"
 )]
 pub(crate) fn paint_word_swept<F>(
     word: &ShapedWord,
@@ -29,6 +29,8 @@ pub(crate) fn paint_word_swept<F>(
     focus: f32,
     font_size_px: f32,
     theme: ThemeMode,
+    accent: Option<Hsla>,
+    vivid_accent: bool,
     line_alpha: f32,
     glyph_alpha: f32,
     glow: Option<Hsla>,
@@ -38,8 +40,10 @@ pub(crate) fn paint_word_swept<F>(
 ) where
     F: FnMut(&ShapedWord, f32, f32, f32, Hsla, Option<Hsla>, f32, &mut Window),
 {
-    let dim_color = lyric_word_color(theme, 0.0, line_alpha, glyph_alpha);
-    let lit_color = lyric_word_color(theme, 1.0, line_alpha, glyph_alpha);
+    let dim_color =
+        lyric_word_color_styled(theme, accent, vivid_accent, 0.0, line_alpha, glyph_alpha);
+    let lit_color =
+        lyric_word_color_styled(theme, accent, vivid_accent, 1.0, line_alpha, glyph_alpha);
     let word_width = word.width_px.max(1.0);
     let feather_w = (font_size_px * 0.65)
         .clamp(14.0, 26.0)
@@ -101,7 +105,14 @@ pub(crate) fn paint_word_swept<F>(
         if x1 <= x0 + 0.25 {
             continue;
         }
-        let strip_color = lyric_word_color(theme, band_alpha, line_alpha, glyph_alpha);
+        let strip_color = lyric_word_color_styled(
+            theme,
+            accent,
+            vivid_accent,
+            band_alpha,
+            line_alpha,
+            glyph_alpha,
+        );
         let mask = ContentMask {
             bounds: Bounds::<Pixels> {
                 origin: point(px(x0), px(clip_top)),

@@ -29,7 +29,6 @@ pub(crate) struct ShapedLyricLine {
     pub(crate) top_y: f32,
     pub(crate) height_px: f32,
     pub(crate) row_height_px: f32,
-    pub(crate) max_width_px: f32,
     pub(crate) max_ascent: f32,
     pub(crate) max_descent: f32,
     pub(crate) is_background: bool,
@@ -185,7 +184,6 @@ fn shape_single_line(
     let (tokens, insert_spaces) = line_word_tokens(line);
     let mut cursor_x = 0.0_f32;
     let mut cursor_y = 0.0_f32;
-    let mut line_max_w = 0.0_f32;
     let mut max_ascent = 0.0_f32;
     let mut max_descent = 0.0_f32;
     let mut shaped_words = Vec::with_capacity(tokens.len());
@@ -228,7 +226,6 @@ fn shape_single_line(
             width_px: layout_width,
         });
         cursor_x += layout_width;
-        line_max_w = line_max_w.max(cursor_x);
         if insert_spaces && idx + 1 < tokens.len() {
             cursor_x += space_width;
         }
@@ -238,7 +235,6 @@ fn shape_single_line(
         top_y,
         height_px: (cursor_y + sub_row_h + line_gap).max(eff_lh),
         row_height_px: sub_row_h,
-        max_width_px: line_max_w,
         max_ascent,
         max_descent,
         is_background,

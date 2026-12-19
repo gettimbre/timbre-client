@@ -1,9 +1,9 @@
-//! Interlude / instrumental breathing dots (`...`) rendered natively with
-//! `paint_quad` and optional GPU `paint_drop_shadows` Aura glow.
+//! Interlude / instrumental breathing dots rendered cleanly with `paint_quad`
+//! (no rectangular drop-shadow boxes that clip at viewport edges).
 
 use crate::scale::px;
-use crate::theme::{lyric_dot_color, lyric_line_bloom_color};
-use gpui::{Bounds, BoxShadow, Corners, Hsla, Window, fill, point, size};
+use crate::theme::lyric_dot_color;
+use gpui::{Bounds, Corners, Hsla, Window, fill, point, size};
 use timbre_client_core::{InterludeGap, interlude_dot_states};
 use timbre_client_kernel::ThemeMode;
 
@@ -38,9 +38,8 @@ pub(crate) fn paint_interlude_dots(
         return;
     }
 
-    let diameter = (font_size_px * 0.30).clamp(6.0, 10.0);
+    let diameter = (font_size_px * 0.28).clamp(5.5, 9.5);
     let spacing = diameter * 1.15;
-    let blur = px(diameter * 1.4);
 
     for (idx, dot) in dots.iter().enumerate() {
         let a = (dot.alpha * edge_alpha).clamp(0.0, 1.0);
@@ -58,18 +57,6 @@ pub(crate) fn paint_interlude_dots(
             size: size(px(d), px(d)),
         };
         let corners = Corners::all(px(r));
-
-        if let Some(bloom) = lyric_line_bloom_color(theme, accent, dot.glow * 1.25, edge_alpha) {
-            let shadow = BoxShadow {
-                color: bloom,
-                offset: point(px(0.0), px(0.0)),
-                blur_radius: blur,
-                spread_radius: px(d * 0.18),
-                inset: false,
-            };
-            window.paint_drop_shadows(bounds, corners, &[shadow]);
-        }
-
         let color = lyric_dot_color(theme, accent, a);
         let mut quad = fill(bounds, color);
         quad.corner_radii = corners;

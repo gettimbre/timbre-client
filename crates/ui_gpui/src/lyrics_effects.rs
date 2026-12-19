@@ -1,12 +1,15 @@
-//! Active-line GPU Aura bloom pad, optical softness, and word painting helpers
-//! for `SpringLyricsElement`.
+//! Active-line glyph-contour luminance, optical softness, and word painting
+//! helpers for `SpringLyricsElement`.
+//!
+//! Never paints rectangular drop-shadow bloom pads behind lyric lines, keeping
+//! typography crisp and free of hard-clipped edge fog.
 
 use crate::lyrics_shape::{ShapedLyricLine, ShapedWord};
 use crate::lyrics_sweep::paint_word_swept;
 use crate::scale::px;
-use crate::theme::{lyric_line_bloom_color, lyric_word_color, lyric_word_glow_color};
-use gpui::{Bounds, BoxShadow, Corners, Hsla, ShapedLine, Window, point, size};
-use timbre_client_core::word_lift_envelope;
+use crate::theme::{lyric_word_color_styled, lyric_word_glow_color};
+use gpui::{Hsla, ShapedLine, Window, point};
+use timbre_client_core::LyricsMotionPreset;
 use timbre_client_kernel::ThemeMode;
 
 const HALO_DIAGONALS: &[(f32, f32)] = &[(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)];
@@ -14,12 +17,11 @@ const HALO_DIAGONALS: &[(f32, f32)] = &[(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), 
 pub(crate) struct LinePaintOpts {
     pub(crate) vp_left: f32,
     pub(crate) font_size_px: f32,
-    pub(crate) lift_scale: f32,
     pub(crate) halo_offset: f32,
     pub(crate) theme: ThemeMode,
     pub(crate) accent: Option<Hsla>,
-    pub(crate) use_sweep: bool,
-    pub(crate) use_lift: bool,
+    pub(crate) preset: LyricsMotionPreset,
+    pub(crate) reduce_motion: bool,
 }
 
 #[expect(
@@ -41,23 +43,37 @@ pub(crate) fn paint_line_words(
 ) {
     let padding_top = (line.row_height_px - line.max_ascent - line.max_descent) * 0.5;
     let uniform_baseline = padding_top + line.max_ascent;
+    let use_word_progress = opts.preset.uses_word_progress();
+    let use_sweep = opts.preset.uses_sweep() && !opts.reduce_motion;
+    let use_lift = opts.preset.uses_lift() && !opts.reduce_motion;
+    let use_glow = opts.preset.uses_glyph_glow();
+    let use_vivid_accent = opts.preset.uses_vivid_accent();
     for (word_idx, word) in line.words.iter().enumerate() {
         let progress = if is_active {
-            word_progress.get(word_idx).copied().unwrap_or(0.0)
+            if use_word_progress {
+                word_progress.get(word_idx).copied().unwrap_or(0.0)
+            } else {
+                focus
+            }
         } else {
             rest_progress
         };
-        let lift = if is_active && opts.use_lift {
-            -opts.lift_scale * word_lift_envelope(progress) * focus
+        let lift = if is_active && use_lift {
+            opts.preset.word_lift_px(opts.font_size_px, progress) * focus
         } else {
             0.0
         };
-        let glow = is_active
-            .then(|| lyric_word_glow_color(opts.theme, opts.accent, progress * focus, glyph_alpha))
+        let glow_strength = if use_vivid_accent {
+            (progress * focus * 1.35).min(1.0)
+        } else {
+            progress * focus
+        };
+        let glow = (is_active && use_glow)
+            .then(|| lyric_word_glow_color(opts.theme, opts.accent, glow_strength, glyph_alpha))
             .flatten();
         let wx = opts.vp_left + word.x_offset;
         let wy = line_top + word.y_offset + uniform_baseline + lift;
-        if is_active && opts.use_sweep && progress > 0.005 && progress < 0.995 {
+        if is_active && use_word_progress && use_sweep && progress > 0.005 && progress < 0.995 {
             paint_word_swept(
                 word,
                 wx,
@@ -68,6 +84,8 @@ pub(crate) fn paint_line_words(
                 focus,
                 opts.font_size_px,
                 opts.theme,
+                opts.accent,
+                use_vivid_accent,
                 line_alpha,
                 glyph_alpha,
                 glow,
@@ -76,7 +94,14 @@ pub(crate) fn paint_line_words(
                 &mut paint_word_blended,
             );
         } else {
-            let color = lyric_word_color(opts.theme, progress, line_alpha, glyph_alpha);
+            let color = lyric_word_color_styled(
+                opts.theme,
+                opts.accent,
+                is_active && use_vivid_accent,
+                progress,
+                line_alpha,
+                glyph_alpha,
+            );
             if soften_spread > 0.05 {
                 paint_word_softened(
                     word,
@@ -96,7 +121,7 @@ pub(crate) fn paint_line_words(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "blends cached resting and active glyphs with optional dark-mode optical halo"
+    reason = "blends cached resting and active glyphs with optional glyph-contour luminance"
 )]
 fn paint_word_blended(
     word: &ShapedWord,
@@ -180,54 +205,6 @@ fn paint_shaped_word(
             }
         }
     }
-}
-
-/// Paint one wide GPU Gaussian shadow bloom pill behind the active lyric line.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "bloom pad paints one GPU Gaussian shadow behind the active lyric line"
-)]
-pub(crate) fn paint_active_bloom(
-    line: &ShapedLyricLine,
-    vp_left: f32,
-    line_top: f32,
-    font_size_px: f32,
-    strength: f32,
-    glyph_alpha: f32,
-    theme: ThemeMode,
-    accent: Option<Hsla>,
-    window: &mut Window,
-) {
-    let Some(color) = lyric_line_bloom_color(theme, accent, strength, glyph_alpha) else {
-        return;
-    };
-    let h = line.row_height_px.max(font_size_px);
-    let w = line.max_width_px.max(font_size_px * 2.0);
-    let blur = (font_size_px * 0.85).clamp(18.0, 32.0);
-    let pad_y = (h * 0.14).clamp(3.0, 8.0);
-    let total_h = (line.height_px - pad_y * 2.0).max(h * 0.72);
-    let bounds = Bounds {
-        origin: point(px(vp_left - 6.0), px(line_top + pad_y)),
-        size: size(px(w + 12.0), px(total_h)),
-    };
-    let shadow = BoxShadow {
-        color,
-        offset: point(px(0.0), px(0.0)),
-        blur_radius: px(blur),
-        spread_radius: px(2.0),
-        inset: false,
-    };
-    window.paint_drop_shadows(bounds, Corners::all(px(total_h * 0.5)), &[shadow]);
-}
-
-/// Peak sinusoidal illumination pulse across currently sweeping words.
-pub(crate) fn active_glow_peak(words: &[f32]) -> f32 {
-    words
-        .iter()
-        .copied()
-        .filter(|&p| p > 0.0 && p < 1.0)
-        .map(|p| (std::f32::consts::PI * p).sin().max(0.0))
-        .fold(0.0_f32, f32::max)
 }
 
 /// Horizontal subpixel softening spread (design px) for distant inactive lines.

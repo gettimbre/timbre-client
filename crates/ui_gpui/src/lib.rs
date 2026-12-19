@@ -78,7 +78,7 @@ pub use sphere_element::MatrixSphereElement;
 #[cfg(feature = "spike")]
 pub use spike_data::{PALETTE_PRESETS, PalettePreset, sample_enhanced_lyrics};
 pub use theme::{
-    ThemeTokens, lyric_dot_color, lyric_line_bloom_color, lyric_word_color, lyric_word_glow_color,
+    ThemeTokens, lyric_dot_color, lyric_word_color, lyric_word_color_styled, lyric_word_glow_color,
     tokens_for, tokens_for_with_palette,
 };
 pub use views::{AmbientView, ClockLabelView, LyricsView, ScrubberView, SphereView};

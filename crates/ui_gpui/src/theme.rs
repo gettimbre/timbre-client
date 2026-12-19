@@ -131,15 +131,38 @@ pub fn tokens_for_with_palette(
 }
 
 /// Interpolate a lyric word color between resting and illuminated states,
-/// multiplied by viewport edge opacity.
-pub fn lyric_word_color(
+/// with optional vivid accent tinting for the `Kinetic` preset.
+pub fn lyric_word_color_styled(
     theme: ThemeMode,
+    accent: Option<Hsla>,
+    vivid_accent: bool,
     illumination: f32,
     line_alpha: f32,
     edge_alpha: f32,
 ) -> Hsla {
     let t = illumination.clamp(0.0, 1.0);
     let alpha = (line_alpha * edge_alpha).clamp(0.0, 1.0);
+    if vivid_accent && t > 0.01 {
+        let base_a = alpha * (0.46 + 0.54 * t);
+        if let Some(tint) = accent {
+            return match theme {
+                ThemeMode::Mono | ThemeMode::Song => {
+                    let s = (tint.s * (0.35 + 0.65 * t)).clamp(0.0, 0.78);
+                    let l = (0.72 + (tint.l.max(0.70) - 0.72) * t).clamp(0.68, 0.88);
+                    hsla(tint.h, s, l, base_a)
+                }
+                ThemeMode::Light => {
+                    let s = (tint.s * (0.30 + 0.70 * t)).clamp(0.0, 0.75);
+                    let l = (0.34 + (tint.l.min(0.42) - 0.34) * t).clamp(0.24, 0.44);
+                    hsla(tint.h, s, l, base_a)
+                }
+            };
+        }
+        return match theme {
+            ThemeMode::Mono | ThemeMode::Song => hsla(0.58, 0.34 * t, 0.74 + 0.22 * t, base_a),
+            ThemeMode::Light => hsla(0.60, 0.42 * t, 0.34 - 0.14 * t, base_a),
+        };
+    }
     match theme {
         ThemeMode::Mono | ThemeMode::Song => {
             let lightness = 0.72 + 0.26 * t;
@@ -152,8 +175,20 @@ pub fn lyric_word_color(
     }
 }
 
-/// Subtle optical halo color painted beneath illuminated active lyric words
-/// on dark themes. Returns `None` in Light mode so paper-glass stays crisp.
+/// Interpolate a lyric word color between resting and illuminated states,
+/// multiplied by viewport edge opacity.
+pub fn lyric_word_color(
+    theme: ThemeMode,
+    illumination: f32,
+    line_alpha: f32,
+    edge_alpha: f32,
+) -> Hsla {
+    lyric_word_color_styled(theme, None, false, illumination, line_alpha, edge_alpha)
+}
+
+/// Subtle glyph-contour luminance painted directly with glyph outlines beneath
+/// illuminated active words on dark themes (never a rectangular drop shadow).
+/// Returns `None` in Light mode so paper-glass stays crisp.
 pub fn lyric_word_glow_color(
     theme: ThemeMode,
     accent: Option<Hsla>,
@@ -165,40 +200,16 @@ pub fn lyric_word_glow_color(
         return None;
     }
     match theme {
-        ThemeMode::Mono => Some(hsla(0.0, 0.0, 0.96, 0.055 * s)),
+        ThemeMode::Mono => Some(hsla(0.0, 0.0, 0.98, 0.048 * s)),
         ThemeMode::Song => {
-            let tint = accent.unwrap_or_else(|| hsla(0.0, 0.0, 0.96, 1.0));
-            // Blend lightly toward neutral white so the glow stays luminous
-            // rather than tinting the text like neon.
-            Some(hsla(tint.h, tint.s * 0.45, tint.l.max(0.76), 0.072 * s))
+            let tint = accent.unwrap_or_else(|| hsla(0.0, 0.0, 0.98, 1.0));
+            Some(hsla(tint.h, tint.s * 0.52, tint.l.max(0.76), 0.068 * s))
         }
         ThemeMode::Light => None,
     }
 }
 
-/// Wide Gaussian drop-shadow bloom pad painted beneath the active lyric line
-/// on dark themes. Returns `None` in Light mode so paper-glass stays crisp.
-pub fn lyric_line_bloom_color(
-    theme: ThemeMode,
-    accent: Option<Hsla>,
-    glow_strength: f32,
-    edge_alpha: f32,
-) -> Option<Hsla> {
-    let s = (glow_strength * edge_alpha).clamp(0.0, 1.0);
-    if s <= 0.02 {
-        return None;
-    }
-    match theme {
-        ThemeMode::Mono => Some(hsla(0.0, 0.0, 0.96, 0.048 * s)),
-        ThemeMode::Song => {
-            let tint = accent.unwrap_or_else(|| hsla(0.0, 0.0, 0.96, 1.0));
-            Some(hsla(tint.h, tint.s * 0.50, tint.l.max(0.72), 0.090 * s))
-        }
-        ThemeMode::Light => None,
-    }
-}
-
-/// Foreground ink color for interlude breathing dots (`...`).
+/// Foreground ink color for interlude breathing dots.
 pub fn lyric_dot_color(theme: ThemeMode, accent: Option<Hsla>, alpha: f32) -> Hsla {
     let a = alpha.clamp(0.0, 1.0);
     match theme {
