@@ -21,6 +21,7 @@ mod host_stream_remote;
 mod host_trait;
 mod host_updates;
 mod host_writers;
+mod instance_lock;
 mod logger;
 mod playback_gate;
 mod prefs;
@@ -33,6 +34,7 @@ mod stream_fault;
 use host::DesktopHost;
 use logger::{DesktopLogger, LogContext};
 use std::path::PathBuf;
+use std::process::ExitCode;
 use std::sync::Arc;
 use timbre_client_kernel::{Level, LogValue, Logger};
 use timbre_ui_gpui::host::AppHost;
@@ -81,14 +83,25 @@ fn remove_stale_executables(logger: &dyn Logger) {
     }
 }
 
-fn main() {
+fn main() -> ExitCode {
     #[cfg(feature = "spike")]
     if std::env::var_os("TIMBRE_SPIKE").is_some() {
         timbre_ui_gpui::run_spike();
-        return;
+        return ExitCode::SUCCESS;
     }
 
     let data_dir = default_data_dir();
+    let _instance_lock = match instance_lock::acquire(&data_dir) {
+        instance_lock::InstanceLock::Acquired(file) => Some(file),
+        instance_lock::InstanceLock::AlreadyRunning => return ExitCode::SUCCESS,
+        instance_lock::InstanceLock::Failed(err) => {
+            let _ = std::io::Write::write_all(
+                &mut std::io::stderr(),
+                format!("timbre: warning: instance lock failed (continuing): {err}\n").as_bytes(),
+            );
+            None
+        }
+    };
     let context = Arc::new(LogContext::new(&data_dir));
     let desktop_logger = Arc::new(DesktopLogger::new(Arc::clone(&context)));
     let logger: Arc<dyn Logger> = Arc::clone(&desktop_logger) as Arc<dyn Logger>;
@@ -120,4 +133,5 @@ fn main() {
         }
     }
     desktop_logger.flush();
+    ExitCode::SUCCESS
 }

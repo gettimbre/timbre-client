@@ -7,8 +7,30 @@
 //! sessions replace that blur with a flat fill, so there the shell is painted
 //! fully opaque and the ambient gradient carries the depth on its own.
 
+use gpui::WindowBackgroundAppearance;
 use std::sync::OnceLock;
 use timbre_client_kernel::ThemeMode;
+
+/// Default window background appearance for the host platform.
+///
+/// Windows defaults to `Opaque` to avoid DX11 Acrylic composition artifacts;
+/// macOS and Linux keep native compositor blur (`Blurred`).
+pub(crate) const fn default_window_background(is_windows: bool) -> WindowBackgroundAppearance {
+    if is_windows {
+        WindowBackgroundAppearance::Opaque
+    } else {
+        WindowBackgroundAppearance::Blurred
+    }
+}
+
+/// Whether the ambient shell must paint fully opaque (`alpha = 255`).
+///
+/// Windows uses an opaque window surface and remote desktop sessions drop
+/// compositor blur, so both require `shell_alpha(..., true) == 255` to avoid
+/// DX11 `DestBlendAlpha = ONE` translucency artifacts.
+pub(crate) fn use_opaque_backdrop() -> bool {
+    cfg!(target_os = "windows") || remote_session()
+}
 
 /// Whether this process runs inside a remote desktop session.
 ///
@@ -50,6 +72,18 @@ mod tests {
         assert!(!is_remote_session_name("Console"));
         assert!(!is_remote_session_name(""));
         assert!(!is_remote_session_name("RDP"));
+    }
+
+    #[test]
+    fn windows_defaults_to_opaque_and_unix_keeps_blurred() {
+        assert_eq!(
+            default_window_background(true),
+            WindowBackgroundAppearance::Opaque
+        );
+        assert_eq!(
+            default_window_background(false),
+            WindowBackgroundAppearance::Blurred
+        );
     }
 
     #[test]

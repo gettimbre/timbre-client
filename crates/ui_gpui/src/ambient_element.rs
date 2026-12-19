@@ -14,7 +14,7 @@ pub use crate::ambient_cadence::{
 use crate::ambient_cadence::{AMBIENT_LAYOUT_SECS, AMBIENT_TRANSITION_INTERVAL, drift_bounds};
 use crate::frame_clock::{RepaintSlot, schedule_repaint};
 use crate::scale::px;
-use crate::shell_backdrop::{remote_session, shell_alpha};
+use crate::shell_backdrop::{shell_alpha, use_opaque_backdrop};
 use gpui::{
     App, AppContext, Bounds, Corners, Element, ElementId, Entity, GlobalElementId,
     InspectorElementId, LayoutId, Length, Pixels, RenderImage, Style, Window, point, size,
@@ -107,7 +107,7 @@ impl AmbientGpuState {
             } else {
                 0.033
             };
-            let alpha = shell_alpha(theme, remote_session());
+            let alpha = shell_alpha(theme, use_opaque_backdrop());
             let bgra = step_ambient_field(
                 &mut state.field,
                 state.last_theme,

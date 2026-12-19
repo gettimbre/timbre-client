@@ -79,8 +79,7 @@ use crate::spike::SpikeView;
 #[cfg(feature = "spike")]
 use crate::spike_data::StderrLogger;
 use gpui::{
-    App, Bounds, SharedString, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
-    WindowOptions, prelude::*, px, size,
+    App, Bounds, SharedString, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size,
 };
 use std::sync::Arc;
 #[cfg(feature = "spike")]
@@ -120,7 +119,9 @@ pub fn run_app(host: Arc<dyn AppHost>) {
                         px(scale::MIN_LAYOUT_WIDTH),
                         px(scale::MIN_LAYOUT_HEIGHT),
                     )),
-                    window_background: WindowBackgroundAppearance::Blurred,
+                    window_background: shell_backdrop::default_window_background(cfg!(
+                        target_os = "windows"
+                    )),
                     titlebar: Some(TitlebarOptions {
                         title: Some(SharedString::new_static("Timbre")),
                         appears_transparent: true,

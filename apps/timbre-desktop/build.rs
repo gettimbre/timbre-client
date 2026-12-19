@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 const RT_ICON: u16 = 3;
 const RT_GROUP_ICON: u16 = 14;
 const RT_VERSION: u16 = 16;
+const RT_MANIFEST: u16 = 24;
 
 fn main() -> Result<(), String> {
     emit_cargo("cargo:rerun-if-changed=assets/timbre.ico");
@@ -97,7 +98,7 @@ fn parse_ico(bytes: &[u8]) -> Result<Vec<IcoFrame<'_>>, String> {
     Ok(frames)
 }
 
-fn build_res(ico_bytes: &[u8], version: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn build_res(ico_bytes: &[u8], version: &str) -> Result<Vec<u8>, String> {
     let frames = parse_ico(ico_bytes)?;
     let mut out = Vec::with_capacity(ico_bytes.len() + 2048);
 
@@ -138,7 +139,41 @@ fn build_res(ico_bytes: &[u8], version: &str) -> Result<Vec<u8>, String> {
     let ver_blob = build_version_info(version)?;
     append_res_record(&mut out, RT_VERSION, 1, &ver_blob)?;
 
+    // Application manifest #1 for PerMonitorV2 DPI and long paths.
+    let manifest_blob = build_manifest(version);
+    append_res_record(&mut out, RT_MANIFEST, 1, manifest_blob.as_bytes())?;
+
     Ok(out)
+}
+
+/// Build the UTF-8 (no BOM) Win32 application manifest declaring `PerMonitorV2`
+/// DPI awareness, long-path opt-in, and Windows 10/11 compatibility.
+pub(crate) fn build_manifest(version: &str) -> String {
+    let (maj, min, pat) = parse_semver(version);
+    format!(
+        concat!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n",
+            "<assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\">\n",
+            "  <assemblyIdentity version=\"{maj}.{min}.{pat}.0\" processorArchitecture=\"*\" name=\"Timbre.Desktop\" type=\"win32\"/>\n",
+            "  <description>Timbre Music Player</description>\n",
+            "  <application xmlns=\"urn:schemas-microsoft-com:asm.v3\">\n",
+            "    <windowsSettings>\n",
+            "      <dpiAware xmlns=\"http://schemas.microsoft.com/SMI/2005/WindowsSettings\">true/pm</dpiAware>\n",
+            "      <dpiAwareness xmlns=\"http://schemas.microsoft.com/SMI/2016/WindowsSettings\">PerMonitorV2</dpiAwareness>\n",
+            "      <longPathAware xmlns=\"http://schemas.microsoft.com/SMI/2016/WindowsSettings\">true</longPathAware>\n",
+            "    </windowsSettings>\n",
+            "  </application>\n",
+            "  <compatibility xmlns=\"urn:schemas-microsoft-com:compatibility.v1\">\n",
+            "    <application>\n",
+            "      <supportedOS Id=\"{{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}}\"/>\n",
+            "    </application>\n",
+            "  </compatibility>\n",
+            "</assembly>\n",
+        ),
+        maj = maj,
+        min = min,
+        pat = pat,
+    )
 }
 
 fn append_res_record(
