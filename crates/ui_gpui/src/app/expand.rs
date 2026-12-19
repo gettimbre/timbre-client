@@ -9,6 +9,7 @@ use crate::app::cover_art::{CoverShadow, render_cover_box_with_shadow};
 use crate::app::ellipsis::EllipsisExt;
 use crate::app::state::format_album_footer_audio;
 use crate::app::tooltip::TipExt;
+use crate::app::widgets::render_meta_chip;
 use crate::app::window_chrome::render_frameless_topbar_with_controls;
 use crate::icons::{Icon, icon};
 use crate::scale::px;
@@ -139,6 +140,7 @@ impl TimbreApp {
     ) -> AnyElement {
         let active_track = self.playback.active_track();
         let fallback = self.playback.is_fallback_active();
+        let source_label = active_track.map(|t| self.active_origin_pill(t));
         let audio_tag = active_track
             .filter(|t| !t.id.is_remote())
             .and_then(|t| format_album_footer_audio(t, fallback));
@@ -165,6 +167,7 @@ impl TimbreApp {
                     &artist,
                     artist_id,
                     album_link,
+                    source_label.as_deref(),
                     audio_tag.as_deref(),
                     cover_side.max(360.0),
                     zoom,
@@ -186,7 +189,16 @@ impl TimbreApp {
             .gap(px(18.0))
             .child(focal_cover)
             .child(render_centered_meta(
-                &title, &artist, artist_id, album_link, None, cover_side, zoom, tokens, cx,
+                &title,
+                &artist,
+                artist_id,
+                album_link,
+                source_label.as_deref(),
+                None,
+                cover_side,
+                zoom,
+                tokens,
+                cx,
             ))
             .when_some(extras, gpui::ParentElement::child);
 
@@ -268,6 +280,7 @@ fn render_centered_meta(
     artist: &str,
     artist_id: Option<timbre_client_kernel::ArtistId>,
     album_link: Option<(timbre_client_kernel::AlbumId, String)>,
+    source_label: Option<&str>,
     audio_tag: Option<&str>,
     max_width: f32,
     zoom: f32,
@@ -325,14 +338,26 @@ fn render_centered_meta(
                     .child_ellipsis(album_name),
             )
         })
-        .when_some(audio_tag, |col, tag| {
+        .when(source_label.is_some() || audio_tag.is_some(), |col| {
             col.child(
                 div()
-                    .pt(px(2.0))
-                    .text_center()
-                    .text_size(px(11.0 * zoom))
-                    .text_color(tokens.ink_faint)
-                    .child(tag.to_owned()),
+                    .pt(px(4.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(8.0))
+                    .when_some(source_label, |row, label| {
+                        row.child(render_meta_chip(label.to_owned(), false, tokens))
+                    })
+                    .when_some(audio_tag, |row, tag| {
+                        row.child(
+                            div()
+                                .text_center()
+                                .text_size(px(11.0 * zoom))
+                                .text_color(tokens.ink_faint)
+                                .child(tag.to_owned()),
+                        )
+                    }),
             )
         })
         .into_any_element()

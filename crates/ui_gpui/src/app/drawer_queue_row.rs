@@ -54,6 +54,7 @@ pub(crate) fn build_queue_row_data(
 pub(crate) fn render_now_playing_card(
     row: &QueueRowData,
     art: Option<Arc<RenderImage>>,
+    provider_badge: Option<&str>,
     playing: bool,
     theme: ThemeMode,
     tokens: &ThemeTokens,
@@ -114,7 +115,7 @@ pub(crate) fn render_now_playing_card(
             &row.title,
             &row.subtitle,
             true,
-            None,
+            provider_badge,
             None,
             tokens,
         ))

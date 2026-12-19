@@ -144,6 +144,11 @@ impl TimbreApp {
             .playback_source_label(&track.id, reported)
     }
 
+    pub(crate) fn active_origin_pill(&self, track: &Track) -> String {
+        self.active_source_pill(track)
+            .unwrap_or_else(|| self.state.sources.track_origin_label(&track.id))
+    }
+
     fn process_audio_events(
         &mut self,
         events: &[AudioEvent],
@@ -185,6 +190,10 @@ impl TimbreApp {
                     if track_key == self.playback.active_track_key()
                         && !self.playback.is_fallback_active()
                         && self.state.playback.fallback_in_flight_key != Some(track_key)
+                        && self
+                            .playback
+                            .active_track()
+                            .is_some_and(crate::app::actions_stream::can_opus_fallback)
                     {
                         self.trigger_opus_fallback(track_key, cx);
                     }

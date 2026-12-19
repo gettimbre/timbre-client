@@ -94,10 +94,16 @@ impl SourcesUiState {
     /// Resolve a quiet human-readable provider label for remote tracks only.
     pub fn provider_badge_label(&self, track_id: &TrackId) -> Option<String> {
         let pid = track_id.provider_id()?;
-        Some(
-            self.provider(pid)
-                .map_or_else(|| pid.to_owned(), |p| p.display_name.clone()),
-        )
+        Some(self.provider(pid).map_or_else(
+            || known_provider_name(pid).to_owned(),
+            |p| p.display_name.clone(),
+        ))
+    }
+
+    /// Human-readable origin label for any track, including `Local`.
+    pub fn track_origin_label(&self, track_id: &TrackId) -> String {
+        self.provider_badge_label(track_id)
+            .unwrap_or_else(|| "Local".to_owned())
     }
 
     /// Pill text for the source a track actually plays from, or `None` when it
@@ -111,10 +117,26 @@ impl SourcesUiState {
         if reported.is_empty() || requested == Some(reported) {
             return None;
         }
-        let name = self
-            .provider(reported)
-            .map_or_else(|| reported.to_owned(), |p| p.display_name.clone());
+        let name = self.provider(reported).map_or_else(
+            || known_provider_name(reported).to_owned(),
+            |p| p.display_name.clone(),
+        );
         Some(format!("via {name}"))
+    }
+}
+
+/// Human-readable fallback name for built-in provider ids before status loads.
+pub(crate) fn known_provider_name(provider_id: &str) -> &str {
+    match provider_id {
+        "ytm" => "YouTube Music",
+        "spotify" => "Spotify",
+        "soundcloud" => "SoundCloud",
+        "yandex" => "Yandex",
+        "tidal" => "Tidal",
+        "qobuz" => "Qobuz",
+        "apple" => "Apple Music",
+        "bandcamp" => "Bandcamp",
+        other => other,
     }
 }
 

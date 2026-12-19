@@ -110,9 +110,8 @@ impl TimbreApp {
         track_key: u64,
         cx: &mut Context<Self>,
     ) {
-        if self.state.sources.lyrics_known_absent(track_id.as_str()) {
-            return;
-        }
+        // Always query the server even when the origin provider omits lyrics:
+        // the server's LyricsEnricher checks cross-providers, LRCLIB, and NetEase.
         let saver = self.lyrics_offset_saves.clone();
         self.spawn_scoped(
             move |host| {
@@ -155,7 +154,12 @@ impl TimbreApp {
     }
 
     pub(crate) fn trigger_opus_fallback(&mut self, track_key: u64, cx: &mut Context<Self>) {
-        let Some(track) = self.playback.active_track().cloned() else {
+        let Some(track) = self
+            .playback
+            .active_track()
+            .filter(|t| can_opus_fallback(t))
+            .cloned()
+        else {
             return;
         };
         let target_ms = if let Some((seek_ms, _, _)) = self.state.playback.pending_seek {
@@ -281,5 +285,104 @@ impl TimbreApp {
     /// Full local teardown from a window callback (sign-out or switch server).
     pub(crate) fn teardown_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.teardown_server_state(Some(window), cx);
+    }
+}
+
+/// Only local lossless (or unknown-codec local) streams benefit from switching
+/// to a transcoded Opus 160 fallback on slow links. Remote provider tracks are
+/// already streamed directly as provider audio and simply buffer on start.
+pub(crate) fn can_opus_fallback(track: &timbre_client_kernel::Track) -> bool {
+    if track.id.is_remote() {
+        return false;
+    }
+    let lossy = |s: &str| {
+        matches!(
+            s.trim().to_ascii_lowercase().as_str(),
+            "opus" | "vorbis" | "ogg" | "mp3" | "aac" | "m4a" | "mp4a" | "wma"
+        )
+    };
+    if track.codec.as_deref().is_some_and(lossy) {
+        return false;
+    }
+    if track.codec.is_none() && lossy(&track.suffix) {
+        return false;
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::can_opus_fallback;
+    use timbre_client_kernel::{AlbumId, ReplayGain, Track, TrackId};
+
+    fn sample_track(id: &str, codec: Option<&str>, suffix: &str) -> Track {
+        Track {
+            id: TrackId::new(id).unwrap(),
+            title: "Track".to_owned(),
+            sort_name: None,
+            album_id: AlbumId::new("al").unwrap(),
+            album: "Album".to_owned(),
+            display_artist: "Artist".to_owned(),
+            display_album_artist: "Artist".to_owned(),
+            display_composer: String::new(),
+            credits: Vec::new(),
+            track_number: None,
+            disc_number: None,
+            year: None,
+            genres: Vec::new(),
+            musicbrainz_id: None,
+            isrc: Vec::new(),
+            moods: Vec::new(),
+            bpm: None,
+            comment: None,
+            media_type: None,
+            explicit_status: None,
+            movements: Vec::new(),
+            groupings: Vec::new(),
+            works: Vec::new(),
+            show_movement: None,
+            replay_gain: ReplayGain::default(),
+            cover_art_id: None,
+            duration_ms: 180_000,
+            size: 0,
+            bitrate_kbps: None,
+            sample_rate: None,
+            channels: None,
+            bit_depth: None,
+            suffix: suffix.to_owned(),
+            container: None,
+            codec: codec.map(str::to_owned),
+            validator: None,
+            created_at_ms: 0,
+        }
+    }
+
+    #[test]
+    fn opus_fallback_skips_remote_and_lossy_tracks() {
+        assert!(!can_opus_fallback(&sample_track("ytm~t.abc", None, "")));
+        assert!(!can_opus_fallback(&sample_track(
+            "soundcloud~t.123",
+            Some("flac"),
+            "flac"
+        )));
+        assert!(!can_opus_fallback(&sample_track(
+            "spotify~t.xyz",
+            Some("vorbis"),
+            "ogg"
+        )));
+        assert!(!can_opus_fallback(&sample_track(
+            "101",
+            Some("opus"),
+            "opus"
+        )));
+        assert!(!can_opus_fallback(&sample_track("102", Some("mp3"), "mp3")));
+        assert!(!can_opus_fallback(&sample_track("103", None, "m4a")));
+        assert!(can_opus_fallback(&sample_track(
+            "201",
+            Some("flac"),
+            "flac"
+        )));
+        assert!(can_opus_fallback(&sample_track("202", Some("alac"), "m4a")));
+        assert!(can_opus_fallback(&sample_track("203", None, "")));
     }
 }

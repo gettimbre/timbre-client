@@ -62,7 +62,7 @@ impl TimbreApp {
         let fav = self.state.catalog.is_track_favorite(&track.id);
         let tid = track.id.clone();
         let preview = self.active_track_is_preview(track);
-        let source_pill = self.active_source_pill(track);
+        let source_pill = self.active_origin_pill(track);
         let subtitle_row = render_transport_subtitle(track, &self.state.sources, tokens, cx);
         let expand_tip = if self.state.expand_open {
             "Close Expand (F)"
@@ -130,9 +130,7 @@ impl TimbreApp {
                                     .child_ellipsis(track.title.clone()),
                             )
                             .children(preview.then(|| render_meta_chip("Preview", false, tokens)))
-                            .children(
-                                source_pill.map(|label| render_meta_chip(label, false, tokens)),
-                            ),
+                            .child(render_meta_chip(source_pill, false, tokens)),
                     )
                     .child(subtitle_row),
             )

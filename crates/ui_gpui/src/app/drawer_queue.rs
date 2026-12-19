@@ -56,9 +56,23 @@ impl TimbreApp {
                 col.child(div().pt(px(4.0)).child(card))
             })
             .when_some(now_row, |col, active_row| {
+                let source_label = self
+                    .playback
+                    .active_track()
+                    .filter(|t| t.id == active_row.track_id)
+                    .map_or_else(
+                        || self.state.sources.track_origin_label(&active_row.track_id),
+                        |t| self.active_origin_pill(t),
+                    );
                 col.child(queue_section_heading("Now playing", tokens))
                     .child(render_now_playing_card(
-                        active_row, now_art, playing, theme, tokens, &view,
+                        active_row,
+                        now_art,
+                        Some(source_label.as_str()),
+                        playing,
+                        theme,
+                        tokens,
+                        &view,
                     ))
             })
             .child(self.render_up_next_header(tokens, cx))

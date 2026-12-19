@@ -89,7 +89,10 @@ pub fn render_toml(data_dir: &Path, plugins: &[PluginEntry]) -> String {
         "data_dir = {}",
         toml_string(&data_dir.to_string_lossy())
     );
-    out.push_str("\n[http]\nlisten = [\"127.0.0.1:0\"]\n\n[tls]\nenabled = false\n");
+    out.push_str(
+        "\n[http]\nlisten = [\"127.0.0.1:0\"]\n\n[tls]\nenabled = false\n\n\
+         [library]\nenrich_lyrics = true\nenrich_lyrics_netease = true\n",
+    );
     for plugin in plugins {
         let _ = writeln!(out, "\n[providers.plugins.{}]", plugin.id);
         let _ = writeln!(
@@ -300,6 +303,7 @@ mod tests {
         assert!(rendered.contains(r#"data_dir = "C:\\Users\\Alice\\data""#));
         assert!(rendered.contains(r#"listen = ["127.0.0.1:0"]"#));
         assert!(rendered.contains("enabled = false"));
+        assert!(rendered.contains("[library]\nenrich_lyrics = true\nenrich_lyrics_netease = true"));
         assert!(rendered.contains("[providers.plugins.spotify]"));
         assert!(rendered.contains(r#"binary = "C:\\Users\\Alice\\Local\\provider-spotify.exe""#));
     }

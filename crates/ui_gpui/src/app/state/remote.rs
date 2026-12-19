@@ -262,13 +262,6 @@ impl SourcesUiState {
         }
     }
 
-    /// Whether the mirrored entity says the provider has no lyrics for `track_id`.
-    pub fn lyrics_known_absent(&self, track_id: &str) -> bool {
-        self.entities_by_id
-            .get(track_id)
-            .is_some_and(|e| e.meta.has_lyrics == Some(false))
-    }
-
     /// Wire id of the open provider collection (collection rows carry the native id).
     pub fn open_collection_wire_id(&self) -> Option<String> {
         let provider = self.selected_provider.as_deref()?;
